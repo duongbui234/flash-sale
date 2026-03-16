@@ -1,0 +1,52 @@
+model Cart {
+  id        String     @id @default(uuid())
+  userId    String     @map("user_id") // Soft-link tới bảng users
+  sessionId String?    @map("session_id") // Dùng cho khách vãng lai (khách chưa đăng nhập)
+  status    CartStatus @default(ACTIVE)
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt @map("updated_at")
+
+  items     CartItem[] // Ảo cho Code TypeScript Eager Loading
+
+  @@map("carts")
+  @@index([userId, status])
+}
+
+model CartItem {
+  id          String  @id @default(uuid())
+  cartId      String  @map("cart_id")
+
+  // Thông tin về Nhà Bán Hàng (Multi-vendor)
+  shopId      String  @map("shop_id") // Soft-link tới bảng Cửa hàng
+  shopName    String? @map("shop_name") // Tên cửa hàng để cache hiển thị cho nhanh
+
+  productId   String  @map("product_id") // Soft-link tới bảng products
+  productName String  @map("product_name")
+
+  // Bổ sung những field thiết thực cho hiển thị Giỏ hàng
+  productSku  String? @map("product_sku") // Phân loại hàng hóa (Màu đỏ, Size L)
+  productImg  String? @map("product_img")
+
+  price       Float
+  quantity    Int
+
+  // Trạng thái được chọn (checkbox) trong giỏ hàng để chuẩn bị đem đi checkout
+  isSelected  Boolean @default(true) @map("is_selected")
+
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  cart        Cart   @relation(fields: [cartId], references: [id])
+
+  @@map("cart_items")
+  @@index([cartId])     // Bắt buộc khi dùng Soft-link
+  @@index([productId])
+  @@index([shopId])     // Rất quan trọng để query gom nhóm giỏ hàng theo Shop
+}
+
+enum CartStatus {
+  ACTIVE    // Giỏ hàng đang tồn tại và sử dụng
+  CONVERTED // Toàn bộ giỏ đã được thanh toán xong xuôi (Hiếm)
+  CHECKOUT  // Khách đang ở bước thanh toán (Lock Giỏ Hàng tạm thời)
+  ABANDONED // Giỏ hàng bị bỏ quên
+}

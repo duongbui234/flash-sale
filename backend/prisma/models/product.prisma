@@ -1,0 +1,24 @@
+model Product {
+  id              String    @id @default(uuid())
+  shopId          String    @map("shop_id") // Soft-link tới cửa hàng bán món này
+  name            String
+  description     String?
+  originalPrice   Float     @map("original_price") // Giá gốc (Hiển thị gạch đi)
+  price           Float     // Giá bán thật (Đã tính Flash Sale hoặc giá chốt)
+  imageUrl        String?   @map("image_url")
+
+  status          Int       @default(1) // 1: Đang bán, 0: Tạm ẩn
+  deleted         Int       @default(0)
+
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  shop            Shop      @relation(fields: [shopId], references: [id])
+
+  // Liên kết 1-1 với bảng Inventory ảo
+  inventory       Inventory?
+
+  @@map("products")
+  @@index([shopId]) // Rất quan trọng để tìm "Tất cả sản phẩm của Shop X"
+}

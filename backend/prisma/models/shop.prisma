@@ -1,0 +1,16 @@
+model Shop {
+  id          String   @id @default(uuid())
+  ownerId     String   @map("owner_id") // Soft-link về User (Chủ cửa hàng)
+  name        String
+  description String?
+  logoUrl     String?  @map("logo_url")
+  status      Int      @default(1) // 1: Active, 0: Ngừng bán, -1: Bị ban khóa
+  deleted     Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  products Product[]
+
+  @@map("shops")
+  @@index([ownerId])
+}

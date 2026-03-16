@@ -1,0 +1,56 @@
+model Order {
+  id               String      @id @default(uuid())
+  orderNumber      String      @unique @map("order_number") // Mã đơn hàng để hiển thị cho khách
+
+  // ĐÂY CHÍNH LÀ NÚT THẮT CỦA SHOPEE
+  groupId          String?     @map("group_id") // ID dùng để gom 3,4 Order vào 1 lượt thanh toán chung
+
+  userId           String      @map("user_id")
+  shopId           String      @map("shop_id") // Mỗi Đơn hàng chỉ thuộc về đúng 1 Cửa hàng
+  shopName         String      @map("shop_name") // Tên Cửa hàng lúc khách đặt mua
+
+  // Tính toán Tài chính
+  subTotal         Float       @map("sub_total") // Tổng tiền hàng thủ công
+  shippingFee      Float       @default(0) @map("shipping_fee") // Phí ship (Mỗi shop có 1 phí ship khác nhau)
+  discount         Float       @default(0)
+  totalPrice       Float       @map("total_price") // Giá chốt (subTotal + shippingFee - discount)
+
+  status           OrderStatus @default(PENDING)
+  appliedCoupon    String?     @map("applied_coupon")
+  idempotencyKey   String?     @unique @map("idempotency_key")
+
+  createdAt        DateTime    @default(now()) @map("created_at")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  items            OrderItem[]
+
+  @@map("orders")
+  @@index([userId, createdAt])
+  @@index([shopId]) // Cực quan trọng để làm cái "Kênh Người Bán" (Danh sách đơn của Cửa hàng X)
+  @@index([groupId]) // Tìm tất cả đơn hàng đã cùng thanh toán trong 1 lượt
+}
+
+model OrderItem {
+  id          String @id @default(uuid())
+  orderId     String @map("order_id")
+  productId   String @map("product_id")
+  productName String @map("product_name")
+  productImg  String? @map("product_img")
+  price       Float
+  quantity    Int
+
+  order       Order  @relation(fields: [orderId], references: [id])
+
+  @@map("order_items")
+  @@index([orderId])
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}

@@ -25,7 +25,9 @@ Docker, Docker Compose, NestJS, TypeScript Strict, Prisma ORM, Redis, Clean Arch
 - **Docker Compose:** Trong thực tế, hệ thống production có hàng chục service (DB, Cache, Queue, Search...). Docker Compose cho phép khởi động TẤT CẢ bằng 1 lệnh duy nhất `docker compose up`. Bất kỳ developer mới nào join team cũng chạy được project trong 5 phút thay vì mất cả ngày cài đặt.
 - **TypeScript Strict Mode:** `"strict": true` bắt lỗi `null`, `undefined`, `any` TẠI lúc code chứ không phải lúc chạy production. Senior phải bật strict mode.
 - **Clean Architecture:** Tách Controller → Service → Repository → Database. Khi thay PostgreSQL bằng MongoDB sau này, chỉ cần sửa Repository, KHÔNG sửa Service.
-- **Prisma:** ORM hiện đại nhất cho Node.js. Type-safe (TypeScript biết chính xác schema DB), auto migration, auto generate types.
+- **Prisma & Multi-file Schema:** ORM hiện đại nhất cho Node.js. Dự án lớn chia nhỏ `schema.prisma` ra thành từng file/module (vd: `user.prisma`, `product.prisma`, `order.prisma`) tránh một file dài vạn dòng khó kiểm soát.
+- **Soft-link (relationMode="prisma"):** Không sử dụng ràng buộc khóa ngoại (Foreign Key) cứng dưới tầng Database. Việc này giúp dễ dàng "cắt" hệ thống thành nhiều server siêu nhỏ (Microservices) hoặc Multi-tenant sau này mà không lo bó buộc DB.
+- **PM2 Cluster Mode:** Node.js chạy single-thread. PM2 Cluster mode fork nhiều process → tận dụng tất cả CPU cores.
 - **PM2 Cluster Mode:** Node.js chạy single-thread. PM2 Cluster mode fork nhiều process → tận dụng tất cả CPU cores.
 - **Nginx:** Đứng trước Node.js, xử lý SSL, cân bằng tải giữa nhiều instance.
 
@@ -145,6 +147,7 @@ Redis Caching (Cache Aside, Cache Invalidation, TTL, Cache Stampede), Distribute
 
 ### 📖 Tại sao phải làm bước này?
 - **Đây là Phase quan trọng nhất của dự án.** Flash Sale = 10,000 người bấm "Mua" cùng lúc. Nếu không xử lý concurrency → bán 200 sản phẩm trong khi kho chỉ còn 100 (Overselling).
+- **Inventory Reservation (Kho Giữ Chỗ):** Không gộp chung kho vật lý. Khi khách order, ta tăng `reservedStock`. Khi khách thanh toán thành công, ta trừ `totalStock` và trừ `reservedStock`. Làm vậy hệ thống mới biết khách A đang giữ 2 slot chờ thanh toán, người sau không vào tranh được.
 - **Cache Aside:** Check Redis trước. Miss → query DB → write Redis. Giảm 95% DB queries.
 - **Distributed Lock:** Nhiều process Node.js cùng kiểm tra "còn hàng không?" → cùng thấy = "còn" → cùng trừ kho → ÂM. Redlock đảm bảo CHỈ 1 process được trừ kho tại 1 thời điểm.
 - **Cache Stampede:** Cache hết hạn → 10,000 request đồng loạt chọc DB → DB cháy. Fix: mutex lock khi rebuild cache.
