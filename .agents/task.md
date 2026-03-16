@@ -8,22 +8,22 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 ## Phase 1: Foundation & Infrastructure
 
 ### 1.1 Docker & Container hóa
-- [ ] **[Docker]** Cài Docker Desktop, kiểm tra `docker --version`, `docker compose version`
-- [ ] **[Docker Compose]** Viết `docker-compose.yml` bao gồm tất cả services:
-  - [ ] PostgreSQL 16 (port 5432) — DB chính
-  - [ ] Redis 7 (port 6379) — Cache, Lock, Rate Limiting, Pub/Sub
-  - [ ] RabbitMQ 3 + Management UI (port 5672 + 15672) — Message Queue
+- [x] **[Docker]** Cài Docker Desktop, kiểm tra `docker --version`, `docker compose version`
+- [x] **[Docker Compose]** Viết `docker-compose.yml` bao gồm tất cả services:
+  - [x] PostgreSQL 16 (port 5432) — DB chính
+  - [x] Redis 7 (port 6379) — Cache, Lock, Rate Limiting, Pub/Sub
+  - [x] RabbitMQ 3 + Management UI (port 5672 + 15672) — Message Queue
   - [ ] Elasticsearch 8 (port 9200) — Search Engine + Log Storage
   - [ ] Kibana 8 (port 5601) — Log Dashboard
   - [ ] Logstash 8 (port 5044) — Log Collector
-  - [ ] MinIO (port 9000 + 9001 Console) — Object Storage (S3)
+  - [x] MinIO (port 9000 + 9001 Console) — Object Storage (S3)
   - [ ] Prometheus (port 9090) — Metrics Collector
   - [ ] Grafana (port 3001) — Metrics Dashboard
   - [ ] Nginx (port 80/443) — Reverse Proxy
-- [ ] **[Docker]** Chạy `docker compose up -d`, verify tất cả container healthy
+- [x] **[Docker]** Chạy `docker compose up -d`, verify tất cả container healthy
 
 ### 1.2 Backend NestJS
-- [ ] **[NestJS + TypeScript]** `nest new backend --strict --package-manager npm`
+- [x] **[NestJS + TypeScript]** `nest new backend --strict --package-manager npm`
 - [ ] **[TypeScript]** Bật Strict Mode: cấu hình `tsconfig.json` với `"strict": true`, `"strictNullChecks": true`
 - [ ] **[ESLint + Prettier]** Setup linting + formatting rules
 - [ ] **[Git]** Conventional Commits: cài `commitlint` + `husky` pre-commit hook

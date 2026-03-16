@@ -1,0 +1,59 @@
+version: '3.8'
+
+services:
+  # 1. PostgreSQL - Database chính
+  postgres:
+    image: postgres:16-alpine
+    container_name: flashsale_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: flashsale
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  # 2. Redis - Cache, Rate limit, Distributed Lock
+  redis:
+    image: redis:7-alpine
+    container_name: flashsale_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  # 3. RabbitMQ - Message Queue (bản có UI)
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: flashsale_rabbitmq
+    restart: always
+    ports:
+      - "5672:5672"   # Port ứng dụng gọi Queue
+      - "15672:15672" # Port giao diện web Admin
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+  # 4. MinIO - Setup thay thế AWS S3 để lưu ảnh
+  minio:
+    image: minio/minio
+    container_name: flashsale_minio
+    restart: always
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: rootadmin
+      MINIO_ROOT_PASSWORD: rootpassword
+    ports:
+      - "9000:9000"   # Port API 
+      - "9001:9001"   # Port giao diện Console
+    volumes:
+      - minio_data:/data
+
+# Định nghĩa volumes để dữ liệu không mất đi khi restart container
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
+  minio_data:
