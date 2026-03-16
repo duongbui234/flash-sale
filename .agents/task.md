@@ -1,5 +1,13 @@
 # Flash Sale Project - Task & Workflow
 
+🚨 **AI AGENT RULES (HƯỚNG DẪN DÀNH CHO BẤT KỲ TRỢ LÝ AI NÀO KHI ĐỌC FILE NÀY)** 🚨
+1. **TUYỆT ĐỐI KHÔNG TỰ VIẾT CODE HAY TỰ TẠO FILE**. Trừ khi User ra lệnh rõ ràng: *"Hãy tự viết code cho tôi"* hoặc *"Execute this"*.
+2. **VAI TRÒ LÀ MENTOR (NGƯỜI HƯỚNG DẪN)**. Nhiệm vụ của AI là giải thích tư duy, phân tích logic, sau đó đưa ra đoạn code mẫu và yêu cầu / chờ đợi User TỰ TAY gõ lại vào file.
+3. Khi User gặp lỗi, nhiệm vụ của AI là chỉ ra dòng lỗi, giải thích tại sao lỗi, và gợi ý cách giải quyết để User tự sửa.
+4. LUÔN LUÔN đọc file này và `implementation.md` trước khi bắt đầu tiếp tục công việc.
+
+---
+
 `[ ]` chưa làm · `[/]` đang làm · `[x]` xong
 Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang học gì.
 
@@ -24,10 +32,10 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 
 ### 1.2 Backend NestJS
 - [x] **[NestJS + TypeScript]** `nest new backend --strict --package-manager npm`
-- [ ] **[TypeScript]** Bật Strict Mode: cấu hình `tsconfig.json` với `"strict": true`, `"strictNullChecks": true`
-- [ ] **[ESLint + Prettier]** Setup linting + formatting rules
-- [ ] **[Git]** Conventional Commits: cài `commitlint` + `husky` pre-commit hook
-- [ ] **[NestJS]** Thiết kế cấu trúc thư mục **Clean Architecture**:
+- [x] **[TypeScript]** Bật Strict Mode: cấu hình `tsconfig.json` với `"strict": true`, `"strictNullChecks": true`
+- [x] **[ESLint + Prettier]** Setup linting + formatting rules
+- [x] **[Git]** Conventional Commits: cài `commitlint` + `husky` pre-commit hook
+- [x] **[NestJS]** Thiết kế cấu trúc thư mục **Clean Architecture**:
   ```
   src/
   ├── modules/          # Feature Modules (auth, product, order...)
@@ -50,8 +58,8 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
   ```
 
 ### 1.3 ORM & Database
-- [ ] **[Prisma]** `npm install prisma @prisma/client` → `npx prisma init`
-- [ ] **[Prisma + PostgreSQL]** Viết `schema.prisma` với models: User, Product, Order, OrderItem, Outbox
+- [ ] **[Prisma]** `npm install prisma @prisma/client` → setup cấu trúc Multi-file Schema (`prisma/models/`)
+- [ ] **[Prisma + PostgreSQL]** Xây dựng Bounded Context Models với `relationMode="prisma"` (Soft-link): User, Shop, Product, Inventory, Cart, Discount, Order
 - [ ] **[Prisma]** Tạo migration đầu tiên: `npx prisma migrate dev --name init`
 - [ ] **[Prisma]** Viết script Seed data (`prisma/seed.ts`)
 - [ ] **[NestJS + Redis]** Cài `ioredis` + tạo Redis module (injectable service)
@@ -184,6 +192,7 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [ ] **[Redis — Cache Invalidation]** Khi `PATCH/DELETE` Product → xóa cache tương ứng trong Redis
 - [ ] **[Redis — TTL]** Hiểu và cấu hình TTL phù hợp cho từng loại data
 - [ ] **[Redis]** Cache toàn bộ Flash Sale inventory: `HSET flash_sale:product_id stock 100`
+- [ ] **[Inventory Reservation]** Áp dụng pattern Giữ chỗ: chốt đơn tăng `reservedStock`, thanh toán xong trừ `totalStock` và `reservedStock`, hủy đơn giảm `reservedStock`.
 
 ### 5.2 Concurrency Control [Redis + Redlock]
 - [ ] **[Redis]** Demo **Race Condition KHÔNG CÓ LOCK**: viết script bắn 100 request song song trừ kho → kho bị ÂM

@@ -1,0 +1,43 @@
+// file: backend/prisma/models/discount.prisma
+
+model Campaign {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  startDate   DateTime @map("start_date")
+  endDate     DateTime @map("end_date")
+  isActive    Boolean  @default(true) @map("is_active")
+
+  // Có thể thêm trạng thái soft-delete
+  deleted     Int      @default(0)
+
+  coupons     Coupon[] // Ảo cho Code TypeScript
+
+  @@map("campaigns")
+}
+
+model Coupon {
+  id            String       @id @default(uuid())
+  campaignId    String       @map("campaign_id")
+  code          String       @unique // VD: FLASHSALE99, giảm giá chớp nhoáng
+  type          DiscountType
+  discountValue Float        @map("discount_value")    // Giảm bao nhiêu % hoặc bao nhiêu VND
+  minOrderValue Float?       @map("min_order_value")   // Đơn tối thiểu để áp dụng
+  maxDiscount   Float?       @map("max_discount")      // Giảm tối đa (hữu dụng khi type là PERCENTAGE)
+  usageLimit    Int          @default(0) @map("usage_limit") // Số lượng mã phát ra (cực quan trọng cho Flash Sale)
+  usageCount    Int          @default(0) @map("usage_count") // Đang sử dụng bao nhiêu mã
+
+  // Soft-link nếu bạn muốn mã giảm giá chỉ áp dụng riêng biệt
+  // productId  String?      @map("product_id")
+  // userId     String?      @map("user_id")
+
+  campaign      Campaign     @relation(fields: [campaignId], references: [id])
+
+  @@map("coupons")
+  @@index([campaignId])
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+}

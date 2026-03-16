@@ -1,0 +1,20 @@
+model User {
+    id         String   @id @default(uuid())
+    email      String   @unique
+    password   String
+    name       String?
+    phone      String?
+    avatar     String?
+    role       Role     @default(USER)
+    status     Int      @default(1)
+    deleted    Int      @default(0)
+    createdAt  DateTime @default(now()) @map("created_at")
+    updatedAt  DateTime @updatedAt @map("updated_at")
+
+    @@map("users")
+}
+
+enum Role {
+    ADMIN
+    USER
+}
