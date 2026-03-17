@@ -61,15 +61,15 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [x] **[Prisma]** `npm install prisma @prisma/client` → setup cấu trúc Multi-file Schema (`prisma/models/`)
 - [x] **[Prisma + PostgreSQL]** Xây dựng Bounded Context Models với `relationMode="prisma"` (Soft-link): User, Shop, Product, Inventory, Cart, Discount, Order
 - [x] **[Prisma]** Tạo migration đầu tiên: `npx prisma migrate dev --name init`
-- [/] **[Prisma]** Viết script Seed data (`prisma/seed.ts`) — Large-scale seeding plan:
-  - [ ] Users: 100k records (batch 5000, bcrypt hash 1 lần dùng chung)
-  - [ ] Shops: 5k records (random ownerId từ users)
-  - [ ] Products: 100k records (random shopId)
-  - [ ] Inventories: 100k records (1-1 với products, random stock 50-500)
-  - [ ] Campaigns: 50 + Coupons: 5k records
-  - [ ] Carts: 50k + CartItems: 200k records
-  - [ ] Orders: 300k + OrderItems: 800k records
-  - [ ] Packages: `@faker-js/faker` (✅ đã cài), `bcrypt` + `@types/bcrypt` (chưa cài)
+- [x] **[Prisma]** Viết script Seed data (`prisma/seed.ts`) — Multi-process architecture:
+  - [x] Users: 50k records (batch 5000, bcrypt hash 1 lần dùng chung)
+  - [x] Shops: 2.5k records (query sample userId từ DB)
+  - [x] Products: 50k records (query sample shopId từ DB)
+  - [x] Inventories: 50k records (1-1 với products, Cursor Pagination)
+  - [x] Campaigns: 25 + Coupons: 2.5k records
+  - [x] Carts: 25k + CartItems: 100k records
+  - [x] Orders: 150k + OrderItems: 400k records
+  - [x] Packages: `@faker-js/faker`, `bcrypt`, `tsx` (đã cài)
 - [ ] **[NestJS + Redis]** Cài `ioredis` + tạo Redis module (injectable service)
 
 ### 1.4 Frontend React
