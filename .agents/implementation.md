@@ -41,10 +41,38 @@ Docker, Docker Compose, NestJS, TypeScript Strict, Prisma ORM, Redis, Clean Arch
 4. "Node.js single-thread thì làm sao chạy trên server 8 cores?"
 5. "Nginx đóng vai trò gì trong hệ thống?"
 
+### 🌱 Seeding Strategy (Large-scale, ~1.66 triệu records, ~1GB)
+
+**Packages cần cài (trong `backend/`):**
+- `@faker-js/faker` (devDependency) — sinh dữ liệu giả thực tế (tên Việt, email, sản phẩm...)
+- `bcrypt` + `@types/bcrypt` — hash password cho seed users
+
+**Kỹ thuật:**
+- Batch insert: `createMany()` mỗi batch 5,000 records (tránh OOM)
+- Password: hash bcrypt **1 lần** dùng chung tất cả users (seed data, không cần unique password)
+- Thứ tự seed: Users → Shops → Products → Inventories → Campaigns → Coupons → Carts → CartItems → Orders → OrderItems
+- Cleanup: `deleteMany()` theo thứ tự ngược (con trước, cha sau)
+
+**Tỷ lệ records thực tế:**
+
+| Bảng | Records | Lý do |
+|------|---------|-------|
+| users | 100k | Base entity |
+| shops | 5k | ~5% users là seller |
+| products | 100k | ~20 products/shop |
+| inventories | 100k | 1-1 với product |
+| campaigns | 50 | Số chiến dịch hợp lý |
+| coupons | 5k | ~100 coupon/campaign |
+| carts | 50k | ~50% users có cart |
+| cart_items | 200k | ~4 items/cart |
+| orders | 300k | ~3 orders/user |
+| order_items | 800k | ~2.6 items/order |
+
 ### ✅ Tiêu chí hoàn thành
-- [ ] `docker compose up -d` → tất cả container healthy
+- [x] `docker compose up -d` → tất cả container healthy
 - [ ] NestJS chạy `localhost:3000`, React chạy `localhost:5173`
-- [ ] Prisma migrate thành công, có bảng trong PostgreSQL
+- [x] Prisma migrate thành công, có bảng trong PostgreSQL
+- [ ] Prisma seed chạy thành công (~1.66 triệu records)
 - [ ] Redis kết nối thành công từ NestJS
 
 ---
