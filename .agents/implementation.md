@@ -1,4 +1,4 @@
-# Hướng Dẫn Thực Thi Dự Án (Implementation Guide)
+﻿# Hướng Dẫn Thực Thi Dự Án (Implementation Guide)
 
 File này giải thích **TẠI SAO** và **CÁC BƯỚC CỤ THỂ** cho từng Phase trong [task.md](file:///C:/Users/ddevtk/.gemini/antigravity/brain/c1825d2c-553b-41fe-9d7a-b192d522b049/task.md). Mỗi Phase liệt kê rõ công nghệ sử dụng, kiến thức Senior cần nắm, và câu hỏi phỏng vấn thường gặp.
 
@@ -70,10 +70,10 @@ Docker, Docker Compose, NestJS, TypeScript Strict, Prisma ORM, Redis, Clean Arch
 
 ### ✅ Tiêu chí hoàn thành
 - [x] `docker compose up -d` → tất cả container healthy
-- [ ] NestJS chạy `localhost:3000`, React chạy `localhost:5173`
+- [ ] NestJS chạy `localhost:3000`, Next.js chạy `localhost:5173`
 - [x] Prisma migrate thành công, có bảng trong PostgreSQL
-- [ ] Prisma seed chạy thành công (~1.66 triệu records)
-- [ ] Redis kết nối thành công từ NestJS
+- [x] Prisma seed chạy thành công (~1.66 triệu records)
+- [x] Redis kết nối thành công từ NestJS
 
 ---
 
@@ -122,7 +122,7 @@ Repository Pattern, Soft Delete, MinIO (S3-compatible), Presigned URL, Node.js S
 - **Streams:** Upload file 100MB mà chỉ tốn 1MB RAM bằng cách đọc theo chunk thay vì load cả file.
 
 ### 🔧 Công nghệ sử dụng
-`NestJS` · `Prisma` · `PostgreSQL` · `MinIO` · `Presigned URL` · `Node.js Streams` · `TypeScript Utility Types` · `React`
+`NestJS` · `Prisma` · `PostgreSQL` · `MinIO` · `Presigned URL` · `Node.js Streams` · `TypeScript Utility Types` · `Next.js`
 
 ### ❓ Câu hỏi phỏng vấn Phase 3
 1. "Repository Pattern là gì? Giải quyết vấn đề gì?"
@@ -131,7 +131,7 @@ Repository Pattern, Soft Delete, MinIO (S3-compatible), Presigned URL, Node.js S
 4. "Soft Delete vs Hard Delete: khi nào dùng cái nào?"
 
 ### ✅ Tiêu chí hoàn thành
-- [ ] CRUD Product hoạt động, ảnh sản phẩm hiển thị trên React từ MinIO
+- [ ] CRUD Product hoạt động, ảnh sản phẩm hiển thị trên Next.js từ MinIO
 - [ ] Delete product → DB vẫn còn record, có `deleted_at`
 - [ ] Upload ảnh qua Presigned URL thành công
 
@@ -150,7 +150,7 @@ Elasticsearch (Inverted Index, Analyzer, Mapping, Relevance Scoring), PostgreSQL
 - **N+1 Query:** Lấy 100 sản phẩm → rồi loop 100 lần query category cho từng sản phẩm = 101 queries. Fix: 1 query JOIN = 1 query duy nhất.
 
 ### 🔧 Công nghệ sử dụng
-`Elasticsearch` · `PostgreSQL` · `Prisma` · `B-Tree Index` · `Hash Index` · `Composite Index` · `Partial Index` · `Covering Index` · `GIN Index` · `EXPLAIN ANALYZE` · `Cursor Pagination` · `Connection Pooling` · `Materialized View` · `React`
+`Elasticsearch` · `PostgreSQL` · `Prisma` · `B-Tree Index` · `Hash Index` · `Composite Index` · `Partial Index` · `Covering Index` · `GIN Index` · `EXPLAIN ANALYZE` · `Cursor Pagination` · `Connection Pooling` · `Materialized View` · `Next.js`
 
 ### ❓ Câu hỏi phỏng vấn Phase 4
 1. "Elasticsearch khác gì PostgreSQL Full-text Search?"
@@ -181,10 +181,10 @@ Redis Caching (Cache Aside, Cache Invalidation, TTL, Cache Stampede), Distribute
 - **Cache Stampede:** Cache hết hạn → 10,000 request đồng loạt chọc DB → DB cháy. Fix: mutex lock khi rebuild cache.
 
 ### 🔧 Công nghệ sử dụng
-`Redis` · `Redlock` · `Cache Aside` · `Cache Invalidation` · `TTL` · `Cache Stampede Prevention` · `Distributed Lock` · `PostgreSQL Optimistic Locking` · `PostgreSQL Pessimistic Locking` · `React`
+`Redis` · `Redlock` · `Cache Aside` · `Cache Invalidation` · `TTL` · `Cache Stampede Prevention` · `Distributed Lock` · `PostgreSQL Optimistic Locking` · `PostgreSQL Pessimistic Locking` · `Next.js`
 
 ### ❓ Câu hỏi phỏng vấn Phase 5
-1. **"Làm sao để đảm bảo không bán vượt kho khi Flash Sale?" (Câu hỏi số 1 phỏng vấn)** 
+1. **"Làm sao để đảm bảo không bán vượt kho khi Flash Sale?" (Câu hỏi số 1 phỏng vấn)**
 2. "Cache Aside vs Write Through: khác nhau thế nào?"
 3. "Cache Invalidation khó ở chỗ nào?"
 4. "Optimistic Lock vs Pessimistic Lock: khi nào dùng cái nào?"
@@ -241,7 +241,7 @@ WebSocket, Socket.IO (Gateway, Namespace, Room), Redis Adapter (Scale Socket), R
 - **Room:** Mỗi user join room `user:123`. Server chỉ emit vào room `user:123` → chỉ user 123 nhận, không broadcast cho tất cả.
 
 ### 🔧 Công nghệ sử dụng
-`Socket.IO` · `@nestjs/websockets` · `Socket.IO Redis Adapter` · `Redis Pub/Sub` · `Namespace` · `Room` · `Heartbeat` · `React socket.io-client`
+`Socket.IO` · `@nestjs/websockets` · `Socket.IO Redis Adapter` · `Redis Pub/Sub` · `Namespace` · `Room` · `Heartbeat` · `Next.js socket.io-client`
 
 ### ❓ Câu hỏi phỏng vấn Phase 7
 1. "WebSocket khác gì REST API?"
@@ -250,7 +250,7 @@ WebSocket, Socket.IO (Gateway, Namespace, Room), Redis Adapter (Scale Socket), R
 4. "Heartbeat/Ping-Pong dùng để làm gì?"
 
 ### ✅ Tiêu chí hoàn thành
-- [ ] Worker xử lý xong → Toast hiện trên React NGAY LẬP TỨC
+- [ ] Worker xử lý xong → Toast hiện trên Next.js NGAY LẬP TỨC
 - [ ] Mở 2 tab trình duyệt, login 2 user → mỗi user chỉ nhận noti CỦA MÌNH
 
 ---
@@ -396,3 +396,4 @@ Jest (Unit Test, Mocking, Fixtures, Code Coverage), Supertest (Integration/E2E T
 | 11. Security | Helmet, CORS, Brute-force, Sanitization, XSS/SQLi Prevention |
 | 12. Testing | Jest, Supertest, k6, Code Coverage, Grafana Analysis |
 | Bonus | GraphQL, gRPC, GitHub Actions CI/CD, K8s, OpenTelemetry, Worker Threads, Streams |
+
