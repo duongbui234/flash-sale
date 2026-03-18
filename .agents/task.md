@@ -70,15 +70,15 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
   - [x] Carts: 25k + CartItems: 100k records
   - [x] Orders: 150k + OrderItems: 400k records
   - [x] Packages: `@faker-js/faker`, `bcrypt`, `tsx` (đã cài)
-- [ ] **[NestJS + Redis]** Cài `ioredis` + tạo Redis module (injectable service)
+- [x] **[NestJS + Redis]** Cài `ioredis` + tạo Redis module (injectable service)
 
-### 1.4 Frontend React
-- [ ] **[React + Vite]** `npm create vite@latest frontend -- --template react-ts`
-- [ ] **[React]** Setup Axios instance với base URL, interceptors cho JWT auto-attach
-- [ ] **[React]** Tạo cấu trúc thư mục: `pages/`, `components/`, `hooks/`, `services/`, `context/`
+### 1.4 Frontend Next.js
+- [x] **[Next.js]** `npx create-next-app@latest frontend --typescript --tailwind --eslint --app --src-dir --use-npm --import-alias "@/*" --no-turbopack`
+- [x] **[Next.js]** Setup Axios instance với base URL, interceptors cho JWT auto-attach
+- [x] **[Next.js]** Tạo cấu trúc thư mục: `app/`, `components/`, `hooks/`, `services/`, `lib/`
 
 ### 1.5 Reverse Proxy & Process Manager
-- [ ] **[Nginx]** Viết `nginx.conf`: proxy pass `/api` → NestJS, `/` → React build, `/minio` → MinIO
+- [ ] **[Nginx]** Viết `nginx.conf`: proxy pass `/api` → NestJS, `/` → Next.js build, `/minio` → MinIO
 - [ ] **[PM2]** Viết `ecosystem.config.js`: ≥2 instances (Cluster Mode), auto-restart
 
 ---
@@ -121,10 +121,10 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [ ] **[Redis]** Implement Rate Limiting Guard: đếm request/IP trong Redis (Sliding Window algorithm)
 - [ ] **[NestJS — Guard]** `RateLimitGuard`: check Redis counter, nếu vượt ngưỡng → `429 Too Many Requests`
 
-### 2.6 Frontend Auth [React]
-- [ ] **[React]** Trang Login form → gọi API → lưu token vào memory (KHÔNG localStorage)
-- [ ] **[React]** Axios interceptor: auto attach Access Token, auto refresh khi 401
-- [ ] **[React]** Protected Route component (redirect nếu chưa login)
+### 2.6 Frontend Auth [Next.js]
+- [ ] **[Next.js]** Trang Login form → gọi API → lưu token vào memory (KHÔNG localStorage)
+- [ ] **[Next.js]** Axios interceptor: auto attach Access Token, auto refresh khi 401
+- [ ] **[Next.js]** Protected Route component (redirect nếu chưa login)
 
 ---
 
@@ -141,13 +141,13 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [ ] **[MinIO]** Cài `minio` npm package, tạo MinIO Client service trong NestJS
 - [ ] **[MinIO]** API `POST /upload/presigned` → sinh Presigned PUT URL (TTL = 5 phút)
 - [ ] **[MinIO — Streaming]** (Nâng cao) API upload file qua backend dùng Node.js Streams (không load hết RAM)
-- [ ] **[React]** Frontend nhận Presigned URL → upload ảnh trực tiếp lên MinIO (fetch PUT)
+- [ ] **[Next.js]** Frontend nhận Presigned URL → upload ảnh trực tiếp lên MinIO (fetch PUT)
 - [ ] **[Prisma]** Lưu URL ảnh vào cột `image_url` của Product trong PostgreSQL
 
-### 3.3 Frontend Product [React]
-- [ ] **[React]** Trang danh sách sản phẩm: fetch API, hiển thị card grid
-- [ ] **[React]** Trang chi tiết sản phẩm
-- [ ] **[React]** Admin: form tạo/sửa sản phẩm + upload ảnh
+### 3.3 Frontend Product [Next.js]
+- [ ] **[Next.js]** Trang danh sách sản phẩm: fetch API, hiển thị card grid
+- [ ] **[Next.js]** Trang chi tiết sản phẩm
+- [ ] **[Next.js]** Admin: form tạo/sửa sản phẩm + upload ảnh
 
 ---
 
@@ -188,8 +188,8 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [ ] **[Prisma]** Fix N+1 Query: dùng `include` / `select` relations thay vì loop query
 - [ ] **[PostgreSQL — Materialized View]** Tạo Materialized View cho thống kê sản phẩm bán chạy
 
-### 4.5 Frontend Search [React]
-- [ ] **[React]** Thanh tìm kiếm với debounce (300ms) → gọi Search API → hiển thị kết quả
+### 4.5 Frontend Search [Next.js]
+- [ ] **[Next.js]** Thanh tìm kiếm với debounce (300ms) → gọi Search API → hiển thị kết quả
 
 ---
 
@@ -217,8 +217,8 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [ ] **[NestJS]** Endpoint `POST /api/v1/orders` → Guard + Validate + Check Redis stock + Lock + Trừ kho Redis
 - [ ] **[Redis — Cache Stampede Prevention]** Implement mutex lock khi rebuild cache sản phẩm
 
-### 5.4 Frontend Flash Sale [React]
-- [ ] **[React]** Trang Flash Sale: countdown timer + nút "Mua Ngay" + hiển thị số lượng còn lại
+### 5.4 Frontend Flash Sale [Next.js]
+- [ ] **[Next.js]** Trang Flash Sale: countdown timer + nút "Mua Ngay" + hiển thị số lượng còn lại
 
 ---
 
@@ -274,11 +274,11 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [ ] **[Socket.IO — Heartbeat]** Cấu hình `pingInterval` + `pingTimeout` để phát hiện client disconnect
 - [ ] **[Socket.IO]** Handle `reconnect`: client tự reconnect + rejoin room
 
-### 7.4 Frontend Realtime [React + Socket.IO]
-- [ ] **[React + Socket.IO]** Cài `socket.io-client`, tạo custom hook `useSocket()`
-- [ ] **[React]** Listen event `order:success` → Toast thông báo "Đặt hàng thành công! 🎉"
-- [ ] **[React]** Listen event `order:failed` → Toast thông báo "Đặt hàng thất bại ❌"
-- [ ] **[React]** Listen event `order:expired` → Toast "Đơn hàng đã hết hạn thanh toán"
+### 7.4 Frontend Realtime [Next.js + Socket.IO]
+- [ ] **[Next.js + Socket.IO]** Cài `socket.io-client`, tạo custom hook `useSocket()`
+- [ ] **[Next.js]** Listen event `order:success` → Toast thông báo "Đặt hàng thành công! 🎉"
+- [ ] **[Next.js]** Listen event `order:failed` → Toast thông báo "Đặt hàng thất bại ❌"
+- [ ] **[Next.js]** Listen event `order:expired` → Toast "Đơn hàng đã hết hạn thanh toán"
 
 ---
 
@@ -300,7 +300,7 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [ ] **[HMAC SHA256]** Mock Payment ký payload bằng HMAC-SHA256 với secret key
 - [ ] **[NestJS]** Webhook receiver: verify HMAC signature → đảm bảo request đến từ Payment Gateway thật
 - [ ] **[PostgreSQL]** Cập nhật order status → `PAID`
-- [ ] **[Socket.IO]** Bắn event → React hiển thị "Thanh toán thành công! ✅"
+- [ ] **[Socket.IO]** Bắn event → Next.js hiển thị "Thanh toán thành công! ✅"
 
 ---
 
@@ -444,3 +444,4 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [ ] **[SSE]** Implement Server-Sent Events như alternative cho Socket.IO (so sánh ưu/nhược)
 - [ ] **[Node.js — Worker Threads]** Offload tác vụ nặng CPU (generate report, image processing) sang Worker Thread
 - [ ] **[Node.js — Streams]** Export CSV hàng triệu records bằng Streams (không load hết RAM)
+
