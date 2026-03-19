@@ -86,22 +86,22 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 ## Phase 2: Auth & API Design
 
 ### 2.1 API Standards [RESTful + TypeScript]
-- [ ] **[TypeScript — Generics]** Viết base `ResponseDto<T>` dùng Generics:
+- [x] **[TypeScript — Generics]** Viết base `ResponseDto<T>` dùng Generics:
   ```ts
   class ResponseDto<T> { success: boolean; data: T; meta?: PaginationMeta }
   ```
 - [ ] **[TypeScript — Utility Types]** Viết `PaginationDto` dùng `Pick`, `Partial`
-- [ ] **[TypeScript — Const Assertion]** Định nghĩa status constants: `as const`
+- [x] **[TypeScript — Const Assertion]** Định nghĩa status constants: `as const`
 - [ ] **[TypeScript — Discriminated Unions]** Viết Result type cho service layer
-- [ ] **[NestJS]** Cấu hình global prefix `/api/v1` (API Versioning URL-based)
-- [ ] **[NestJS — Pipe]** Global `ValidationPipe` + `class-validator` + `class-transformer`
-- [ ] **[NestJS — Filter]** Global `HttpExceptionFilter` → format response lỗi chuẩn `{ success, statusCode, message, errors }`
-- [ ] **[NestJS — Interceptor]** `TransformInterceptor` → wrap mọi response thành format chuẩn `{ success, data }`
+- [x] **[NestJS]** Cấu hình global prefix `/api/v1` (API Versioning URL-based)
+- [x] **[NestJS — Pipe]** Global `ValidationPipe` + `class-validator` + `class-transformer`
+- [x] **[NestJS — Filter]** Global `HttpExceptionFilter` → format response lỗi chuẩn `{ success, statusCode, message, errors }`
+- [x] **[NestJS — Interceptor]** `TransformInterceptor` → wrap mọi response thành format chuẩn `{ success, data }`
 
 ### 2.2 Swagger API Documentation
-- [ ] **[Swagger / OpenAPI]** `npm install @nestjs/swagger` → setup `SwaggerModule` trong `main.ts`
+- [x] **[Swagger / OpenAPI]** `npm install @nestjs/swagger` → setup `SwaggerModule` trong `main.ts`
 - [ ] **[Swagger]** Gắn decorator `@ApiTags`, `@ApiOperation`, `@ApiResponse`, `@ApiBearerAuth` cho mỗi endpoint
-- [ ] **[Swagger]** Verify: mở `http://localhost:3000/api/docs` → thấy tài liệu API sinh tự động
+- [x] **[Swagger]** Verify: mở `http://localhost:3000/api/docs` → thấy tài liệu API sinh tự động
 
 ### 2.3 Authentication [JWT + Redis + bcrypt]
 - [ ] **[bcrypt]** Register endpoint: hash password với bcrypt + salt rounds
