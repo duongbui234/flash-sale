@@ -90,9 +90,9 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
   ```ts
   class ResponseDto<T> { success: boolean; data: T; meta?: PaginationMeta }
   ```
-- [ ] **[TypeScript — Utility Types]** Viết `PaginationDto` dùng `Pick`, `Partial`
+- [x] **[TypeScript — Utility Types]** Viết `PaginationDto` dùng `Pick`, `Partial`
 - [x] **[TypeScript — Const Assertion]** Định nghĩa status constants: `as const`
-- [ ] **[TypeScript — Discriminated Unions]** Viết Result type cho service layer
+- [x] **[TypeScript — Discriminated Unions]** Viết Result type cho service layer
 - [x] **[NestJS]** Cấu hình global prefix `/api/v1` (API Versioning URL-based)
 - [x] **[NestJS — Pipe]** Global `ValidationPipe` + `class-validator` + `class-transformer`
 - [x] **[NestJS — Filter]** Global `HttpExceptionFilter` → format response lỗi chuẩn `{ success, statusCode, message, errors }`
@@ -104,18 +104,19 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [x] **[Swagger]** Verify: mở `http://localhost:3000/api/docs` → thấy tài liệu API sinh tự động
 
 ### 2.3 Authentication [JWT + Redis + bcrypt]
-- [ ] **[bcrypt]** Register endpoint: hash password với bcrypt + salt rounds
-- [ ] **[JWT]** Login endpoint: verify password → Sign JWT Access Token (15 phút) + Refresh Token (7 ngày)
-- [ ] **[Redis]** Lưu Refresh Token vào Redis (key = userId, value = refreshToken, TTL = 7 ngày)
-- [ ] **[JWT]** Refresh endpoint: verify Refresh Token → **Token Rotation** (sinh cặp mới, xóa cặp cũ trong Redis)
-- [ ] **[NestJS — Guard]** `JwtAuthGuard`: verify Access Token từ header `Authorization: Bearer xxx`
-- [ ] **[TypeScript — Declaration Merging]** Mở rộng Express Request type thêm field `user: { id, role }`
+- [x] **[bcrypt]** Register endpoint: hash password với bcrypt + salt rounds
+- [x] **[JWT]** Login endpoint: verify password → Sign JWT Access Token (15 phút) + Refresh Token (7 ngày)
+- [x] **[Redis]** Lưu Refresh Token vào Redis (key = userId, value = refreshToken, TTL = 7 ngày)
+- [x] **[JWT]** Refresh endpoint: verify Refresh Token → **Token Rotation** (sinh cặp mới, xóa cặp cũ trong Redis)
+- [x] **[NestJS — Guard]** `JwtAuthGuard`: verify Access Token từ header `Authorization: Bearer xxx`
+- [x] **[TypeScript — Declaration Merging]** Mở rộng Express Request type thêm field `user: { id, role }`
+- [ ] **[Prisma — Transaction]** Bọc luồng Register bằng `$transaction` để đảm bảo Atomicity (tránh tạo User mà không có Token)
 
 ### 2.4 Authorization [RBAC]
-- [ ] **[TypeScript — Enum]** Định nghĩa `Role` enum: `USER`, `ADMIN`
-- [ ] **[NestJS — Decorator]** Custom decorator `@Roles('ADMIN')` dùng `SetMetadata`
-- [ ] **[NestJS — Guard]** `RolesGuard`: check `user.role` với `@Roles` metadata
-- [ ] **[TypeScript — Type Guard]** Viết `isAdmin(user): user is AdminUser` type guard
+- [x] **[TypeScript — Enum]** Định nghĩa `Role` enum: `USER`, `ADMIN`
+- [x] **[NestJS — Decorator]** Custom decorator `@Roles('ADMIN')` dùng `SetMetadata`
+- [x] **[NestJS — Guard]** `RolesGuard`: check `user.role` với `@Roles` metadata
+- [x] **[TypeScript — Type Guard]** Viết `isAdmin(user): user is AdminUser` type guard
 
 ### 2.5 Rate Limiting [Redis]
 - [ ] **[Redis]** Implement Rate Limiting Guard: đếm request/IP trong Redis (Sliding Window algorithm)
