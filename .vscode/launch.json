@@ -5,11 +5,13 @@
       "name": "Debug NestJS",
       "type": "node",
       "request": "launch",
-      "runtimeArgs": ["--nolazy", "-r", "ts-node/register"],
-      "args": ["src/main.ts"],
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "start:debug"],
       "cwd": "${workspaceFolder}/backend",
       "sourceMaps": true,
-      "console": "integratedTerminal"
+      "console": "integratedTerminal",
+      "restart": true,
+      "autoAttachChildProcesses": true
     }
   ]
 }
