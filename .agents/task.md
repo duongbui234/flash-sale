@@ -119,8 +119,8 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [x] **[TypeScript — Type Guard]** Viết `isAdmin(user): user is AdminUser` type guard
 
 ### 2.5 Rate Limiting [Redis]
-- [ ] **[Redis]** Implement Rate Limiting Guard: đếm request/IP trong Redis (Sliding Window algorithm)
-- [ ] **[NestJS — Guard]** `RateLimitGuard`: check Redis counter, nếu vượt ngưỡng → `429 Too Many Requests`
+- [x] **[Redis]** Implement Rate Limiting Guard: đếm request/IP trong Redis (Sliding Window algorithm)
+- [x] **[NestJS — Guard]** `RateLimitGuard`: check Redis counter, nếu vượt ngưỡng → `429 Too Many Requests`
 
 ### 2.6 Frontend Auth [Next.js]
 - [ ] **[Next.js]** Trang Login form → gọi API → lưu token vào memory (KHÔNG localStorage)
