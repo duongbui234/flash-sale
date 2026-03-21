@@ -100,7 +100,7 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 
 ### 2.2 Swagger API Documentation
 - [x] **[Swagger / OpenAPI]** `npm install @nestjs/swagger` → setup `SwaggerModule` trong `main.ts`
-- [ ] **[Swagger]** Gắn decorator `@ApiTags`, `@ApiOperation`, `@ApiResponse`, `@ApiBearerAuth` cho mỗi endpoint
+- [x] **[Swagger]** Gắn decorator `@ApiTags`, `@ApiOperation`, `@ApiResponse`, `@ApiBearerAuth` cho mỗi endpoint
 - [x] **[Swagger]** Verify: mở `http://localhost:3000/api/docs` → thấy tài liệu API sinh tự động
 
 ### 2.3 Authentication [JWT + Redis + bcrypt]
@@ -110,7 +110,7 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [x] **[JWT]** Refresh endpoint: verify Refresh Token → **Token Rotation** (sinh cặp mới, xóa cặp cũ trong Redis)
 - [x] **[NestJS — Guard]** `JwtAuthGuard`: verify Access Token từ header `Authorization: Bearer xxx`
 - [x] **[TypeScript — Declaration Merging]** Mở rộng Express Request type thêm field `user: { id, role }`
-- [ ] **[Prisma — Transaction]** Bọc luồng Register bằng `$transaction` để đảm bảo Atomicity (tránh tạo User mà không có Token)
+- [x] **[Prisma — Transaction]** Bọc luồng Register bằng `$transaction` để đảm bảo Atomicity (tránh tạo User mà không có Token)
 
 ### 2.4 Authorization [RBAC]
 - [x] **[TypeScript — Enum]** Định nghĩa `Role` enum: `USER`, `ADMIN`

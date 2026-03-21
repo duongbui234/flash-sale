@@ -15,28 +15,31 @@ export class AuthService {
     ) {}
 
     async register(dto: RegisterDto) {
-        // 1. Check email exists
-        const checkExisted = await this.prismaServ.user.findUnique({
-            where: {
-                email: dto.email,
-            },
-        });
-        if (checkExisted) {
-            throw new ConflictException('Email đã tồn tại');
-        }
+        // $transaction: Nếu bất kỳ bước nào fail → Rollback tất cả
+        return this.prismaServ.$transaction(async (tx) => {
+            // 1. Check email exists
+            const checkExisted = await tx.user.findUnique({
+                where: {
+                    email: dto.email,
+                },
+            });
+            if (checkExisted) {
+                throw new ConflictException('Email đã tồn tại');
+            }
 
-        // 2. Hash password
-        const hashedPassword = await bcrypt.hash(dto.password, 10);
-        // 3. Create user
-        const user = await this.prismaServ.user.create({
-            data: {
-                email: dto.email,
-                password: hashedPassword,
-                name: dto.name,
-            },
-        });
-        // 4. Generate JWT
-        return this.generateTokens(user.id, user.role);
+            // 2. Hash password
+            const hashedPassword = await bcrypt.hash(dto.password, 10);
+            // 3. Create user
+            const user = await tx.user.create({
+                data: {
+                    email: dto.email,
+                    password: hashedPassword,
+                    name: dto.name,
+                },
+            });
+            // 4. Generate JWT
+            return this.generateTokens(user.id, user.role);
+        })
     }
 
     async login(dto: LoginDto) {
