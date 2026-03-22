@@ -123,9 +123,9 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [x] **[NestJS — Guard]** `RateLimitGuard`: check Redis counter, nếu vượt ngưỡng → `429 Too Many Requests`
 
 ### 2.6 Frontend Auth [Next.js]
-- [ ] **[Next.js]** Trang Login form → gọi API → lưu token vào memory (KHÔNG localStorage)
-- [ ] **[Next.js]** Axios interceptor: auto attach Access Token, auto refresh khi 401
-- [ ] **[Next.js]** Protected Route component (redirect nếu chưa login)
+- [x] **[Next.js]** Trang Login form → gọi API → lưu token vào memory (KHÔNG localStorage)
+- [x] **[Next.js]** Axios interceptor: auto attach Access Token, auto refresh khi 401
+- [x] **[Next.js]** Protected Route component (redirect nếu chưa login)
 
 ---
 
