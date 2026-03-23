@@ -388,6 +388,8 @@ export const ModelName = {
   CartItem: 'CartItem',
   Campaign: 'Campaign',
   Coupon: 'Coupon',
+  FileObject: 'FileObject',
+  FileReference: 'FileReference',
   Inventory: 'Inventory',
   Order: 'Order',
   OrderItem: 'OrderItem',
@@ -409,7 +411,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "cart" | "cartItem" | "campaign" | "coupon" | "inventory" | "order" | "orderItem" | "product" | "shop" | "user"
+    modelProps: "cart" | "cartItem" | "campaign" | "coupon" | "fileObject" | "fileReference" | "inventory" | "order" | "orderItem" | "product" | "shop" | "user"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -706,6 +708,154 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.CouponCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.CouponCountAggregateOutputType> | number
+        }
+      }
+    }
+    FileObject: {
+      payload: Prisma.$FileObjectPayload<ExtArgs>
+      fields: Prisma.FileObjectFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.FileObjectFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.FileObjectFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload>
+        }
+        findFirst: {
+          args: Prisma.FileObjectFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.FileObjectFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload>
+        }
+        findMany: {
+          args: Prisma.FileObjectFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload>[]
+        }
+        create: {
+          args: Prisma.FileObjectCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload>
+        }
+        createMany: {
+          args: Prisma.FileObjectCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.FileObjectCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload>[]
+        }
+        delete: {
+          args: Prisma.FileObjectDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload>
+        }
+        update: {
+          args: Prisma.FileObjectUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload>
+        }
+        deleteMany: {
+          args: Prisma.FileObjectDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.FileObjectUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.FileObjectUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload>[]
+        }
+        upsert: {
+          args: Prisma.FileObjectUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileObjectPayload>
+        }
+        aggregate: {
+          args: Prisma.FileObjectAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateFileObject>
+        }
+        groupBy: {
+          args: Prisma.FileObjectGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.FileObjectGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.FileObjectCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.FileObjectCountAggregateOutputType> | number
+        }
+      }
+    }
+    FileReference: {
+      payload: Prisma.$FileReferencePayload<ExtArgs>
+      fields: Prisma.FileReferenceFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.FileReferenceFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.FileReferenceFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload>
+        }
+        findFirst: {
+          args: Prisma.FileReferenceFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.FileReferenceFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload>
+        }
+        findMany: {
+          args: Prisma.FileReferenceFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload>[]
+        }
+        create: {
+          args: Prisma.FileReferenceCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload>
+        }
+        createMany: {
+          args: Prisma.FileReferenceCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.FileReferenceCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload>[]
+        }
+        delete: {
+          args: Prisma.FileReferenceDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload>
+        }
+        update: {
+          args: Prisma.FileReferenceUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload>
+        }
+        deleteMany: {
+          args: Prisma.FileReferenceDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.FileReferenceUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.FileReferenceUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload>[]
+        }
+        upsert: {
+          args: Prisma.FileReferenceUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$FileReferencePayload>
+        }
+        aggregate: {
+          args: Prisma.FileReferenceAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateFileReference>
+        }
+        groupBy: {
+          args: Prisma.FileReferenceGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.FileReferenceGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.FileReferenceCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.FileReferenceCountAggregateOutputType> | number
         }
       }
     }
@@ -1251,6 +1401,40 @@ export const CouponScalarFieldEnum = {
 export type CouponScalarFieldEnum = (typeof CouponScalarFieldEnum)[keyof typeof CouponScalarFieldEnum]
 
 
+export const FileObjectScalarFieldEnum = {
+  id: 'id',
+  checksum: 'checksum',
+  bucket: 'bucket',
+  folder: 'folder',
+  objectKey: 'objectKey',
+  originalName: 'originalName',
+  mimeType: 'mimeType',
+  size: 'size',
+  width: 'width',
+  height: 'height',
+  refCount: 'refCount',
+  status: 'status',
+  createdAt: 'createdAt'
+} as const
+
+export type FileObjectScalarFieldEnum = (typeof FileObjectScalarFieldEnum)[keyof typeof FileObjectScalarFieldEnum]
+
+
+export const FileReferenceScalarFieldEnum = {
+  id: 'id',
+  fileId: 'fileId',
+  entityType: 'entityType',
+  entityId: 'entityId',
+  uploadedBy: 'uploadedBy',
+  deletedBy: 'deletedBy',
+  deleted: 'deleted',
+  createdAt: 'createdAt',
+  deletedAt: 'deletedAt'
+} as const
+
+export type FileReferenceScalarFieldEnum = (typeof FileReferenceScalarFieldEnum)[keyof typeof FileReferenceScalarFieldEnum]
+
+
 export const InventoryScalarFieldEnum = {
   id: 'id',
   productId: 'productId',
@@ -1473,6 +1657,20 @@ export type ListEnumDiscountTypeFieldRefInput<$PrismaModel> = FieldRefInputType<
 
 
 /**
+ * Reference to a field of type 'FileStatus'
+ */
+export type EnumFileStatusFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'FileStatus'>
+    
+
+
+/**
+ * Reference to a field of type 'FileStatus[]'
+ */
+export type ListEnumFileStatusFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'FileStatus[]'>
+    
+
+
+/**
  * Reference to a field of type 'OrderStatus'
  */
 export type EnumOrderStatusFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'OrderStatus'>
@@ -1598,6 +1796,8 @@ export type GlobalOmitConfig = {
   cartItem?: Prisma.CartItemOmit
   campaign?: Prisma.CampaignOmit
   coupon?: Prisma.CouponOmit
+  fileObject?: Prisma.FileObjectOmit
+  fileReference?: Prisma.FileReferenceOmit
   inventory?: Prisma.InventoryOmit
   order?: Prisma.OrderOmit
   orderItem?: Prisma.OrderItemOmit

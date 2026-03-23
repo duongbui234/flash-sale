@@ -55,6 +55,8 @@ export const ModelName = {
   CartItem: 'CartItem',
   Campaign: 'Campaign',
   Coupon: 'Coupon',
+  FileObject: 'FileObject',
+  FileReference: 'FileReference',
   Inventory: 'Inventory',
   Order: 'Order',
   OrderItem: 'OrderItem',
@@ -136,6 +138,40 @@ export const CouponScalarFieldEnum = {
 } as const
 
 export type CouponScalarFieldEnum = (typeof CouponScalarFieldEnum)[keyof typeof CouponScalarFieldEnum]
+
+
+export const FileObjectScalarFieldEnum = {
+  id: 'id',
+  checksum: 'checksum',
+  bucket: 'bucket',
+  folder: 'folder',
+  objectKey: 'objectKey',
+  originalName: 'originalName',
+  mimeType: 'mimeType',
+  size: 'size',
+  width: 'width',
+  height: 'height',
+  refCount: 'refCount',
+  status: 'status',
+  createdAt: 'createdAt'
+} as const
+
+export type FileObjectScalarFieldEnum = (typeof FileObjectScalarFieldEnum)[keyof typeof FileObjectScalarFieldEnum]
+
+
+export const FileReferenceScalarFieldEnum = {
+  id: 'id',
+  fileId: 'fileId',
+  entityType: 'entityType',
+  entityId: 'entityId',
+  uploadedBy: 'uploadedBy',
+  deletedBy: 'deletedBy',
+  deleted: 'deleted',
+  createdAt: 'createdAt',
+  deletedAt: 'deletedAt'
+} as const
+
+export type FileReferenceScalarFieldEnum = (typeof FileReferenceScalarFieldEnum)[keyof typeof FileReferenceScalarFieldEnum]
 
 
 export const InventoryScalarFieldEnum = {

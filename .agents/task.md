@@ -139,8 +139,9 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [x] **[NestJS — Guard]** `POST`, `PATCH`, `DELETE` products → chỉ cho ADMIN (dùng `@Roles('ADMIN')`)
 
 ### 3.2 File Upload [MinIO + Presigned URL]
-- [ ] **[MinIO]** Cài `minio` npm package, tạo MinIO Client service trong NestJS
-- [ ] **[MinIO]** API `POST /upload/presigned` → sinh Presigned PUT URL (TTL = 5 phút)
+- [x] **[MinIO]** Cài `minio` npm package, tạo MinIO Client service trong NestJS
+- [x] **[MinIO]** API `POST /upload/presigned` → sinh Presigned PUT URL (TTL = 5 phút)
+- [x] **[Prisma]** Tạo File Management System (file_objects + file_references) — Checksum dedup, Reference counting
 - [ ] **[MinIO — Streaming]** (Nâng cao) API upload file qua backend dùng Node.js Streams (không load hết RAM)
 - [ ] **[Next.js]** Frontend nhận Presigned URL → upload ảnh trực tiếp lên MinIO (fetch PUT)
 - [ ] **[Prisma]** Lưu URL ảnh vào cột `image_url` của Product trong PostgreSQL
