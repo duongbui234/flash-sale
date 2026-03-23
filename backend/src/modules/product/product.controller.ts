@@ -1,0 +1,84 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, UseGuards } from "@nestjs/common";
+import { ProductService } from "./product.service";
+import { CreateProductDto } from "./dto/create-product.dto";
+import { UpdateProductDto } from "./dto/update-product.dto";
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { ResponseMessage } from "src/common/decorators/response-message.decorator";
+import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { Role } from 'src/common/constants/role.constant';
+import { Roles } from 'src/common/decorators/roles.decorator';
+import { RoleGuard } from 'src/common/guards/roles.guard';
+
+@ApiTags('Product')
+@Controller('products')
+export class ProductController {
+    constructor(private readonly productService: ProductService) { }
+
+    @Post()
+    @UseGuards(JwtAuthGuard, RoleGuard)
+    @Roles(Role.ADMIN)
+    @ApiOperation({ summary: 'Tạo sản phẩm mới' })
+    @ResponseMessage('Tạo sản phẩm mới thành công')
+    @ApiBearerAuth()
+    @ApiResponse({ status: 201, description: 'Tạo sản phẩm mới thành công' })
+    @ApiResponse({ status: 401, description: 'Unauthorized' })
+    async create(@Body() dto: CreateProductDto) {
+        return this.productService.create(dto);
+    }
+
+    @Get()
+    @ApiOperation({ summary: 'Lấy danh sách sản phẩm' })
+    @ResponseMessage('Lấy danh sách sản phẩm thành công')
+    @ApiResponse({ status: 200, description: 'Lấy danh sách sản phẩm thành công' })
+    async findAll() {
+        return this.productService.findAll();
+    }
+
+    @Get(':id')
+    @ApiOperation({ summary: 'Lấy thông tin sản phẩm' })
+    @ResponseMessage('Lấy thông tin sản phẩm thành công')
+    @ApiResponse({ status: 200, description: 'Lấy thông tin sản phẩm thành công' })
+    @ApiResponse({ status: 404, description: 'Không tìm thấy sản phẩm' })
+    async findOne(@Param('id') id: string) {
+        return this.productService.findOne(id);
+    }
+
+    @Patch(':id')
+    @UseGuards(JwtAuthGuard, RoleGuard)
+    @Roles(Role.ADMIN)
+    @ApiOperation({ summary: 'Cập nhật thông tin sản phẩm' })
+    @ResponseMessage('Cập nhật thông tin sản phẩm thành công')
+    @ApiBearerAuth()
+    @ApiResponse({ status: 200, description: 'Cập nhật thông tin sản phẩm thành công' })
+    @ApiResponse({ status: 401, description: 'Unauthorized' })
+    @ApiResponse({ status: 404, description: 'Không tìm thấy sản phẩm' })
+    async update(@Param('id') id: string, @Body() dto: UpdateProductDto) {
+        return this.productService.update(id, dto);
+    }
+
+    @Delete(':id')
+    @UseGuards(JwtAuthGuard, RoleGuard)
+    @Roles(Role.ADMIN)
+    @ApiOperation({ summary: 'Xóa sản phẩm' })
+    @ResponseMessage('Xóa sản phẩm thành công')
+    @ApiBearerAuth()
+    @ApiResponse({ status: 200, description: 'Xóa sản phẩm thành công' })
+    @ApiResponse({ status: 401, description: 'Unauthorized' })
+    @ApiResponse({ status: 404, description: 'Không tìm thấy sản phẩm' })
+    async softDelete(@Param('id') id: string) {
+        return this.productService.softDelete(id);
+    }
+
+    @Patch(':id/restore')
+    @UseGuards(JwtAuthGuard, RoleGuard)
+    @Roles(Role.ADMIN)
+    @ApiOperation({ summary: 'Khôi phục sản phẩm' })
+    @ResponseMessage('Khôi phục sản phẩm thành công')
+    @ApiBearerAuth()
+    @ApiResponse({ status: 200, description: 'Khôi phục sản phẩm thành công' })
+    @ApiResponse({ status: 401, description: 'Unauthorized' })
+    @ApiResponse({ status: 404, description: 'Không tìm thấy sản phẩm' })
+    async restore(@Param('id') id: string) {
+        return this.productService.restore(id);
+    }
+}

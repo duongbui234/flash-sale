@@ -4,9 +4,11 @@ import { RedisModule } from './common/redis/redis.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
+import { ProductModule } from './modules/product/product.module';
+import { JwtConfigModule } from './common/jwt/jwt-config.module';
 
 @Module({
-  imports: [RedisModule, AuthModule, PrismaModule],
+  imports: [RedisModule, AuthModule, PrismaModule, ProductModule, JwtConfigModule],
   controllers: [],
   providers: [
     {
