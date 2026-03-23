@@ -60,6 +60,16 @@ export type Campaign = Prisma.CampaignModel
  */
 export type Coupon = Prisma.CouponModel
 /**
+ * Model FileObject
+ * 
+ */
+export type FileObject = Prisma.FileObjectModel
+/**
+ * Model FileReference
+ * 
+ */
+export type FileReference = Prisma.FileReferenceModel
+/**
  * Model Inventory
  * 
  */
