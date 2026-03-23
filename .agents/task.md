@@ -132,11 +132,11 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 ## Phase 3: Product CRUD & File Upload
 
 ### 3.1 Product API [NestJS + Prisma + PostgreSQL]
-- [ ] **[NestJS — Repository Pattern]** `ProductRepository` class chứa mọi DB query (tách khỏi Service)
-- [ ] **[Prisma + PostgreSQL]** CRUD: `GET /products`, `GET /products/:id`, `POST /products`, `PATCH /products/:id`
-- [ ] **[Prisma — Soft Delete]** `DELETE /products/:id` → set `deleted_at = now()` thay vì xóa thật
-- [ ] **[TypeScript — Utility Types]** `CreateProductDto` (tất cả field) vs `UpdateProductDto = Partial<CreateProductDto>`
-- [ ] **[NestJS — Guard]** `POST`, `PATCH`, `DELETE` products → chỉ cho ADMIN (dùng `@Roles('ADMIN')`)
+- [x] **[NestJS — Repository Pattern]** `ProductRepository` class chứa mọi DB query (tách khỏi Service)
+- [x] **[Prisma + PostgreSQL]** CRUD: `GET /products`, `GET /products/:id`, `POST /products`, `PATCH /products/:id`
+- [x] **[Prisma — Soft Delete]** `DELETE /products/:id` → set `deleted_at = now()` thay vì xóa thật
+- [x] **[TypeScript — Utility Types]** `CreateProductDto` (tất cả field) vs `UpdateProductDto = Partial<CreateProductDto>`
+- [x] **[NestJS — Guard]** `POST`, `PATCH`, `DELETE` products → chỉ cho ADMIN (dùng `@Roles('ADMIN')`)
 
 ### 3.2 File Upload [MinIO + Presigned URL]
 - [ ] **[MinIO]** Cài `minio` npm package, tạo MinIO Client service trong NestJS
