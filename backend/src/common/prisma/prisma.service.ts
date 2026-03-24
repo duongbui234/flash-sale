@@ -1,14 +1,18 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from 'src/generated/prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { ConfigService } from '@nestjs/config';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
-    constructor() {
-        const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
+    constructor(private readonly configService: ConfigService) {
+        const adapter = new PrismaPg({ connectionString: configService.getOrThrow<string>('DATABASE_URL') });
         super({
             adapter,
-            log: process.env.NODE_ENV === 'production' ? ['error'] : ['query', 'info', 'warn', 'error'],
+            log:
+                configService.getOrThrow<string>('NODE_ENV') === 'production'
+                    ? ['error']
+                    : ['query', 'info', 'warn', 'error'],
         });
     }
 

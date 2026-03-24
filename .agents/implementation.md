@@ -1,4 +1,4 @@
-﻿# Hướng Dẫn Thực Thi Dự Án (Implementation Guide)
+# Hướng Dẫn Thực Thi Dự Án (Implementation Guide)
 
 File này giải thích **TẠI SAO** và **CÁC BƯỚC CỤ THỂ** cho từng Phase trong [task.md](file:///C:/Users/ddevtk/.gemini/antigravity/brain/c1825d2c-553b-41fe-9d7a-b192d522b049/task.md). Mỗi Phase liệt kê rõ công nghệ sử dụng, kiến thức Senior cần nắm, và câu hỏi phỏng vấn thường gặp.
 
@@ -50,7 +50,7 @@ Docker, Docker Compose, NestJS, TypeScript Strict, Prisma ORM, Redis, Clean Arch
 **Kỹ thuật:**
 - Batch insert: `createMany()` mỗi batch 5,000 records (tránh OOM)
 - Password: hash bcrypt **1 lần** dùng chung tất cả users (seed data, không cần unique password)
-- Thứ tự seed: Users → Shops → Products → Inventories → Campaigns → Coupons → Carts → CartItems → Orders → OrderItems
+- Thứ tự seed: Users → Shops → Products → **ProductAttributes → AttributeValues → ProductSkus** → Inventories → Campaigns → Coupons → Carts → CartItems → Orders → OrderItems
 - Cleanup: `deleteMany()` theo thứ tự ngược (con trước, cha sau)
 
 **Tỷ lệ records thực tế:**
@@ -60,13 +60,16 @@ Docker, Docker Compose, NestJS, TypeScript Strict, Prisma ORM, Redis, Clean Arch
 | users | 100k | Base entity |
 | shops | 5k | ~5% users là seller |
 | products | 100k | ~20 products/shop |
-| inventories | 100k | 1-1 với product |
+| product_attributes | 150k | ~3 attributes/product (Màu, Size, Dung lượng) |
+| attribute_values | 600k | ~4 values/attribute |
+| product_skus | 500k | ~5 SKU/product (tổ hợp attribute) |
+| inventories | 500k | 1-1 với SKU (KHÔNG còn 1-1 với product) |
 | campaigns | 50 | Số chiến dịch hợp lý |
 | coupons | 5k | ~100 coupon/campaign |
 | carts | 50k | ~50% users có cart |
-| cart_items | 200k | ~4 items/cart |
+| cart_items | 200k | ~4 items/cart (có skuId) |
 | orders | 300k | ~3 orders/user |
-| order_items | 800k | ~2.6 items/order |
+| order_items | 800k | ~2.6 items/order (có skuId + skuInfo) |
 
 ### ✅ Tiêu chí hoàn thành
 - [x] `docker compose up -d` → tất cả container healthy
@@ -110,30 +113,59 @@ JWT, Refresh Token Rotation, bcrypt, RBAC, Swagger/OpenAPI, Validation Pipe, Exc
 
 ---
 
-## Phase 3: Product CRUD & File Upload
+## Phase 3: Product CRUD, Variant/SKU & File Upload
 
 ### 🎯 Mục tiêu học
-Repository Pattern, Soft Delete, MinIO (S3-compatible), Presigned URL, Node.js Streams, Utility Types (`Partial<T>`).
+Repository Pattern, Soft Delete, **Product Variant/SKU Pattern (Shopee/Tiki)**, MinIO (S3-compatible), Presigned URL, Node.js Streams, Utility Types (`Partial<T>`), **Nested DTO Validation**, **Transaction cho multi-table create**.
 
 ### 📖 Tại sao phải làm bước này?
 - **Repository Pattern:** Tách DB query ra class riêng. Service chỉ gọi `repository.findById(id)`, không biết bên trong là SQL hay NoSQL. Khi đổi DB → chỉ sửa Repository.
 - **Soft Delete:** Không bao giờ `DELETE FROM products` thật. Set `deleted_at = now()`. Dữ liệu vẫn còn, có thể khôi phục, và giữ foreign key integrity.
-- **Presigned URL:** Frontend upload ảnh TRỰC TIẾP lên MinIO (S3), không đi qua NestJS → giảm 90% bandwidth cho Backend server. Phỏng vấn hỏi rất nhiều.
+- **Product Variant/SKU:** Mọi hệ thống e-commerce lớn (Shopee/Tiki). Một sản phẩm có nhiều biến thể (màu, size, dung lượng) với giá riêng, kho riêng, ảnh riêng. Nếu không thiết kế từ đầu → phải refactor toàn bộ Cart, Order, Inventory, Search khi hệ thống lớn.
+- **Presigned URL:** Frontend upload ảnh TRỰC TIẾP lên MinIO (S3), không đi qua NestJS → giảm 90% bandwidth cho Backend server.
 - **Streams:** Upload file 100MB mà chỉ tốn 1MB RAM bằng cách đọc theo chunk thay vì load cả file.
 
+### 📚 Kiến trúc Product Variant (Shopee Pattern)
+
+```
+ Product (sản phẩm gốc: "iPhone 15")
+ ├── ProductAttribute ("Định nghĩa loại thuộc tính")
+ │   ├── "Màu sắc"  → AttributeValue: "Đỏ", "Xanh", "Đen"
+ │   └── "Dung lượng" → AttributeValue: "128GB", "256GB"
+ │
+ ├── ProductSku (tổ hợp cụ thể = 1 món hàng bán)
+ │   ├── SKU "IP15-RED-128"  → price: 25tr, inventory: 50
+ │   ├── SKU "IP15-RED-256"  → price: 28tr, inventory: 30
+ │   └── SKU "IP15-BLUE-128" → price: 25tr, inventory: 40
+ │
+ └── FileReference (entityType=SKU_IMAGE, entityId=skuId)
+     ├── Ảnh SKU "Đỏ" → gallery 5 ảnh màu đỏ
+     └── Ảnh SKU "Xanh" → gallery 5 ảnh màu xanh
+```
+
+**Key points:**
+- `Product` KHÔNG còn `price`, `originalPrice`, `imageUrl` → chuyển xuống `ProductSku`
+- `Inventory` tính theo **SKU** (không phải Product) → mỗi màu/size có kho riêng
+- `CartItem` và `OrderItem` phải có `skuId` → biết khách mua màu/size nào
+- `FileReference.entityId = skuId` + `entityType = SKU_IMAGE` → gallery ảnh riêng per-variant
+
 ### 🔧 Công nghệ sử dụng
-`NestJS` · `Prisma` · `PostgreSQL` · `MinIO` · `Presigned URL` · `Node.js Streams` · `TypeScript Utility Types` · `Next.js`
+`NestJS` · `Prisma` · `PostgreSQL` · `MinIO` · `Presigned URL` · `Node.js Streams` · `TypeScript Utility Types` · `Next.js` · `JSON column (PostgreSQL)` · `Nested DTO Validation`
 
 ### ❓ Câu hỏi phỏng vấn Phase 3
 1. "Repository Pattern là gì? Giải quyết vấn đề gì?"
 2. "Tại sao dùng Presigned URL thay vì upload qua Backend?"
 3. "Node.js Streams hoạt động như nào? Cho ví dụ?"
 4. "Soft Delete vs Hard Delete: khi nào dùng cái nào?"
+5. **"Thiết kế hệ thống Product Variant cho e-commerce. Bảng nào cần tạo? Inventory tính theo Product hay SKU?"**
+6. **"Làm sao lưu ảnh riêng cho từng variant màu sắc? (Shopee click màu đỏ → gallery đổi ảnh)"**
+7. **"Tại sao không lưu URL trực tiếp trong DB? Lưu gì thay thế?"**
 
 ### ✅ Tiêu chí hoàn thành
-- [ ] CRUD Product hoạt động, ảnh sản phẩm hiển thị trên Next.js từ MinIO
-- [ ] Delete product → DB vẫn còn record, có `deleted_at`
-- [ ] Upload ảnh qua Presigned URL thành công
+- [ ] CRUD Product + Variants hoạt động, tạo Product với Attributes + SKUs trong 1 API call
+- [ ] Mỗi SKU có giá riêng, gallery ảnh riêng hiển thị trên Next.js
+- [ ] Delete product → cascade soft-delete tất cả SKUs + Attributes
+- [ ] Upload ảnh qua Presigned URL thành công, gắn vào SKU cụ thể
 
 ---
 
@@ -192,9 +224,10 @@ Redis Caching (Cache Aside, Cache Invalidation, TTL, Cache Stampede), Distribute
 6. "Redis SETNX là gì? Dùng để làm gì?"
 
 ### ✅ Tiêu chí hoàn thành
-- [ ] Demo: 100 requests đồng thời KHÔNG lock → kho bị âm
-- [ ] Demo: 100 requests đồng thời CÓ lock → kho chính xác = 0 (không âm)
+- [ ] Demo: 100 requests đồng thời KHÔNG lock → kho SKU bị âm
+- [ ] Demo: 100 requests đồng thời CÓ lock → kho SKU chính xác = 0
 - [ ] Cache hit ratio > 90%
+- [ ] Order được tạo với đúng `skuId`, kho trừ đúng SKU
 
 ---
 
