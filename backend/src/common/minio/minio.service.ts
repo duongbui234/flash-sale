@@ -4,20 +4,30 @@ import { FILE_RULES, FILE_TYPE, FileType, PRESIGNED_URL_EXPIRY } from './minio.c
 import { PrismaService } from '../prisma/prisma.service';
 import { randomUUID } from 'node:crypto';
 import { FileStatus } from 'src/generated/prisma/enums';
+import { ConfigService } from '@nestjs/config';
 
 @Injectable()
 export class MinioService {
     private readonly minioClient: Minio.Client;
     private readonly bucket: string;
+    private readonly protocol: string;
+    private readonly endpoint: string;
+    private readonly port: number;
 
-    constructor(private readonly prisma: PrismaService) {
-        this.bucket = process.env.MINIO_BUCKET!;
+    constructor(
+        private readonly prisma: PrismaService,
+        private readonly configService: ConfigService
+    ) {
+        this.bucket = configService.getOrThrow<string>('MINIO_BUCKET');
+        this.protocol = configService.getOrThrow<boolean>('MINIO_USE_SSL') ? 'https' : 'http';
+        this.endpoint = configService.getOrThrow<string>('MINIO_ENDPOINT');
+        this.port = configService.getOrThrow<number>('MINIO_PORT');
         this.minioClient = new Minio.Client({
-            endPoint: process.env.MINIO_ENDPOINT!,
-            port: parseInt(process.env.MINIO_PORT!),
-            useSSL: process.env.MINIO_USE_SSL === 'true',
-            accessKey: process.env.MINIO_ACCESS_KEY!,
-            secretKey: process.env.MINIO_SECRET_KEY!,
+            endPoint: this.endpoint,
+            port: this.port,
+            useSSL: configService.getOrThrow<boolean>('MINIO_USE_SSL'),
+            accessKey: configService.getOrThrow<string>('MINIO_ACCESS_KEY'),
+            secretKey: configService.getOrThrow<string>('MINIO_SECRET_KEY'),
         });
     }
 
@@ -112,6 +122,27 @@ export class MinioService {
         if (fileObject.status === FileStatus.COMPLETED && fileObject.refCount > 0) {
             throw new BadRequestException('File đã được xác nhận');
         }
+
+        // Verify file thực sự đã upload lên MinIO
+        try {
+            const stat = await this.minioClient.statObject(this.bucket, fileObject.objectKey);
+            
+            if (stat.size !== fileObject.size) {
+                await this.minioClient.removeObject(this.bucket, fileObject.objectKey);
+                await this.prisma.fileObject.delete({ where: { id: fileObject.id } });
+                throw new BadRequestException(
+                    `Kích thước file không khớp: khai báo ${fileObject.size} bytes, thực tế ${stat.size} bytes`
+                );
+            }
+        } catch (error) {
+            // Nếu error KHÔNG phải BadRequestException (đã throw ở trên) → file chưa tồn tại trên MinIO
+            if (error instanceof BadRequestException) throw error;
+            
+            await this.prisma.fileObject.delete({ where: { id: fileObject.id } });
+            throw new BadRequestException('File chưa được upload lên storage');
+        }
+        
+
         // Transaction: update status + refCount + tạo reference
         const [updated] = await this.prisma.$transaction([
             this.prisma.fileObject.update({
@@ -154,8 +185,7 @@ export class MinioService {
     }
     // ========== 6. GET FILE URL ==========
     getFileUrl(objectKey: string): string {
-        const protocol = process.env.MINIO_USE_SSL === 'true' ? 'https' : 'http';
-        return `${protocol}://${process.env.MINIO_ENDPOINT}:${process.env.MINIO_PORT}/${this.bucket}/${objectKey}`;
+        return `${this.protocol}://${this.endpoint}:${this.port}/${this.bucket}/${objectKey}`;
     }
 }
 

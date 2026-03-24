@@ -60,15 +60,28 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 ### 1.3 ORM & Database
 - [x] **[Prisma]** `npm install prisma @prisma/client` → setup cấu trúc Multi-file Schema (`prisma/models/`)
 - [x] **[Prisma + PostgreSQL]** Xây dựng Bounded Context Models với `relationMode="prisma"` (Soft-link): User, Shop, Product, Inventory, Cart, Discount, Order
+- [ ] **[Prisma — Product Variant/SKU]** Thêm 3 models mới vào `product.prisma`:
+  - [ ] **`ProductAttribute`** — Định nghĩa loại thuộc tính ("Màu sắc", "Size", "Dung lượng")
+  - [ ] **`AttributeValue`** — Giá trị cụ thể ("Đỏ", "XL", "128GB")
+  - [ ] **`ProductSku`** — Biến thể cụ thể: SKU code + price + originalPrice + JSON attributes
+- [ ] **[Prisma — Schema Refactor]** Cập nhật models hiện tại cho Variant system:
+  - [ ] `Product`: xóa `imageUrl`, `price`, `originalPrice` (chuyển xuống SKU)
+  - [ ] `Inventory`: đổi `productId` → `skuId` (kho tính theo SKU)
+  - [ ] `CartItem`: đổi `productSku` → `skuId` + `skuInfo` (FK thực thay vì string)
+  - [ ] `OrderItem`: thêm `skuId` + `skuInfo` (snapshot variant lúc đặt)
 - [x] **[Prisma]** Tạo migration đầu tiên: `npx prisma migrate dev --name init`
+- [ ] **[Prisma]** Tạo migration: `npx prisma migrate dev --name add-product-variants`
 - [x] **[Prisma]** Viết script Seed data (`prisma/seed.ts`) — Multi-process architecture:
   - [x] Users: 50k records (batch 5000, bcrypt hash 1 lần dùng chung)
   - [x] Shops: 2.5k records (query sample userId từ DB)
   - [x] Products: 50k records (query sample shopId từ DB)
-  - [x] Inventories: 50k records (1-1 với products, Cursor Pagination)
+  - [ ] ProductAttributes: ~150k records (~3 attributes/product: Màu, Size, Dung lượng)
+  - [ ] AttributeValues: ~600k records (~4 values/attribute)
+  - [ ] ProductSkus: ~500k records (~5 SKU/product)
+  - [ ] Inventories: ~500k records (1-1 với SKU, KHÔNG còn 1-1 với Product)
   - [x] Campaigns: 25 + Coupons: 2.5k records
-  - [x] Carts: 25k + CartItems: 100k records
-  - [x] Orders: 150k + OrderItems: 400k records
+  - [x] Carts: 25k + CartItems: 100k records (cập nhật thêm skuId)
+  - [x] Orders: 150k + OrderItems: 400k records (cập nhật thêm skuId)
   - [x] Packages: `@faker-js/faker`, `bcrypt`, `tsx` (đã cài)
 - [x] **[NestJS + Redis]** Cài `ioredis` + tạo Redis module (injectable service)
 
@@ -138,18 +151,31 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [x] **[TypeScript — Utility Types]** `CreateProductDto` (tất cả field) vs `UpdateProductDto = Partial<CreateProductDto>`
 - [x] **[NestJS — Guard]** `POST`, `PATCH`, `DELETE` products → chỉ cho ADMIN (dùng `@Roles('ADMIN')`)
 
+### 3.1b Product Variant CRUD [NestJS + Prisma] ⚠️ SCHEMA MỚI
+- [ ] **[NestJS]** Refactor `CreateProductDto` — xóa `price`, `originalPrice`, `imageUrl`. Thêm `attributes[]` và `skus[]` nested
+- [ ] **[NestJS]** API `POST /products` tạo Product + Attributes + Values + SKUs + Inventories trong 1 transaction
+- [ ] **[NestJS]** API `GET /products/:id` trả về include `attributes → values`, `skus → inventory`
+- [ ] **[NestJS]** API `PATCH /products/:id/skus/:skuId` — cập nhật giá/trạng thái SKU riêng lẻ
+- [ ] **[NestJS]** API `POST /products/:id/attributes` — thêm thuộc tính mới cho sản phẩm
+- [ ] **[NestJS]** API `POST /products/:id/skus` — thêm SKU mới (tổ hợp attribute mới)
+- [ ] **[Prisma]** Cascade Soft Delete: xóa Product → soft-delete tất cả SKUs + Attributes
+- [ ] **[NestJS — Validation]** Validate: mỗi SKU phải có đủ attribute values khớp với attributes đã khai báo
+
 ### 3.2 File Upload [MinIO + Presigned URL]
 - [x] **[MinIO]** Cài `minio` npm package, tạo MinIO Client service trong NestJS
 - [x] **[MinIO]** API `POST /upload/presigned` → sinh Presigned PUT URL (TTL = 5 phút)
 - [x] **[Prisma]** Tạo File Management System (file_objects + file_references) — Checksum dedup, Reference counting
+- [x] **[MinIO — statObject]** `confirmUpload` phải gọi `statObject()` verify file tồn tại + size khớp trước khi COMPLETED (chống client gian lận)
+- [x] **[NestJS — ConfigService + Joi]** Thay `process.env.MINIO_*!` bằng `ConfigService` + validate env bằng `joi` (fail fast khi thiếu biến)
+- [ ] **[MinIO — SKU_IMAGE]** Thêm `FILE_TYPE.SKU_IMAGE = 7` vào `minio.constants.ts` — ảnh riêng cho variant/SKU
+- [ ] **[NestJS]** API upload ảnh cho SKU: `confirmUpload` với `entityType=SKU_IMAGE`, `entityId=skuId`
 - [ ] **[MinIO — Streaming]** (Nâng cao) API upload file qua backend dùng Node.js Streams (không load hết RAM)
 - [ ] **[Next.js]** Frontend nhận Presigned URL → upload ảnh trực tiếp lên MinIO (fetch PUT)
-- [ ] **[Prisma]** Lưu URL ảnh vào cột `image_url` của Product trong PostgreSQL
 
 ### 3.3 Frontend Product [Next.js]
-- [ ] **[Next.js]** Trang danh sách sản phẩm: fetch API, hiển thị card grid
-- [ ] **[Next.js]** Trang chi tiết sản phẩm
-- [ ] **[Next.js]** Admin: form tạo/sửa sản phẩm + upload ảnh
+- [ ] **[Next.js]** Trang danh sách sản phẩm: fetch API, hiển thị card grid (giá hiển thị = range min-max từ SKUs)
+- [ ] **[Next.js]** Trang chi tiết sản phẩm + Variant Selector (click Màu Đỏ → gallery đổi sang ảnh đỏ)
+- [ ] **[Next.js]** Admin: form tạo/sửa sản phẩm + thêm Attributes + SKUs + upload ảnh gallery per-SKU
 
 ---
 
@@ -157,70 +183,75 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 
 ### 4.1 PostgreSQL Indexing [PostgreSQL]
 - [ ] **[PostgreSQL — B-Tree]** Tạo index: `CREATE INDEX idx_users_email ON users(email)`
-- [ ] **[PostgreSQL — Composite]** `CREATE INDEX idx_products_category_price ON products(category_id, price)`
-- [ ] **[PostgreSQL — Partial]** `CREATE INDEX idx_active_products ON products(name) WHERE deleted_at IS NULL`
-- [ ] **[PostgreSQL — GIN]** `CREATE INDEX idx_product_metadata ON products USING gin(metadata)` (nếu có cột JSONB)
-- [ ] **[PostgreSQL — Covering]** `CREATE INDEX idx_orders_user ON orders(user_id) INCLUDE (total, status)`
-- [ ] **[PostgreSQL — EXPLAIN ANALYZE]** Chạy query ĐÃ CÓ index vs CHƯA CÓ index → so sánh tốc độ:
-  ```sql
-  EXPLAIN ANALYZE SELECT * FROM products WHERE category_id = 1 ORDER BY price;
-  ```
+- [ ] **[PostgreSQL — Composite]** Index cho SKU: `CREATE INDEX idx_skus_product_status ON product_skus(product_id, status)`
+- [ ] **[PostgreSQL — Partial]** `CREATE INDEX idx_active_products ON products(name) WHERE deleted = 0`
+- [ ] **[PostgreSQL — GIN]** `CREATE INDEX idx_sku_attributes ON product_skus USING gin(attributes)` (cột JSON attributes trong SKU)
+- [ ] **[PostgreSQL — Covering]** `CREATE INDEX idx_orders_user ON orders(user_id) INCLUDE (total_price, status)`
+- [ ] **[PostgreSQL — EXPLAIN ANALYZE]** Chạy query ĐÃ CÓ index vs CHƯA CÓ index → so sánh tốc độ
 - [ ] **[Prisma — Cursor Pagination]** Viết API `GET /products?cursor=xxx&limit=20` thay cho OFFSET pagination
 
 ### 4.2 Elasticsearch Setup [Elasticsearch]
 - [ ] **[Elasticsearch]** Cài `@elastic/elasticsearch` npm package, tạo Elasticsearch service
-- [ ] **[Elasticsearch — Mapping]** Định nghĩa index mapping cho Product:
+- [ ] **[Elasticsearch — Mapping]** Định nghĩa index mapping cho Product + SKU (nested object):
   ```json
   { "name": { "type": "text", "analyzer": "standard" },
-    "sku": { "type": "keyword" },
-    "price": { "type": "float" },
-    "category": { "type": "keyword" } }
+    "description": { "type": "text" },
+    "skus": { "type": "nested", "properties": {
+      "sku": { "type": "keyword" },
+      "price": { "type": "float" },
+      "attributes": { "type": "keyword" }
+    }}}
   ```
 - [ ] **[Elasticsearch — Analyzer]** Tạo custom Analyzer (lowercase + edge_ngram tokenizer cho autocomplete)
-- [ ] **[Elasticsearch — Sync]** Khi `POST/PATCH/DELETE` Product trong PostgreSQL → đồng thời index/update/delete document trong Elasticsearch
+- [ ] **[Elasticsearch — Sync]** Khi `POST/PATCH/DELETE` Product/SKU trong PostgreSQL → đồng thời index/update/delete document trong Elasticsearch
+- [ ] **[Elasticsearch — Filter]** Filter theo attribute: `GET /search?q=áo&color=Đỏ&size=XL` → nested query trên SKU attributes
 
 ### 4.3 Full-text Search API [Elasticsearch + NestJS]
 - [ ] **[Elasticsearch]** API `GET /search?q=keyword` → query Elasticsearch `multi_match` trên (name, description)
 - [ ] **[Elasticsearch — Relevance Scoring]** Kết quả tự động xếp hạng theo BM25 score
 - [ ] **[Elasticsearch — Inverted Index]** Hiểu: search "áo thun" tìm được "Áo Thun Nam Cotton" nhờ inverted index + analyzer
+- [ ] **[Elasticsearch — Price Range]** Hiển thị giá sản phẩm = range min-max từ SKUs (vd: "250,000đ - 350,000đ")
 
 ### 4.4 Database Optimization [PostgreSQL]
 - [ ] **[Prisma — Connection Pooling]** Cấu hình `connection_limit` trong `DATABASE_URL`
 - [ ] **[PostgreSQL — Query Optimization]** Refactor mọi query: tránh `SELECT *`, chỉ `select` cột cần
-- [ ] **[Prisma]** Fix N+1 Query: dùng `include` / `select` relations thay vì loop query
-- [ ] **[PostgreSQL — Materialized View]** Tạo Materialized View cho thống kê sản phẩm bán chạy
+- [ ] **[Prisma]** Fix N+1 Query: `GET /products` phải include `skus → inventory` trong 1 query, không loop
+- [ ] **[PostgreSQL — Materialized View]** Tạo Materialized View cho thống kê sản phẩm bán chạy (tính theo SKU sold)
 
 ### 4.5 Frontend Search [Next.js]
 - [ ] **[Next.js]** Thanh tìm kiếm với debounce (300ms) → gọi Search API → hiển thị kết quả
+- [ ] **[Next.js]** Filter sidebar: lọc theo Màu sắc, Size, Khoảng giá (faceted search)
 
 ---
 
 ## Phase 5: Flash Sale & Concurrency
 
 ### 5.1 Caching [Redis]
-- [ ] **[Redis — Cache Aside]** Khi `GET /products/:id`: check Redis trước → miss → query PostgreSQL → ghi Redis (TTL = 5 phút)
-- [ ] **[Redis — Cache Invalidation]** Khi `PATCH/DELETE` Product → xóa cache tương ứng trong Redis
+- [ ] **[Redis — Cache Aside]** Khi `GET /products/:id`: check Redis trước → miss → query PostgreSQL (include SKUs) → ghi Redis (TTL = 5 phút)
+- [ ] **[Redis — Cache Invalidation]** Khi `PATCH/DELETE` Product/SKU → xóa cache tương ứng trong Redis
 - [ ] **[Redis — TTL]** Hiểu và cấu hình TTL phù hợp cho từng loại data
-- [ ] **[Redis]** Cache toàn bộ Flash Sale inventory: `HSET flash_sale:product_id stock 100`
-- [ ] **[Inventory Reservation]** Áp dụng pattern Giữ chỗ: chốt đơn tăng `reservedStock`, thanh toán xong trừ `totalStock` và `reservedStock`, hủy đơn giảm `reservedStock`.
+- [ ] **[Redis]** Cache Flash Sale inventory **per-SKU**: `HSET flash_sale:sku:{skuId} stock 100 reserved 0`
+- [ ] **[Inventory Reservation]** Áp dụng pattern Giữ chỗ **per-SKU**: chốt đơn tăng `reservedStock` của SKU, thanh toán xong trừ `totalStock` và `reservedStock`, hủy đơn giảm `reservedStock`
 
 ### 5.2 Concurrency Control [Redis + Redlock]
-- [ ] **[Redis]** Demo **Race Condition KHÔNG CÓ LOCK**: viết script bắn 100 request song song trừ kho → kho bị ÂM
-- [ ] **[Redis — Distributed Lock (Redlock)]** Cài `redlock` package, implement lock:
+- [ ] **[Redis]** Demo **Race Condition KHÔNG CÓ LOCK**: viết script bắn 100 request song song trừ kho SKU → kho bị ÂM
+- [ ] **[Redis — Distributed Lock (Redlock)]** Cài `redlock` package, lock **per-SKU**:
   ```ts
-  const lock = await redlock.acquire(['lock:product:1'], 5000);
-  try { /* trừ kho */ } finally { await lock.release(); }
+  const lock = await redlock.acquire([`lock:sku:${skuId}`], 5000);
+  try { /* trừ kho SKU */ } finally { await lock.release(); }
   ```
 - [ ] **[Redis]** Demo **CÓ LOCK**: bắn 100 request → kho ĐÚNG (không âm)
-- [ ] **[PostgreSQL — Optimistic Locking]** Thêm cột `version` vào Product. Update WHERE version = N → fail nếu version đã đổi
-- [ ] **[PostgreSQL — Pessimistic Locking]** Demo `SELECT ... FOR UPDATE` khóa row khi đọc, so sánh với Optimistic
+- [ ] **[PostgreSQL — Optimistic Locking]** Thêm cột `version` vào ProductSku. Update WHERE version = N → fail nếu version đã đổi
+- [ ] **[PostgreSQL — Pessimistic Locking]** Demo `SELECT ... FOR UPDATE` khóa row Inventory (by skuId) khi đọc
 
 ### 5.3 Flash Sale Endpoint [NestJS + Redis]
-- [ ] **[NestJS]** Endpoint `POST /api/v1/orders` → Guard + Validate + Check Redis stock + Lock + Trừ kho Redis
-- [ ] **[Redis — Cache Stampede Prevention]** Implement mutex lock khi rebuild cache sản phẩm
+- [ ] **[NestJS]** Endpoint `POST /api/v1/orders` → body phải có `skuId` + `quantity` (KHÔNG dùng `productId`)
+- [ ] **[NestJS]** Validate SKU tồn tại + active + thuộc đúng productId trước khi check stock
+- [ ] **[Redis — Cache Stampede Prevention]** Implement mutex lock khi rebuild cache SKU
 
 ### 5.4 Frontend Flash Sale [Next.js]
-- [ ] **[Next.js]** Trang Flash Sale: countdown timer + nút "Mua Ngay" + hiển thị số lượng còn lại
+- [ ] **[Next.js]** Trang Flash Sale: countdown timer + nút "Mua Ngay" + variant selector (chọn màu/size trước khi mua)
+- [ ] **[Next.js]** Hiển thị số lượng tồn kho **per-SKU** (chọn Đỏ = còn 5, chọn Xanh = hết hàng)
 
 ---
 
@@ -231,6 +262,10 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [ ] **[RabbitMQ — Exchange]** Tạo Exchange type `topic` (để route message theo pattern)
 - [ ] **[RabbitMQ — Binding]** Bind Exchange → Queue `order_processing` với routing key `order.placed`
 - [ ] **[RabbitMQ — DLQ]** Tạo Dead Letter Exchange + Dead Letter Queue, config x-dead-letter-exchange
+
+### 6.7 File Garbage Collection Worker [RabbitMQ + MinIO] ⚠️ NỢ TỪ PHASE 3
+- [ ] **[RabbitMQ — Producer]** Khi `deleteFileReference` trừ `refCount` về 0 → publish message `file.garbage_collect` vào Queue
+- [ ] **[RabbitMQ — Consumer]** Worker nhận message → gọi `minioClient.removeObject()` xóa file vật lý trên MinIO → xóa dòng `FileObject` trong DB
 
 ### 6.2 Producer (Bên gửi) [RabbitMQ]
 - [ ] **[RabbitMQ — Producer]** Trong `POST /orders`: sau khi trừ kho Redis → publish message `OrderPlaced` vào Exchange
@@ -293,6 +328,7 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
   - [ ] **[Redis]** Rollback tồn kho: `HINCRBY flash_sale:product_id stock N`
   - [ ] **[PostgreSQL]** Update status → `CANCELLED`
   - [ ] **[Socket.IO]** Bắn event `order:expired` cho user
+- [ ] **[@nestjs/schedule — Cron]** Dọn rác PENDING FileObject ⚠️ NỢ TỪ PHASE 3: `@Cron('0 3 * * *')` chạy 3h sáng → quét `FileObject` có `status=PENDING` và `createdAt` > 1 tiếng → gọi `minioClient.removeObject()` xóa file trên MinIO (nếu có) → xóa dòng DB
 - [ ] **[BullMQ + Redis]** Tạo Delayed Job: sau khi tạo order → schedule job "check_payment" sau 30 phút
 - [ ] **[BullMQ]** Queue Dashboard: cài `@bull-board/nestjs` để xem trạng thái job trên web UI
 
