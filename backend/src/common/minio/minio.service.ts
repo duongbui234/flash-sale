@@ -16,7 +16,7 @@ export class MinioService {
 
     constructor(
         private readonly prisma: PrismaService,
-        private readonly configService: ConfigService
+        private readonly configService: ConfigService,
     ) {
         this.bucket = configService.getOrThrow<string>('MINIO_BUCKET');
         this.protocol = configService.getOrThrow<boolean>('MINIO_USE_SSL') ? 'https' : 'http';
@@ -126,22 +126,21 @@ export class MinioService {
         // Verify file thực sự đã upload lên MinIO
         try {
             const stat = await this.minioClient.statObject(this.bucket, fileObject.objectKey);
-            
+
             if (stat.size !== fileObject.size) {
                 await this.minioClient.removeObject(this.bucket, fileObject.objectKey);
                 await this.prisma.fileObject.delete({ where: { id: fileObject.id } });
                 throw new BadRequestException(
-                    `Kích thước file không khớp: khai báo ${fileObject.size} bytes, thực tế ${stat.size} bytes`
+                    `Kích thước file không khớp: khai báo ${fileObject.size} bytes, thực tế ${stat.size} bytes`,
                 );
             }
         } catch (error) {
             // Nếu error KHÔNG phải BadRequestException (đã throw ở trên) → file chưa tồn tại trên MinIO
             if (error instanceof BadRequestException) throw error;
-            
+
             await this.prisma.fileObject.delete({ where: { id: fileObject.id } });
             throw new BadRequestException('File chưa được upload lên storage');
         }
-        
 
         // Transaction: update status + refCount + tạo reference
         const [updated] = await this.prisma.$transaction([

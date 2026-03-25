@@ -33,8 +33,8 @@ model Order {
 model OrderItem {
   id          String @id @default(uuid())
   orderId     String @map("order_id")
-  productId   String @map("product_id")
-  productName String @map("product_name")
+  skuId       String @map("sku_id")
+  skuInfo     Json?  @map("sku_info")
   productImg  String? @map("product_img")
   price       Float
   quantity    Int

@@ -5,14 +5,14 @@ import { UpdateProductDto } from './dto/update-product.dto';
 
 @Injectable()
 export class ProductService {
-    constructor(private readonly productRepository: ProductRepository) { }
+    constructor(private readonly productRepository: ProductRepository) {}
 
     async create(data: CreateProductDto) {
         return this.productRepository.create(data);
     }
 
-    async findAll() {
-        return this.productRepository.findAll();
+    async findAll(page: number, limit: number) {
+        return this.productRepository.findAll(page, limit);
     }
 
     async findOne(id: string) {

@@ -4,24 +4,23 @@ import { Request } from 'express';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-    constructor(private readonly jwtServ: JwtService){}
+    constructor(private readonly jwtServ: JwtService) {}
 
-    async canActivate(context: ExecutionContext): Promise<boolean>{
+    async canActivate(context: ExecutionContext): Promise<boolean> {
         const request = context.switchToHttp().getRequest<Request>();
 
         // Trich xuat token tu header
         const token = this.extractTokenFromHeader(request);
-        if(!token){
+        if (!token) {
             throw new UnauthorizedException('Token không tồn tại');
         }
 
         try {
             const payload = await this.jwtServ.verifyAsync(token);
-            request.user = {id: payload.sub, role: payload.role};
+            request.user = { id: payload.sub, role: payload.role };
         } catch (error) {
             throw new UnauthorizedException('Token không hợp lệ');
         }
-
 
         return true;
     }

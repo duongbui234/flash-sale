@@ -1,7 +1,7 @@
 
 model Inventory {
   id              String   @id @default(uuid())
-  productId       String   @unique @map("product_id") // Quan hệ 1-1 (Một món hàng chỉ có 1 kho ghi chú)
+  skuId           String   @unique @map("sku_id") // 1-1 với SKU (KHÔNG PHẢI Product nữa)
 
   // 1. Quản lý tồn kho bán thường
   totalStock      Int      @default(0) @map("total_stock") // Tổng số trong kho thực tế
@@ -16,8 +16,8 @@ model Inventory {
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 
-  // Quan hệ 1-1 cứng với Sản phẩm (Vì ta đang dùng relationMode="prisma")
-  product         Product  @relation(fields: [productId], references: [id])
+  // Quan hệ 1-1 với ProductSku
+  sku             ProductSku @relation(fields: [skuId], references: [id])
 
   @@map("inventories")
   // Không cần đánh Index vì @unique đã tự động tạo B-Tree Index siêu tốc trong PostgreSQL rồi.

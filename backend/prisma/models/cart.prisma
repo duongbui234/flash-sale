@@ -20,11 +20,10 @@ model CartItem {
   shopId      String  @map("shop_id") // Soft-link tới bảng Cửa hàng
   shopName    String? @map("shop_name") // Tên cửa hàng để cache hiển thị cho nhanh
 
-  productId   String  @map("product_id") // Soft-link tới bảng products
-  productName String  @map("product_name")
+  skuId       String  @map("sku_id")
+  skuInfo     Json?   @map("sku_info")
 
   // Bổ sung những field thiết thực cho hiển thị Giỏ hàng
-  productSku  String? @map("product_sku") // Phân loại hàng hóa (Màu đỏ, Size L)
   productImg  String? @map("product_img")
 
   price       Float
@@ -40,7 +39,6 @@ model CartItem {
 
   @@map("cart_items")
   @@index([cartId])     // Bắt buộc khi dùng Soft-link
-  @@index([productId])
   @@index([shopId])     // Rất quan trọng để query gom nhóm giỏ hàng theo Shop
 }
 

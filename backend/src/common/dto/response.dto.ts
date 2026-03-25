@@ -1,4 +1,4 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty } from '@nestjs/swagger';
 
 export class ResponseDto<T> {
     @ApiProperty({ example: true })
@@ -9,7 +9,6 @@ export class ResponseDto<T> {
 
     @ApiProperty({ required: true, description: 'Thông báo', example: 'Thao tác thành công' })
     msg: string;
-
 
     constructor(success: boolean, data: T, msg: string) {
         this.success = success;

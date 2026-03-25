@@ -1,18 +1,19 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, UseGuards } from "@nestjs/common";
-import { ProductService } from "./product.service";
-import { CreateProductDto } from "./dto/create-product.dto";
-import { UpdateProductDto } from "./dto/update-product.dto";
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
-import { ResponseMessage } from "src/common/decorators/response-message.decorator";
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { ProductService } from './product.service';
+import { CreateProductDto } from './dto/create-product.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { Role } from 'src/common/constants/role.constant';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { RoleGuard } from 'src/common/guards/roles.guard';
+import { PaginationDto } from 'src/common/dto/pagination.dto';
 
 @ApiTags('Product')
 @Controller('products')
 export class ProductController {
-    constructor(private readonly productService: ProductService) { }
+    constructor(private readonly productService: ProductService) {}
 
     @Post()
     @UseGuards(JwtAuthGuard, RoleGuard)
@@ -30,8 +31,8 @@ export class ProductController {
     @ApiOperation({ summary: 'Lấy danh sách sản phẩm' })
     @ResponseMessage('Lấy danh sách sản phẩm thành công')
     @ApiResponse({ status: 200, description: 'Lấy danh sách sản phẩm thành công' })
-    async findAll() {
-        return this.productService.findAll();
+    async findAll(@Query() query: PaginationDto) {
+        return this.productService.findAll(query.page!, query.limit!);
     }
 
     @Get(':id')

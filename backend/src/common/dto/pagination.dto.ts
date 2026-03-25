@@ -10,7 +10,7 @@ export class PaginationDto {
     @Type(() => Number)
     page?: number = 1;
 
-    @ApiPropertyOptional({ default: 20, maximum: 100, description: "Số records trên 1 trang" })
+    @ApiPropertyOptional({ default: 20, maximum: 100, description: 'Số records trên 1 trang' })
     @IsOptional()
     @IsInt({ message: 'Số records trên 1 trang phải là số nguyên' })
     @Max(100, { message: 'Số records trên 1 trang tối đa là 100' })

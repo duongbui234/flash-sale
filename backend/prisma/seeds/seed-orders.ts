@@ -4,85 +4,90 @@ import { createPrisma, config, batchCreate, pickRandom, sampleIds } from './shar
 const prisma = createPrisma();
 
 async function seedOrders(): Promise<void> {
-  console.log('📝 Seeding Orders...');
+    console.log('📝 Seeding Orders...');
 
-  const userIds = await sampleIds(prisma, 'user');
-  const shops = await prisma.shop.findMany({
-    select: { id: true, name: true },
-    take: 2000,
-  });
+    const userIds = await sampleIds(prisma, 'user');
+    const shops = await prisma.shop.findMany({
+        select: { id: true, name: true },
+        take: 2000,
+    });
 
-  const statuses: OrderStatus[] = [
-    OrderStatus.PENDING, OrderStatus.PAID, OrderStatus.PAID,
-    OrderStatus.PROCESSING, OrderStatus.SHIPPED,
-    OrderStatus.DELIVERED, OrderStatus.DELIVERED, OrderStatus.DELIVERED,
-    OrderStatus.CANCELLED,
-  ];
+    const statuses: OrderStatus[] = [
+        OrderStatus.PENDING, OrderStatus.PAID, OrderStatus.PAID,
+        OrderStatus.PROCESSING, OrderStatus.SHIPPED,
+        OrderStatus.DELIVERED, OrderStatus.DELIVERED, OrderStatus.DELIVERED,
+        OrderStatus.CANCELLED,
+    ];
 
-  await batchCreate(
-    'Orders',
-    config.orders,
-    (offset, size) =>
-      Array.from({ length: size }, (_, i) => {
-        const shop = pickRandom(shops);
-        const subTotal = Math.floor(Math.random() * 4_900_001) + 100_000;
-        const shippingFee = Math.floor(Math.random() * 35_001) + 15_000;
-        const discount = Math.random() > 0.7 ? Math.floor(Math.random() * 100_001) : 0;
+    await batchCreate(
+        'Orders',
+        config.orders,
+        (offset, size) =>
+            Array.from({ length: size }, (_, i) => {
+                const shop = pickRandom(shops);
+                const subTotal = Math.floor(Math.random() * 4_900_001) + 100_000;
+                const shippingFee = Math.floor(Math.random() * 35_001) + 15_000;
+                const discount = Math.random() > 0.7 ? Math.floor(Math.random() * 100_001) : 0;
 
-        return {
-          id: crypto.randomUUID(),
-          orderNumber: `ORD-${Date.now().toString(36).toUpperCase()}-${(offset + i + 1).toString().padStart(7, '0')}`,
-          userId: pickRandom(userIds),
-          shopId: shop.id,
-          shopName: shop.name,
-          subTotal,
-          shippingFee,
-          discount,
-          totalPrice: subTotal + shippingFee - discount,
-          status: pickRandom(statuses),
-        };
-      }),
-    (batch) => prisma.order.createMany({ data: batch }),
-  );
+                return {
+                    id: crypto.randomUUID(),
+                    orderNumber: `ORD-${Date.now().toString(36).toUpperCase()}-${(offset + i + 1).toString().padStart(7, '0')}`,
+                    userId: pickRandom(userIds),
+                    shopId: shop.id,
+                    shopName: shop.name,
+                    subTotal,
+                    shippingFee,
+                    discount,
+                    totalPrice: subTotal + shippingFee - discount,
+                    status: pickRandom(statuses),
+                };
+            }),
+        (batch) => prisma.order.createMany({ data: batch }),
+    );
 
-  console.log(`  📊 Total Orders: ${config.orders.toLocaleString()}\n`);
+    console.log(`  📊 Total Orders: ${config.orders.toLocaleString()}\n`);
 }
 
 async function seedOrderItems(): Promise<void> {
-  console.log('📄 Seeding Order Items...');
+    console.log('📄 Seeding Order Items...');
 
-  const orderIds = await sampleIds(prisma, 'order');
-  const products = await prisma.product.findMany({
-    select: { id: true, name: true, price: true },
-    take: 2000,
-  });
+    const orderIds = await sampleIds(prisma, 'order');
 
-  await batchCreate(
-    'OrderItems',
-    config.orderItems,
-    (offset, size) =>
-      Array.from({ length: size }, () => {
-        const product = pickRandom(products);
-        return {
-          orderId: pickRandom(orderIds),
-          productId: product.id,
-          productName: product.name,
-          productImg: null,
-          price: product.price,
-          quantity: Math.floor(Math.random() * 3) + 1,
-        };
-      }),
-    (batch) => prisma.orderItem.createMany({ data: batch }),
-  );
+    // Lấy mẫu SKUs
+    const skus = await prisma.productSku.findMany({
+        select: { id: true, sku: true, price: true, attributes: true },
+        take: 2000,
+    });
 
-  console.log(`  📊 Total OrderItems: ${config.orderItems.toLocaleString()}\n`);
+    await batchCreate(
+        'OrderItems',
+        config.orderItems,
+        (offset, size) =>
+            Array.from({ length: size }, () => {
+                const sku = pickRandom(skus);
+                return {
+                    orderId: pickRandom(orderIds),
+                    skuId: sku.id,
+                    skuInfo: {
+                        sku: sku.sku,
+                        attributes: sku.attributes,
+                        priceAtOrder: sku.price,
+                    },
+                    price: sku.price,
+                    quantity: Math.floor(Math.random() * 3) + 1,
+                };
+            }),
+        (batch) => prisma.orderItem.createMany({ data: batch }),
+    );
+
+    console.log(`  📊 Total OrderItems: ${config.orderItems.toLocaleString()}\n`);
 }
 
 async function main(): Promise<void> {
-  await seedOrders();
-  await seedOrderItems();
+    await seedOrders();
+    await seedOrderItems();
 }
 
 main()
-  .catch((e) => { console.error('❌ Seed Orders failed:', e); process.exit(1); })
-  .finally(async () => { await prisma.$disconnect(); });
+    .catch((e) => { console.error('❌ Seed Orders failed:', e); process.exit(1); })
+    .finally(async () => { await prisma.$disconnect(); });

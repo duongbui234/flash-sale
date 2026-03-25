@@ -1,24 +1,65 @@
 model Product {
-  id              String    @id @default(uuid())
-  shopId          String    @map("shop_id") // Soft-link tới cửa hàng bán món này
-  name            String
-  description     String?
-  originalPrice   Float     @map("original_price") // Giá gốc (Hiển thị gạch đi)
-  price           Float     // Giá bán thật (Đã tính Flash Sale hoặc giá chốt)
-  imageUrl        String?   @map("image_url")
+    id            String             @id @default(uuid())
+    shopId        String             @map("shop_id")
+    name          String
+    description   String?
 
-  status          Int       @default(1) // 1: Đang bán, 0: Tạm ẩn
-  deleted         Int       @default(0)
+    status        Int                @default(1) // 1: Đang bán, 0: Tạm ẩn
+    deleted       Int                @default(0)
 
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
-  deletedAt       DateTime? @map("deleted_at")
+    createdAt     DateTime           @default(now()) @map("created_at")
+    updatedAt     DateTime           @updatedAt @map("updated_at")
+    deletedAt     DateTime?          @map("deleted_at")
 
-  shop            Shop      @relation(fields: [shopId], references: [id])
+    shop          Shop               @relation(fields: [shopId], references: [id])
+    attributes    ProductAttribute[]
+    skus          ProductSku[]
 
-  // Liên kết 1-1 với bảng Inventory ảo
-  inventory       Inventory?
+    @@map("products")
+    @@index([shopId])
+}
 
-  @@map("products")
-  @@index([shopId]) // Rất quan trọng để tìm "Tất cả sản phẩm của Shop X"
+// Định nghĩa loại thuộc tính: "Màu sắc", "Size", "Dung lượng"
+model ProductAttribute {
+    id          String           @id @default(uuid())
+    productId   String           @map("product_id")
+    name        String                                    // "Màu sắc", "Size"
+    position    Int              @default(0)              // Thứ tự hiển thị
+
+    product     Product          @relation(fields: [productId], references: [id])
+    values      AttributeValue[]
+
+    @@map("product_attributes")
+    @@index([productId])
+}
+
+// Giá trị cụ thể: "Đỏ", "XL", "128GB"
+model AttributeValue {
+    id          String           @id @default(uuid())
+    attributeId String           @map("attribute_id")
+    value       String                                    // "Đỏ", "XL", "128GB"
+    position    Int              @default(0)
+
+    attribute   ProductAttribute @relation(fields: [attributeId], references: [id])
+
+    @@map("attribute_values")
+    @@index([attributeId])
+}
+
+// Biến thể cụ thể = 1 món hàng bán được
+model ProductSku {
+    id             String      @id @default(uuid())
+    productId      String      @map("product_id")
+    sku            String      @unique                    // "IP15-RED-128"
+    price          Float                                  // Giá bán
+    originalPrice  Float       @map("original_price")     // Giá gốc (gạch)
+    attributes     Json                                   // {"Màu sắc":"Đỏ","Size":"XL"}
+    status         Int         @default(1)                // 1: active, 0: inactive
+
+    product        Product     @relation(fields: [productId], references: [id])
+    inventory      Inventory?
+
+    @@map("product_skus")
+    @@index([productId])
+    @@index([productId, status])
 }
