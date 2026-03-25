@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ProductService } from './product.service';
-import { CreateProductDto } from './dto/create-product.dto';
+import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
@@ -9,6 +9,7 @@ import { Role } from 'src/common/constants/role.constant';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { RoleGuard } from 'src/common/guards/roles.guard';
 import { PaginationDto } from 'src/common/dto/pagination.dto';
+import { UpdateSkuDto } from './dto/update-sku.dto';
 
 @ApiTags('Product')
 @Controller('products')
@@ -81,5 +82,31 @@ export class ProductController {
     @ApiResponse({ status: 404, description: 'Không tìm thấy sản phẩm' })
     async restore(@Param('id') id: string) {
         return this.productService.restore(id);
+    }
+
+    @Patch(':id/skus/:skuId')
+    @UseGuards(JwtAuthGuard, RoleGuard)
+    @Roles(Role.ADMIN)
+    @ApiOperation({ summary: 'Cập nhật SKU' })
+    async updateSku(@Param('id') productId: string, @Param('skuId') skuId: string, @Body() dto: UpdateSkuDto) {
+        return this.productService.updateSku(productId, skuId, dto);
+    }
+
+    @Post(':id/attributes')
+    @UseGuards(JwtAuthGuard, RoleGuard)
+    @Roles(Role.ADMIN)
+    @ApiOperation({ summary: 'Thêm thuộc tính cho sản phẩm' })
+    @ResponseMessage('Thêm thuộc tính thành công')
+    async addAttribute(@Param('id') id: string, @Body() dto: CreateAttributeDto) {
+        return this.productService.addAttribute(id, dto);
+    }
+
+    @Post(':id/skus')
+    @UseGuards(JwtAuthGuard, RoleGuard)
+    @Roles(Role.ADMIN)
+    @ApiOperation({ summary: 'Thêm SKU mới cho sản phẩm' })
+    @ResponseMessage('Thêm SKU thành công')
+    async addSku(@Param('id') id: string, @Body() dto: CreateSkuDto) {
+        return this.productService.addSku(id, dto);
     }
 }

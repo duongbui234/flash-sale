@@ -1,13 +1,26 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ProductRepository } from './product.repository';
-import { CreateProductDto } from './dto/create-product.dto';
+import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { UpdateSkuDto } from './dto/update-sku.dto';
 
 @Injectable()
 export class ProductService {
     constructor(private readonly productRepository: ProductRepository) {}
 
     async create(data: CreateProductDto) {
+        // Validate: SKU attributes phải khớp với declared attributes
+        const declaredAttrNames = data.attributes.map((a) => a.name).sort();
+
+        for (const sku of data.skus) {
+            const skuAttrNames = Object.keys(sku.attributes).sort();
+            if (JSON.stringify(skuAttrNames) !== JSON.stringify(declaredAttrNames)) {
+                throw new BadRequestException(
+                    `SKU "${sku.sku}" phải có đủ attributes: [${declaredAttrNames.join(', ')}]`,
+                );
+            }
+        }
+
         return this.productRepository.create(data);
     }
 
@@ -45,5 +58,23 @@ export class ProductService {
             throw new NotFoundException('Không tìm thấy sản phẩm');
         }
         return this.productRepository.restore(id);
+    }
+
+    async updateSku(productId: string, skuId: string, data: UpdateSkuDto) {
+        const sku = await this.productRepository.findSkuByIdAndProduct(skuId, productId);
+        if (!sku) throw new NotFoundException('SKU không tồn tại');
+        return this.productRepository.updateSku(skuId, data);
+    }
+
+    async addAttribute(productId: string, data: CreateAttributeDto) {
+        const product = await this.productRepository.findOne(productId);
+        if (!product) throw new NotFoundException('Không tìm thấy sản phẩm');
+        return this.productRepository.addAttribute(productId, data);
+    }
+
+    async addSku(productId: string, data: CreateSkuDto) {
+        const product = await this.productRepository.findOne(productId);
+        if (!product) throw new NotFoundException('Không tìm thấy sản phẩm');
+        return this.productRepository.addSku(productId, data);
     }
 }

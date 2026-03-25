@@ -2,7 +2,7 @@
 
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/common/prisma/prisma.service';
-import { CreateProductDto } from './dto/create-product.dto';
+import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 
 interface FindOneOptions {
@@ -107,10 +107,68 @@ export class ProductRepository {
     }
 
     async softDelete(id: string) {
-        return this.prisma.product.update({ where: { id }, data: { deleted: 1 } });
+        return this.prisma.$transaction([
+            // 1. Soft-delete tất cả SKUs của product
+            this.prisma.productSku.updateMany({
+                where: { productId: id },
+                data: { status: 0 },
+            }),
+            // 2. Soft-delete product
+            this.prisma.product.update({
+                where: { id },
+                data: { deleted: 1, deletedAt: new Date() },
+            }),
+        ]);
     }
 
     async restore(id: string) {
         return this.prisma.product.update({ where: { id }, data: { deleted: 0 } });
+    }
+
+    async findSkuByIdAndProduct(skuId: string, productId: string) {
+        return this.prisma.productSku.findFirst({
+            where: { id: skuId, productId },
+        });
+    }
+
+    async updateSku(skuId: string, data: { price?: number; originalPrice?: number; status?: number }) {
+        return this.prisma.productSku.update({
+            where: { id: skuId },
+            data,
+            include: { inventory: true },
+        });
+    }
+
+    async addAttribute(productId: string, data: CreateAttributeDto) {
+        return this.prisma.productAttribute.create({
+            data: {
+                productId,
+                name: data.name,
+                position: data.position ?? 0,
+                values: {
+                    create: data.values.map((val, idx) => ({
+                        value: val,
+                        position: idx,
+                    })),
+                },
+            },
+            include: { values: true },
+        });
+    }
+
+    async addSku(productId: string, data: CreateSkuDto) {
+        return this.prisma.productSku.create({
+            data: {
+                productId,
+                sku: data.sku,
+                price: data.price,
+                originalPrice: data.originalPrice,
+                attributes: data.attributes,
+                inventory: {
+                    create: { totalStock: data.stock },
+                },
+            },
+            include: { inventory: true },
+        });
     }
 }

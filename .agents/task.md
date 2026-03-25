@@ -60,28 +60,28 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 ### 1.3 ORM & Database
 - [x] **[Prisma]** `npm install prisma @prisma/client` → setup cấu trúc Multi-file Schema (`prisma/models/`)
 - [x] **[Prisma + PostgreSQL]** Xây dựng Bounded Context Models với `relationMode="prisma"` (Soft-link): User, Shop, Product, Inventory, Cart, Discount, Order
-- [ ] **[Prisma — Product Variant/SKU]** Thêm 3 models mới vào `product.prisma`:
-  - [ ] **`ProductAttribute`** — Định nghĩa loại thuộc tính ("Màu sắc", "Size", "Dung lượng")
-  - [ ] **`AttributeValue`** — Giá trị cụ thể ("Đỏ", "XL", "128GB")
-  - [ ] **`ProductSku`** — Biến thể cụ thể: SKU code + price + originalPrice + JSON attributes
-- [ ] **[Prisma — Schema Refactor]** Cập nhật models hiện tại cho Variant system:
-  - [ ] `Product`: xóa `imageUrl`, `price`, `originalPrice` (chuyển xuống SKU)
-  - [ ] `Inventory`: đổi `productId` → `skuId` (kho tính theo SKU)
-  - [ ] `CartItem`: đổi `productSku` → `skuId` + `skuInfo` (FK thực thay vì string)
-  - [ ] `OrderItem`: thêm `skuId` + `skuInfo` (snapshot variant lúc đặt)
+- [x] **[Prisma — Product Variant/SKU]** Thêm 3 models mới vào `product.prisma`:
+  - [x] **`ProductAttribute`** — Định nghĩa loại thuộc tính ("Màu sắc", "Size", "Dung lượng")
+  - [x] **`AttributeValue`** — Giá trị cụ thể ("Đỏ", "XL", "128GB")
+  - [x] **`ProductSku`** — Biến thể cụ thể: SKU code + price + originalPrice + JSON attributes
+- [x] **[Prisma — Schema Refactor]** Cập nhật models hiện tại cho Variant system:
+  - [x] `Product`: xóa `imageUrl`, `price`, `originalPrice` (chuyển xuống SKU)
+  - [x] `Inventory`: đổi `productId` → `skuId` (kho tính theo SKU)
+  - [x] `CartItem`: đổi `productSku` → `skuId` + `skuInfo` (FK thực thay vì string)
+  - [x] `OrderItem`: thêm `skuId` + `skuInfo` (snapshot variant lúc đặt)
 - [x] **[Prisma]** Tạo migration đầu tiên: `npx prisma migrate dev --name init`
-- [ ] **[Prisma]** Tạo migration: `npx prisma migrate dev --name add-product-variants`
+- [x] **[Prisma]** DB push: `npx prisma db push --force-reset` (reset schema cho SKU)
 - [x] **[Prisma]** Viết script Seed data (`prisma/seed.ts`) — Multi-process architecture:
   - [x] Users: 50k records (batch 5000, bcrypt hash 1 lần dùng chung)
   - [x] Shops: 2.5k records (query sample userId từ DB)
-  - [x] Products: 50k records (query sample shopId từ DB)
-  - [ ] ProductAttributes: ~150k records (~3 attributes/product: Màu, Size, Dung lượng)
-  - [ ] AttributeValues: ~600k records (~4 values/attribute)
-  - [ ] ProductSkus: ~500k records (~5 SKU/product)
-  - [ ] Inventories: ~500k records (1-1 với SKU, KHÔNG còn 1-1 với Product)
+  - [x] Products: 50k records (query sample shopId từ DB, xóa price/originalPrice)
+  - [x] ProductAttributes: ~150k records (~3 attributes/product: Màu, Size, Dung lượng)
+  - [x] AttributeValues: ~600k records (~4 values/attribute)
+  - [x] ProductSkus: ~250k records (cartesian product từ attributes, giới hạn 8 SKU/product)
+  - [x] Inventories: ~250k records (1-1 với SKU, tạo cùng lúc trong seed-skus.ts)
   - [x] Campaigns: 25 + Coupons: 2.5k records
-  - [x] Carts: 25k + CartItems: 100k records (cập nhật thêm skuId)
-  - [x] Orders: 150k + OrderItems: 400k records (cập nhật thêm skuId)
+  - [x] Carts: 25k + CartItems: 100k records (cập nhật skuId + skuInfo)
+  - [x] Orders: 150k + OrderItems: 400k records (cập nhật skuId + skuInfo)
   - [x] Packages: `@faker-js/faker`, `bcrypt`, `tsx` (đã cài)
 - [x] **[NestJS + Redis]** Cài `ioredis` + tạo Redis module (injectable service)
 
@@ -152,14 +152,16 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [x] **[NestJS — Guard]** `POST`, `PATCH`, `DELETE` products → chỉ cho ADMIN (dùng `@Roles('ADMIN')`)
 
 ### 3.1b Product Variant CRUD [NestJS + Prisma] ⚠️ SCHEMA MỚI
-- [ ] **[NestJS]** Refactor `CreateProductDto` — xóa `price`, `originalPrice`, `imageUrl`. Thêm `attributes[]` và `skus[]` nested
-- [ ] **[NestJS]** API `POST /products` tạo Product + Attributes + Values + SKUs + Inventories trong 1 transaction
-- [ ] **[NestJS]** API `GET /products/:id` trả về include `attributes → values`, `skus → inventory`
-- [ ] **[NestJS]** API `PATCH /products/:id/skus/:skuId` — cập nhật giá/trạng thái SKU riêng lẻ
-- [ ] **[NestJS]** API `POST /products/:id/attributes` — thêm thuộc tính mới cho sản phẩm
-- [ ] **[NestJS]** API `POST /products/:id/skus` — thêm SKU mới (tổ hợp attribute mới)
-- [ ] **[Prisma]** Cascade Soft Delete: xóa Product → soft-delete tất cả SKUs + Attributes
-- [ ] **[NestJS — Validation]** Validate: mỗi SKU phải có đủ attribute values khớp với attributes đã khai báo
+- [x] **[NestJS]** Refactor `CreateProductDto` — xóa `price`, `originalPrice`. Thêm `attributes[]` và `skus[]` nested (`ValidateNested` + `@Type`)
+- [x] **[NestJS]** Refactor `UpdateProductDto` — OmitType loại attributes/skus, chỉ update name/description
+- [x] **[NestJS]** API `POST /products` tạo Product + Attributes + Values + SKUs + Inventories (Prisma nested create)
+- [x] **[NestJS]** API `GET /products/:id` trả về include `attributes → values`, `skus → inventory` (orderBy position)
+- [x] **[NestJS]** API `GET /products` thêm pagination (skip/take + Promise.all count)
+- [x] **[NestJS]** API `PATCH /products/:id/skus/:skuId` — cập nhật giá/trạng thái SKU riêng lẻ (IDOR protection)
+- [x] **[NestJS]** API `POST /products/:id/attributes` — thêm thuộc tính mới cho sản phẩm
+- [x] **[NestJS]** API `POST /products/:id/skus` — thêm SKU mới (nested create + inventory)
+- [x] **[Prisma]** Cascade Soft Delete: xóa Product → soft-delete tất cả SKUs ($transaction)
+- [x] **[NestJS — Validation]** Validate: mỗi SKU phải có đủ attribute keys khớp với attributes đã khai báo (BadRequestException)
 
 ### 3.2 File Upload [MinIO + Presigned URL]
 - [x] **[MinIO]** Cài `minio` npm package, tạo MinIO Client service trong NestJS
@@ -167,7 +169,7 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [x] **[Prisma]** Tạo File Management System (file_objects + file_references) — Checksum dedup, Reference counting
 - [x] **[MinIO — statObject]** `confirmUpload` phải gọi `statObject()` verify file tồn tại + size khớp trước khi COMPLETED (chống client gian lận)
 - [x] **[NestJS — ConfigService + Joi]** Thay `process.env.MINIO_*!` bằng `ConfigService` + validate env bằng `joi` (fail fast khi thiếu biến)
-- [ ] **[MinIO — SKU_IMAGE]** Thêm `FILE_TYPE.SKU_IMAGE = 7` vào `minio.constants.ts` — ảnh riêng cho variant/SKU
+- [x] **[MinIO — SKU_IMAGE]** Thêm `FILE_TYPE.SKU_IMAGE = 7` + `FILE_RULES` vào `minio.constants.ts` — ảnh riêng cho variant/SKU
 - [ ] **[NestJS]** API upload ảnh cho SKU: `confirmUpload` với `entityType=SKU_IMAGE`, `entityId=skuId`
 - [ ] **[MinIO — Streaming]** (Nâng cao) API upload file qua backend dùng Node.js Streams (không load hết RAM)
 - [ ] **[Next.js]** Frontend nhận Presigned URL → upload ảnh trực tiếp lên MinIO (fetch PUT)
