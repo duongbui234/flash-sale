@@ -5,7 +5,7 @@ import Redis from 'ioredis';
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
     private redisClient!: Redis;
-    
+
     constructor(private readonly configService: ConfigService) {}
 
     async onModuleInit() {
@@ -20,7 +20,6 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
         await this.redisClient.set('test', 'connected');
         const value = await this.redisClient.get('test');
         console.log('Redis connected:', value);
-
     }
 
     onModuleDestroy() {

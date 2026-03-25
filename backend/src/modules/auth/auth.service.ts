@@ -39,7 +39,7 @@ export class AuthService {
             });
             // 4. Generate JWT
             return this.generateTokens(user.id, user.role);
-        })
+        });
     }
 
     async login(dto: LoginDto) {
@@ -93,9 +93,8 @@ export class AuthService {
         const refreshToken = this.jwtServ.sign(payload, { expiresIn: '7d' });
 
         const redisClient = this.redisServ.getClient();
-        await redisClient.set(`refresh_token:${user_id}`, refreshToken, 'EX', 60 * 60 *  24 * 7);
+        await redisClient.set(`refresh_token:${user_id}`, refreshToken, 'EX', 60 * 60 * 24 * 7);
 
         return { accessToken, refreshToken };
     }
 }
-

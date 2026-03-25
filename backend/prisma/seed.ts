@@ -13,31 +13,30 @@ import { config } from './seeds/shared.js';
 const NODE_CMD = 'node --import tsx';
 
 const steps = [
-  { label: '🧹 Cleanup',           script: 'prisma/seeds/cleanup.ts' },
-  { label: '👤 Users',             script: 'prisma/seeds/seed-users.ts' },
-  { label: '🏪 Shops',             script: 'prisma/seeds/seed-shops.ts' },
-  { label: '📦 Products',          script: 'prisma/seeds/seed-products.ts' },
-  { label: '📋 Inventories',       script: 'prisma/seeds/seed-inventories.ts' },
-  { label: '🎯 Campaigns + 🎟️ Coupons', script: 'prisma/seeds/seed-campaigns.ts' },
-  { label: '🛒 Carts + 🛍️ CartItems',    script: 'prisma/seeds/seed-carts.ts' },
-  { label: '📝 Orders + 📄 OrderItems',  script: 'prisma/seeds/seed-orders.ts' },
+    { label: '🧹 Cleanup',           script: 'prisma/seeds/cleanup.ts' },
+    { label: '👤 Users',             script: 'prisma/seeds/seed-users.ts' },
+    { label: '🏪 Shops',             script: 'prisma/seeds/seed-shops.ts' },
+    { label: '📦 Products',          script: 'prisma/seeds/seed-products.ts' },
+    { label: '🏷️  SKUs + Inventories', script: 'prisma/seeds/seed-skus.ts' },
+    { label: '🎯 Campaigns + 🎟️ Coupons', script: 'prisma/seeds/seed-campaigns.ts' },
+    { label: '🛒 Carts + 🛍️ CartItems',    script: 'prisma/seeds/seed-carts.ts' },
+    { label: '📝 Orders + 📄 OrderItems',  script: 'prisma/seeds/seed-orders.ts' },
 ];
 
 console.log('🚀 Starting seed process (Multi-process mode)...');
-console.log(`📋 Plan: ~${Object.values(config).reduce((a, b) => a + b, 0).toLocaleString()} records`);
 console.log(`📂 Steps: ${steps.length}\n`);
 
 const startTime = Date.now();
 
 for (const step of steps) {
-  console.log(`\n${'═'.repeat(50)}`);
-  console.log(`▶ ${step.label}`);
-  console.log('═'.repeat(50));
+    console.log(`\n${'═'.repeat(50)}`);
+    console.log(`▶ ${step.label}`);
+    console.log('═'.repeat(50));
 
-  execSync(`${NODE_CMD} ${step.script}`, {
-    stdio: 'inherit', // Kế thừa Terminal cha → output hiển thị realtime
-    cwd: process.cwd(),
-  });
+    execSync(`${NODE_CMD} ${step.script}`, {
+        stdio: 'inherit', // Kế thừa Terminal cha → output hiển thị realtime
+        cwd: process.cwd(),
+    });
 }
 
 const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
@@ -48,7 +47,7 @@ console.log('📊 Summary:');
 console.log(`  Users:       ${config.users.toLocaleString()}`);
 console.log(`  Shops:       ${config.shops.toLocaleString()}`);
 console.log(`  Products:    ${config.products.toLocaleString()}`);
-console.log(`  Inventories: ${config.products.toLocaleString()}`);
+console.log(`  SKUs + Inv:  (auto-generated per product)`);
 console.log(`  Campaigns:   ${config.campaigns.toLocaleString()}`);
 console.log(`  Coupons:     ${config.coupons.toLocaleString()}`);
 console.log(`  Carts:       ${config.carts.toLocaleString()}`);

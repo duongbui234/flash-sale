@@ -12,8 +12,6 @@ export class TransformInterceptor<T> implements NestInterceptor<T, ResponseDto<T
     intercept(context: ExecutionContext, next: CallHandler): Observable<ResponseDto<T>> {
         const message = this.reflector.get<string>(RESPONSE_MESSAGE_KEY, context.getHandler()) || 'Thao tác thành công';
 
-        return next.handle().pipe(
-            map(data => ResponseDto.success(data, message))
-        );
+        return next.handle().pipe(map((data) => ResponseDto.success(data, message)));
     }
 }

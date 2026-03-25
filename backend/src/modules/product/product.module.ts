@@ -1,7 +1,7 @@
-import { Module } from "@nestjs/common";
-import { ProductService } from "./product.service";
-import { ProductRepository } from "./product.repository";
-import { ProductController } from "./product.controller";
+import { Module } from '@nestjs/common';
+import { ProductService } from './product.service';
+import { ProductRepository } from './product.repository';
+import { ProductController } from './product.controller';
 import { PrismaModule } from 'src/common/prisma/prisma.module';
 
 @Module({
@@ -9,4 +9,4 @@ import { PrismaModule } from 'src/common/prisma/prisma.module';
     controllers: [ProductController],
     providers: [ProductService, ProductRepository],
 })
-export class ProductModule { }
+export class ProductModule {}

@@ -10,7 +10,7 @@ import { ConfirmUploadDto } from './dto/confirm-upload.dto';
 
 @Controller('upload')
 export class UploadController {
-    constructor(private readonly minioService: MinioService) { }
+    constructor(private readonly minioService: MinioService) {}
 
     @Post('presigned')
     @UseGuards(JwtAuthGuard, RoleGuard)

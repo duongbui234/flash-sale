@@ -1,6 +1,65 @@
-import { ApiProperty } from "@nestjs/swagger";
-import { IsNotEmpty, IsNumber, IsOptional, IsString, Min } from "class-validator";
+import { ApiProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+    IsArray,
+    IsInt,
+    IsNotEmpty,
+    IsNumber,
+    IsObject,
+    IsOptional,
+    IsString,
+    Min,
+    ValidateNested,
+} from 'class-validator';
 
+// DTO con: Thuộc tính (Màu sắc, Size...)
+export class CreateAttributeDto {
+    @ApiProperty({ example: 'Màu sắc' })
+    @IsString()
+    @IsNotEmpty()
+    name!: string;
+
+    @ApiProperty({ example: 0 })
+    @IsInt()
+    @IsOptional()
+    position?: number;
+
+    @ApiProperty({ example: ['Đỏ', 'Xanh', 'Đen'] })
+    @IsArray()
+    @IsString({ each: true })
+    @IsNotEmpty({ each: true })
+    values!: string[];
+}
+
+// DTO con: SKU (biến thể cụ thể)
+export class CreateSkuDto {
+    @ApiProperty({ example: 'IP15-RED-128' })
+    @IsString()
+    @IsNotEmpty()
+    sku!: string;
+
+    @ApiProperty({ example: 25000000 })
+    @IsNumber()
+    @Min(0)
+    price!: number;
+
+    @ApiProperty({ example: 27000000 })
+    @IsNumber()
+    @Min(0)
+    originalPrice!: number;
+
+    @ApiProperty({ example: { 'Màu sắc': 'Đỏ', 'Dung lượng': '128GB' } })
+    @IsObject()
+    @IsNotEmpty()
+    attributes!: Record<string, string>;
+
+    @ApiProperty({ example: 50 })
+    @IsInt()
+    @Min(0)
+    stock!: number;
+}
+
+// DTO chính
 export class CreateProductDto {
     @ApiProperty({ example: '123e4567-e89b-12d3-a456-426614174000' })
     @IsString()
@@ -17,15 +76,15 @@ export class CreateProductDto {
     @IsOptional()
     description?: string;
 
-    @ApiProperty({ example: 100 })
-    @IsNumber()
-    @Min(0, { message: 'Giá sản phẩm phải lớn hơn hoặc bằng 0' })
-    @IsNotEmpty({ message: 'Giá sản phẩm không được để trống' })
-    price!: number;
+    @ApiProperty({ type: [CreateAttributeDto] })
+    @IsArray()
+    @ValidateNested({ each: true })
+    @Type(() => CreateAttributeDto)
+    attributes!: CreateAttributeDto[];
 
-    @ApiProperty({ example: 100 })
-    @IsNumber()
-    @Min(0, { message: 'Giá gốc sản phẩm phải lớn hơn hoặc bằng 0' })
-    @IsNotEmpty({ message: 'Giá gốc sản phẩm không được để trống' })
-    originalPrice!: number;
+    @ApiProperty({ type: [CreateSkuDto] })
+    @IsArray()
+    @ValidateNested({ each: true })
+    @Type(() => CreateSkuDto)
+    skus!: CreateSkuDto[];
 }

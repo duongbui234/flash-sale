@@ -24,7 +24,7 @@ export class RateLimitGuard implements CanActivate {
         const key = `rate_limit:${ip}`;
 
         // Tăng bộ đếm lên 1
-        const curCount = await redisClient.eval(this.luaScript, 1, key, this.windowSeconds) as number;
+        const curCount = (await redisClient.eval(this.luaScript, 1, key, this.windowSeconds)) as number;
 
         // Nếu vượt quá số request cho phép thì block
         if (curCount > this.maxRequests) {
@@ -32,7 +32,6 @@ export class RateLimitGuard implements CanActivate {
         }
 
         return true;
-
     }
 
     // cách 2 pipeline - performance cao
@@ -80,5 +79,4 @@ export class RateLimitGuard implements CanActivate {
 
         return true;
     }
-
 }

@@ -24,7 +24,7 @@ import { envValidationSchema } from './config/env.validation';
         ProductModule,
         JwtConfigModule,
         MinioModule,
-        UploadModule
+        UploadModule,
     ],
     controllers: [],
     providers: [

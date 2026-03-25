@@ -6,6 +6,7 @@ export const FILE_TYPE = {
     PRODUCT_VIDEO: 4,
     DOCUMENT: 5,
     CAMPAIGN_BANNER: 6,
+    SKU_IMAGE: 7,
 } as const;
 
 export type FileType = (typeof FILE_TYPE)[keyof typeof FILE_TYPE];
@@ -34,6 +35,10 @@ export const FILE_RULES: Record<FileType, { maxSize: number; allowedMimes: strin
     },
     [FILE_TYPE.CAMPAIGN_BANNER]: {
         maxSize: 5 * 1024 * 1024, // 5MB
+        allowedMimes: ['image/jpeg', 'image/png', 'image/webp'],
+    },
+    [FILE_TYPE.SKU_IMAGE]: {
+        maxSize: 2 * 1024 * 1024, // 2MB
         allowedMimes: ['image/jpeg', 'image/png', 'image/webp'],
     },
 };
