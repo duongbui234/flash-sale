@@ -5,8 +5,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { HiOutlineMail } from 'react-icons/hi';
 import { HiOutlineLockClosed, HiOutlineEye, HiOutlineEyeSlash } from 'react-icons/hi2';
-import { authService } from '@/services/auth.service';
-import { useAuthStore } from '@/hooks/useAuthStore';
+import { authService } from '@/features/auth/auth.service';
+import { useAuthStore } from '@/features/auth/hooks/useAuthStore';
 
 export default function LoginPage() {
     const router = useRouter();

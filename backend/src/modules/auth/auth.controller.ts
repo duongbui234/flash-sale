@@ -1,23 +1,37 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
+import type { Request, Response } from 'express';
 
 @ApiTags('Authentication')
 @Controller('auth')
 export class AuthController {
     constructor(private readonly authServ: AuthService) {}
 
+    // Helper set cookie dùng chung
+    private setRefreshTokenCookie(res: Response, refreshToken: string) {
+        res.cookie('refreshToken', refreshToken, {
+            httpOnly: true,
+            secure: false, // true khi deploy HTTPS
+            sameSite: 'lax',
+            path: '/api/v1/auth/refresh',
+            maxAge: 7 * 24 * 60 * 60 * 1000, // 7 ngày
+        });
+    }
+
     @Post('register')
     @ApiOperation({ summary: 'Đăng ký tài khoản' })
     @ResponseMessage('Đăng ký thành công')
     @ApiResponse({ status: 201, description: 'Đăng ký thành công' })
     @ApiResponse({ status: 409, description: 'Email đã tồn tại' })
-    async register(@Body() dto: RegisterDto) {
-        return this.authServ.register(dto);
+    async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
+        const { accessToken, refreshToken } = await this.authServ.register(dto);
+        this.setRefreshTokenCookie(res, refreshToken);
+        return { accessToken };
     }
 
     @Post('login')
@@ -25,8 +39,10 @@ export class AuthController {
     @ResponseMessage('Đăng nhập thành công')
     @ApiResponse({ status: 200, description: 'Đăng nhập thành công' })
     @ApiResponse({ status: 401, description: 'Email hoặc mật khẩu không chính xác' })
-    async login(@Body() dto: LoginDto) {
-        return this.authServ.login(dto);
+    async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
+        const { accessToken, refreshToken } = await this.authServ.login(dto);
+        this.setRefreshTokenCookie(res, refreshToken);
+        return { accessToken }; // KHÔNG trả refreshToken qua body nữa
     }
 
     @Post('refresh')
@@ -35,7 +51,12 @@ export class AuthController {
     @ApiBearerAuth()
     @ApiResponse({ status: 200, description: 'Làm mới token thành công' })
     @ApiResponse({ status: 401, description: 'Refresh token không hợp lệ' })
-    async refreshTokens(@Body() dto: RefreshTokenDto) {
-        return this.authServ.refreshTokens(dto.refreshToken);
+    async refreshTokens(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+        const refreshToken = req.cookies?.refreshToken;
+        if (!refreshToken) throw new UnauthorizedException('Không có refresh token');
+
+        const tokens = await this.authServ.refreshTokens(refreshToken);
+        this.setRefreshTokenCookie(res, tokens.refreshToken); // Token Rotation
+        return { accessToken: tokens.accessToken };
     }
 }

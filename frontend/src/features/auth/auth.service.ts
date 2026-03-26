@@ -1,4 +1,4 @@
-import { apiClient } from '@/lib/axios';
+import { apiClient } from '@/shared/lib/axios';
 
 export interface LoginRequest {
     email: string;
@@ -13,7 +13,6 @@ export interface RegisterRequest {
 
 export interface AuthResponse {
     accessToken: string;
-    refreshToken: string;
 }
 
 export const authService = {
@@ -23,6 +22,6 @@ export const authService = {
     register: (data: RegisterRequest) =>
         apiClient.post<AuthResponse>('/auth/register', data),
 
-    refresh: (refreshToken: string) =>
-        apiClient.post<AuthResponse>('/auth/refresh', { refreshToken }),
+    refresh: () =>
+        apiClient.post<AuthResponse>('/auth/refresh'),  // refreshToken tự gửi qua httpOnly cookie
 };
