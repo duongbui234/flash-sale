@@ -175,9 +175,9 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
 - [ ] **[Next.js]** Frontend nhận Presigned URL → upload ảnh trực tiếp lên MinIO (fetch PUT)
 
 ### 3.3 Frontend Product [Next.js]
-- [ ] **[Next.js]** Trang danh sách sản phẩm: fetch API, hiển thị card grid (giá hiển thị = range min-max từ SKUs)
-- [ ] **[Next.js]** Trang chi tiết sản phẩm + Variant Selector (click Màu Đỏ → gallery đổi sang ảnh đỏ)
-- [ ] **[Next.js]** Admin: form tạo/sửa sản phẩm + thêm Attributes + SKUs + upload ảnh gallery per-SKU
+- [x] **[Next.js]** Trang danh sách sản phẩm: fetch API, hiển thị card grid (giá hiển thị = range min-max từ SKUs)
+- [x] **[Next.js]** Trang chi tiết sản phẩm + Variant Selector (click Màu Đỏ → gallery đổi sang ảnh đỏ)
+- [/] **[Next.js]** Admin: form tạo/sửa sản phẩm + thêm Attributes + SKUs + upload ảnh gallery per-SKU
 
 ---
 
@@ -442,6 +442,12 @@ Mỗi bước ghi rõ **[CÔNG NGHỆ]** sử dụng để bạn biết đang h�
   - 5 lần sai → khóa 15 phút (`TTL = 900`)
   - Login thành công → xóa key
 - [ ] **[bcrypt]** Verify salt rounds ≥ 10 (cân bằng bảo mật vs performance)
+
+### 11.4 CSRF Protection [Double Submit Cookie]
+- [ ] **[NestJS — Middleware]** Tạo CSRF token middleware: sinh `randomUUID()` → set vào cookie (KHÔNG httpOnly, JS phải đọc được)
+- [ ] **[NestJS — Guard]** `CsrfGuard`: so sánh header `X-CSRF-Token` với cookie `csrf` → reject nếu không khớp
+- [ ] **[NestJS]** Áp dụng `CsrfGuard` cho các endpoint action quan trọng: `POST /orders`, `DELETE /products`, `PATCH /users`
+- [ ] **[Next.js]** Axios interceptor: đọc csrf cookie → tự gắn header `X-CSRF-Token` cho mọi POST/PUT/PATCH/DELETE
 
 ---
 

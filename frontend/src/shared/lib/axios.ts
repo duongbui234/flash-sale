@@ -1,5 +1,5 @@
-import { useAuthStore } from '@/hooks/useAuthStore';
-import { AuthResponse } from '@/services/auth.service';
+import { useAuthStore } from '@/features/auth/hooks/useAuthStore';
+import { AuthResponse } from '@/features/auth/auth.service';
 import axios from "axios";
 
 export const apiClient = axios.create({
@@ -57,9 +57,12 @@ apiClient.interceptors.response.use(
             originalRequest._retry = true;
             isRefreshing = true;
             try {
-                // Gọi API refresh (refreshToken gửi qua cookie hoặc body)
-                const { accessToken }: AuthResponse = await apiClient.post('/auth/refresh');
-                useAuthStore.getState().setAccessToken(accessToken);
+                // Gọi API refresh (refreshToken tự gửi qua httpOnly cookie)
+                const res: any = await apiClient.post('/auth/refresh');
+                const accessToken = res.data.accessToken;
+                const payload = JSON.parse(atob(accessToken.split('.')[1]));
+                useAuthStore.getState().setAuth({ id: payload.sub, role: payload.role }, accessToken);
+
                 processQueue(null, accessToken);
                 originalRequest.headers.Authorization = `Bearer ${accessToken}`;
                 return apiClient(originalRequest);
