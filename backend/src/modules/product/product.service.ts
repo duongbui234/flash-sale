@@ -1,14 +1,45 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ProductRepository } from './product.repository';
 import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { UpdateSkuDto } from './dto/update-sku.dto';
+import { PrismaService } from 'src/common/prisma/prisma.service';
+import { Role } from 'src/common/constants/role.constant';
 
 @Injectable()
 export class ProductService {
-    constructor(private readonly productRepository: ProductRepository) {}
+    constructor(
+        private readonly productRepository: ProductRepository,
+        private readonly prisma: PrismaService
+    ) {}
 
-    async create(data: CreateProductDto) {
+    async create(data: CreateProductDto, user: { id: string; role: string }) {
+        let shopId: string;
+
+        if (user.role === Role.SELLER) {
+            // SELLER: auto-resolve shopId từ ownership
+            const shop = await this.prisma.shop.findFirst({
+                where: { ownerId: user.id, status: 1 },
+            });
+            if (!shop) {
+                throw new ForbiddenException('Bạn chưa có cửa hàng');
+            }
+            shopId = shop.id;
+        } else {
+            // ADMIN: phải chỉ định shopId
+            if (!data.shopId) {
+                throw new BadRequestException('ADMIN phải chỉ định shopId');
+            }
+            // Verify shop tồn tại
+            const shop = await this.prisma.shop.findUnique({
+                where: { id: data.shopId },
+            });
+            if (!shop) {
+                throw new NotFoundException('Shop không tồn tại');
+            }
+            shopId = shop.id;
+        }
+
         // Validate: SKU attributes phải khớp với declared attributes
         const declaredAttrNames = data.attributes.map((a) => a.name).sort();
 
@@ -21,7 +52,7 @@ export class ProductService {
             }
         }
 
-        return this.productRepository.create(data);
+        return this.productRepository.create(data, shopId);
     }
 
     async findAll(page: number, limit: number) {

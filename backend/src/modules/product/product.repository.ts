@@ -13,10 +13,10 @@ interface FindOneOptions {
 export class ProductRepository {
     constructor(private prisma: PrismaService) {}
 
-    async create(data: CreateProductDto) {
+    async create(data: CreateProductDto, shopId: string) {
         return this.prisma.product.create({
             data: {
-                shopId: data.shopId,
+                shopId: shopId,
                 name: data.name,
                 description: data.description,
                 attributes: {

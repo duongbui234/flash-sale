@@ -14,7 +14,7 @@ export class UploadController {
 
     @Post('presigned')
     @UseGuards(JwtAuthGuard, RoleGuard)
-    @Roles(Role.ADMIN)
+    @Roles(Role.ADMIN, Role.SELLER)
     async getPresignedUrl(@Body() dto: CreatePresignedUrlDto, @Req() req: Request) {
         return this.minioService.generatePresignedPutUrl({
             ...dto,
@@ -24,7 +24,7 @@ export class UploadController {
 
     @Post('confirm')
     @UseGuards(JwtAuthGuard, RoleGuard)
-    @Roles(Role.ADMIN)
+    @Roles(Role.ADMIN, Role.SELLER)
     async confirmUpload(@Body() dto: ConfirmUploadDto, @Req() req: Request) {
         return this.minioService.confirmUpload({
             ...dto,
@@ -34,7 +34,7 @@ export class UploadController {
 
     @Delete(':id')
     @UseGuards(JwtAuthGuard, RoleGuard)
-    @Roles(Role.ADMIN)
+    @Roles(Role.ADMIN, Role.SELLER)
     async deleteFile(@Param('id') id: string, @Req() req: Request) {
         return this.minioService.deleteFileReference(id, req.user!.id);
     }
