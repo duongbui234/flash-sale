@@ -1,276 +1,374 @@
 # Kiến trúc hệ thống: E-Commerce Flash Sale
 
-Dự án này là một hệ thống thương mại điện tử mini, tập trung vào tính năng Flash Sale để giải quyết tất cả bài toán cấp Senior: chịu tải cao, đồng bộ dữ liệu, xử lý bất đồng bộ, bảo mật, giám sát, và triển khai.
+Hệ thống e-commerce flash-sale enterprise-grade, thiết kế theo lộ trình tiến hóa:
+**Modular Monolith → Production Hardening → Microservices**.
 
 ---
 
-## 1. Tech Stack (Công nghệ sử dụng)
+## 1. Tech Stack
 
 | Vai trò | Công nghệ | Mô tả |
 |---|---|---|
-| Backend Core | **NestJS** (Node.js + TypeScript) | Framework Enterprise: DI, Module, Decorators, Guard, Interceptor, Pipe |
-| Frontend | **React.js** (Vite) | Giao diện tối giản, tập trung mô phỏng hành vi user và nhận realtime |
-| Relational DB | **PostgreSQL** | Lưu trữ bền vững (Users, Products, Orders). ORM: **Prisma** |
-| In-memory Cache & Lock | **Redis** | Caching, Distributed Lock (Redlock), Rate Limiting, Session, Pub/Sub |
-| Message Queue | **RabbitMQ** | Hàng đợi bất đồng bộ, Dead Letter Queue, tách rời Order ↔ Inventory ↔ Payment |
-| Search Engine | **Elasticsearch** | Full-text Search sản phẩm, Inverted Index |
-| Realtime | **Socket.IO** | Đẩy thông báo tức thời, scale bằng Redis Adapter |
-| Object Storage | **MinIO** (Self-hosted S3) | Upload ảnh sản phẩm, Presigned URL, Streaming Upload |
-| API Documentation | **Swagger (OpenAPI)** | Tự động sinh tài liệu API từ NestJS Decorators |
-| Scheduled Tasks | **@nestjs/schedule** + **BullMQ** | Cron jobs, delayed jobs (tự đóng đơn quá hạn) |
-| Logging | **Winston** + **ELK Stack** | Structured Logging (JSON) → Logstash → Elasticsearch → Kibana |
-| Monitoring | **Prometheus + Grafana** | Metrics (CPU, RAM, Response Time, Queue Depth) + Alert |
-| Process Manager | **PM2** | Cluster mode, auto-restart, zero-downtime reload |
-| Reverse Proxy | **Nginx** | SSL Termination, Load Balancing, Static File Serving |
-| DevOps | **Docker & Docker Compose** | Container hóa toàn bộ hệ thống chạy bằng 1 lệnh |
-| CI/CD | **GitHub Actions** | Auto lint → test → build → deploy khi push code |
-| Testing | **Jest** + **Supertest** + **k6** | Unit Test, Integration Test (E2E), Load Test |
+| Backend Core | **NestJS** (TypeScript) | DI, Module, Decorators, Guard, Interceptor |
+| Frontend | **Next.js** (React + TypeScript) | SSR, Tailwind, Zustand |
+| Relational DB | **PostgreSQL 16** + **PgBouncer** | ORM: Prisma. PgBouncer: connection pooling |
+| Cache & Lock | **Redis 7** | Cache Aside, Redlock, DECRBY Atomic, Rate Limit, Pub/Sub, Feature Flags |
+| Message Queue | **RabbitMQ 3** | Exchange/DLQ, Saga, Outbox, File GC |
+| Search Engine | **Elasticsearch 8** | Inverted Index, BM25, Autocomplete |
+| Realtime | **Socket.IO** + Redis Adapter | Push notifications, scale multi-instance |
+| Object Storage | **MinIO** (S3) | Presigned URL, Checksum dedup |
+| API Docs | **Swagger (OpenAPI)** | Auto-generated |
+| Scheduled Tasks | **@nestjs/schedule + BullMQ** | Cron, Delayed Jobs, Flash Sale Pre-warm |
+| Logging | **Winston → ELK Stack** | Structured JSON, Correlation ID |
+| Monitoring | **Prometheus + Grafana** | Metrics, Dashboards, Alerting |
+| Inter-service | **gRPC + Protobuf** | IAM ↔ Main Service (Stage 3) |
+| Tracing | **OpenTelemetry + Jaeger** | Distributed tracing (Stage 3) |
+| Contract Test | **Pact** | Consumer-Driven Contract (Stage 3) |
+| Process Mgr | **PM2** | Cluster mode, zero-downtime reload |
+| Reverse Proxy | **Nginx / Kong** | SSL, LB, API Gateway |
+| DevOps | **Docker Compose** | Container hóa toàn bộ |
+| CI/CD | **GitHub Actions** | Lint → Test → Build → Deploy |
+| Testing | **Jest + Supertest + k6** | Unit, E2E, Load Test |
 
 ---
 
-## 2. System Architecture (Kiến trúc hệ thống)
+## 2. Evolution Stages
 
-Thiết kế theo mô hình **Event-Driven Architecture** kết hợp **Modular Monolith**.
-
-### 2.1 Sơ đồ tổng quan (Architecture Diagram)
+### Stage 1: Modular Monolith (Phase 0–10)
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                         INTERNET / CLIENT                          │
-│                    React.js (Vite) + Socket.IO Client              │
-└──────────────────────────────┬──────────────────────────────────────┘
-                               │ HTTPS
-                               ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│                        NGINX (Reverse Proxy)                        │
-│              SSL Termination • Load Balancing • Static Files        │
-└──────────────────────────────┬──────────────────────────────────────┘
-                               │ HTTP
-                               ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│                     NestJS APPLICATION (PM2 Cluster)                │
+│                      NGINX (Reverse Proxy + LB)                      │
+└─────────────────────────────┬────────────────────────────────────────┘
+                              │
+┌─────────────────────────────▼────────────────────────────────────────┐
+│                   NestJS APPLICATION (PM2 Cluster)                   │
 │                                                                      │
-│  ┌────────────┐  ┌────────────┐  ┌────────────┐  ┌──────────────┐  │
-│  │   Auth     │  │  Product   │  │   Order    │  │ Notification │  │
-│  │  Module    │  │  Module    │  │  Module    │  │   Module     │  │
-│  │           │  │           │  │           │  │  (Socket.IO) │  │
-│  │ • JWT     │  │ • CRUD    │  │ • Saga    │  │  • Realtime  │  │
-│  │ • OAuth2  │  │ • Search  │  │ • Lock    │  │  • Push      │  │
-│  │ • RBAC    │  │ • Upload  │  │ • Queue   │  │  • Email     │  │
-│  │ • Refresh │  │ • Cache   │  │ • Webhook │  │              │  │
-│  └────────────┘  └────────────┘  └────────────┘  └──────────────┘  │
+│  ┌─────────────────────────────────────────────────────────────────┐ │
+│  │              GLOBAL INFRASTRUCTURE (Phase 0)                    │ │
+│  │                                                                 │ │
+│  │  CorrelationId Middleware → AsyncLocalStorage                   │ │
+│  │  LoggingInterceptor (Winston JSON)                              │ │
+│  │  JwtAuthGuard → PermissionsGuard → OwnershipGuard              │ │
+│  │  ValidationPipe · ExceptionFilter · TransformInterceptor       │ │
+│  │  RateLimitGuard (Sliding Window, per-endpoint)                 │ │
+│  │  AuditInterceptor (@Audit decorator)                           │ │
+│  │  IdempotencyMiddleware                                          │ │
+│  │  FeatureFlagGuard (@FeatureFlag decorator)                     │ │
+│  │  Money Value Object · PII Sanitizer                            │ │
+│  └─────────────────────────────────────────────────────────────────┘ │
 │                                                                      │
-│  ┌────────────┐  ┌────────────┐  ┌──────────────────────────────┐  │
-│  │  Cron Job  │  │  Health    │  │    Global Infrastructure     │  │
-│  │  Module    │  │  Check     │  │ • Exception Filter           │  │
-│  │           │  │  Module    │  │ • Logging Interceptor         │  │
-│  │ • Close   │  │           │  │ • Validation Pipe             │  │
-│  │   expired │  │ • /health │  │ • Rate Limit Guard            │  │
-│  │   orders  │  │ • /ready  │  │ • Graceful Shutdown           │  │
-│  └────────────┘  └────────────┘  └──────────────────────────────┘  │
-└───────┬──────────────┬──────────────┬─────────────┬────────────────┘
-        │              │              │             │
-        ▼              ▼              ▼             ▼
-┌──────────┐    ┌──────────┐   ┌──────────┐  ┌──────────┐
-│PostgreSQL│    │  Redis   │   │ RabbitMQ │  │  MinIO   │
-│          │    │          │   │          │  │  (S3)    │
-│ • Users  │    │ • Cache  │   │ • Orders │  │          │
-│ • Orders │    │ • Lock   │   │ • DLQ    │  │ • Images │
-│ • Product│    │ • Rate   │   │ • Events │  │ • Files  │
-│ • Outbox │    │ • Session│   │          │  │          │
-│          │    │ • Pub/Sub│   │          │  │          │
-└──────────┘    └──────────┘   └──────────┘  └──────────┘
-        │              │
-        ▼              ▼
-┌──────────────────────────────────────────────────────────┐
-│                   OBSERVABILITY LAYER                     │
-│                                                          │
-│  ┌─────────────┐  ┌────────────┐  ┌──────────────────┐  │
-│  │ Elasticsearch│  │ Prometheus │  │     Grafana      │  │
-│  │ + Logstash  │  │            │  │                  │  │
-│  │ + Kibana    │  │ • Scrape   │  │ • Dashboards     │  │
-│  │             │  │   /metrics │  │ • Alerts → Slack │  │
-│  │ • App Logs  │  │            │  │                  │  │
-│  │ • Search    │  │            │  │                  │  │
-│  └─────────────┘  └────────────┘  └──────────────────┘  │
-└──────────────────────────────────────────────────────────┘
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────────┐    │
+│  │  Auth    │  │  Authz   │  │  Shop    │  │   Seller         │    │
+│  │ Module   │  │ Module   │  │ Module   │  │   Onboarding     │    │
+│  │          │  │          │  │          │  │   Module          │    │
+│  │ • JWT    │  │ • Perms  │  │ • CRUD   │  │ • Apply          │    │
+│  │ • Token  │  │ • Owner  │  │ • Manage │  │ • Approve/Reject │    │
+│  │   Family │  │   Guard  │  │          │  │ • KYC Upload     │    │
+│  │ • Block- │  │ • PDP    │  │          │  │                  │    │
+│  │   list   │  │   Service│  │          │  │                  │    │
+│  └──────────┘  └──────────┘  └──────────┘  └──────────────────┘    │
+│                                                                      │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────────┐    │
+│  │ Product  │  │  Order   │  │  Search  │  │  Notification    │    │
+│  │ Module   │  │ Module   │  │ Module   │  │  Module          │    │
+│  │          │  │          │  │          │  │                  │    │
+│  │ • CQRS   │  │ • Saga   │  │ • ES     │  │ • Socket.IO      │    │
+│  │ • SKU    │  │ • Lock   │  │ • Sync   │  │ • Redis Adapter  │    │
+│  │ • Upload │  │ • Queue  │  │ • Filter │  │ • Events         │    │
+│  │ • Read/  │  │ • Multi- │  │ • Auto-  │  │                  │    │
+│  │   Write  │  │   seller │  │   complete│  │                  │    │
+│  │   Model  │  │   Split  │  │          │  │                  │    │
+│  └──────────┘  └──────────┘  └──────────┘  └──────────────────┘    │
+│                                                                      │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐                          │
+│  │ Payment  │  │ CronJob  │  │ Feature  │                          │
+│  │ Module   │  │ Module   │  │ Flag Svc │                          │
+│  │          │  │          │  │          │                          │
+│  │ • Webhook│  │ • Close  │  │ • Kill   │                          │
+│  │ • HMAC   │  │   expired│  │   switch │                          │
+│  │ • BullMQ │  │ • GC     │  │ • Canary │                          │
+│  │          │  │ • Prewarm│  │ • A/B    │                          │
+│  └──────────┘  └──────────┘  └──────────┘                          │
+└───┬─────────────┬──────────────┬─────────────┬─────────────────────┘
+    │             │              │             │
+    ▼             ▼              ▼             ▼
+┌────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐
+│PgBouncer│  │  Redis   │  │ RabbitMQ │  │  MinIO   │
+│   ↓     │  │          │  │          │  │  (S3)    │
+│PostgreSQL│  │ • Cache  │  │ • Orders │  │ • Images │
+│         │  │ • Lock   │  │ • DLQ    │  │ • Files  │
+│ • Users │  │ • Rate   │  │ • Outbox │  │          │
+│ • Roles │  │ • Perms  │  │ • GC     │  │          │
+│ • Perms │  │ • Feature│  │ • Events │  │          │
+│ • Audit │  │   Flags  │  │          │  │          │
+│ • Shops │  │ • Stock  │  │          │  │          │
+│ • Prods │  │ • Queue  │  │          │  │          │
+│ • Orders│  │ • Idemp  │  │          │  │          │
+│ • Outbox│  │          │  │          │  │          │
+└─────────┘  └──────────┘  └──────────┘  └──────────┘
 ```
 
-### 2.2 Luồng xử lý chính (Main Data Flow - Flash Sale):
-1. **Client Request:** User bấm "Đặt Hàng" trên React UI.
-2. **Nginx:** Reverse proxy forward request đến NestJS cluster.
-3. **Rate Limiter Guard:** Chặn spam (Redis-based, max N req/phút/IP).
-4. **Auth Guard:** Verify JWT Token, kiểm tra role (RBAC).
-5. **Validation Pipe:** Validate input data (class-validator).
-6. **Concurrency Control (Redis):** Check tồn kho trên RAM, dùng Redlock đảm bảo tính toàn vẹn. Còn hàng → Tạm trừ kho Redis.
-7. **Event Producer (RabbitMQ):** Bắn event `Order_Pending` vào Queue. Trả response ngay: "Đang xử lý" (~50ms).
-8. **Background Worker (Consumer):** Worker nhận event, ghi đơn vào PostgreSQL (DB Transaction). Thành công → bắn `Order_Success`. Thất bại → Retry → DLQ.
-9. **Realtime Push (Socket.IO):** Đẩy kết quả realtime xuống React client.
-10. **Logging Interceptor:** Mọi request/response tự động log JSON → ELK.
+### Stage 3: Microservice Architecture (Phase 16–17)
 
-### 2.3 Luồng tìm kiếm (Search Flow):
-1. Product tạo/sửa/xóa trong PostgreSQL → Sync sang **Elasticsearch** (qua Event hoặc Cron).
-2. User tìm kiếm → Query trực tiếp Elasticsearch → Kết quả siêu nhanh.
-
-### 2.4 Luồng Upload (File Upload Flow):
-1. Frontend request **Presigned URL** từ backend.
-2. Backend sinh Presigned URL từ **MinIO** (S3-compatible), trả về cho frontend.
-3. Frontend upload file **trực tiếp lên MinIO** (không đi qua backend → giảm tải server).
-4. Frontend gửi URL ảnh về backend để lưu vào DB.
-
-### 2.5 Luồng Webhook (Payment Webhook Flow):
-1. User tạo order → Backend gọi API cổng thanh toán (Mock).
-2. Cổng thanh toán xử lý xong → Gọi **Webhook callback** về NestJS endpoint.
-3. Backend **verify Webhook Signature** (HMAC SHA256) → Cập nhật trạng thái order.
-4. Bắn Socket.IO notification → React hiển thị "Thanh toán thành công!".
-
-### 2.6 Luồng Cron Job:
-1. **Mỗi phút:** `@Cron('*/1 * * * *')` → Quét DB tìm đơn hàng `PENDING` quá 30 phút.
-2. Đóng đơn → Rollback tồn kho Redis → Đánh dấu `CANCELLED`.
-3. Bắn Socket.IO → User nhận thông báo "Đơn hàng đã hết hạn thanh toán".
-
-### 2.7 Luồng giám sát (Observability Flow):
-1. Mọi request ghi **Structured Log** (JSON) bằng Winston → Logstash → Elasticsearch → **Kibana Dashboard**.
-2. **Prometheus** scrape endpoint `/metrics` (response time, error rate, queue depth).
-3. **Grafana** Dashboard + Alert rules (response time > 2s → Slack notification).
-
----
-
-## 3. Kỹ thuật xử lý dữ liệu lớn (Big Data Techniques)
-
-### 3.1 Database Indexing (Đánh chỉ mục PostgreSQL)
-| Loại Index | Khi nào dùng | Ví dụ |
-|---|---|---|
-| **B-Tree** (mặc định) | So sánh `=`, `<`, `>`, `BETWEEN`, `ORDER BY` | `CREATE INDEX idx_email ON users(email)` |
-| **Hash** | Chỉ so sánh `=`, nhanh hơn B-Tree cho exact match | `CREATE INDEX idx_sku ON products USING hash(sku)` |
-| **Composite** | Query lọc/sắp xếp trên nhiều cột | `CREATE INDEX idx_cat_price ON products(category_id, price)` |
-| **Partial** | Chỉ index row thỏa điều kiện | `CREATE INDEX idx_active ON products(name) WHERE is_active = true` |
-| **GIN** | Full-text Search hoặc cột JSONB | `CREATE INDEX idx_meta ON products USING gin(metadata)` |
-| **Covering Index (INCLUDE)** | Lấy data từ index luôn, không cần quay lại table | `CREATE INDEX idx_cover ON orders(user_id) INCLUDE (total, status)` |
-
-### 3.2 Elasticsearch Indexing
-- **Inverted Index:** Mỗi từ → danh sách document chứa nó → Tìm kiếm siêu nhanh.
-- **Analyzer Chain:** Character Filter → Tokenizer → Token Filter.
-- **Mapping:** Định nghĩa schema (text, keyword, integer, date) trước khi index.
-- **Relevance Scoring (TF-IDF / BM25):** Elasticsearch tự xếp hạng kết quả theo độ liên quan.
-
-### 3.3 Database Optimization
-| Kỹ thuật | Mô tả |
-|---|---|
-| **Connection Pooling** | Tái sử dụng connection (PgBouncer / Prisma pool) |
-| **Read Replica** | Tách DB đọc/ghi. Write → Master, Read → Replica |
-| **Cursor-based Pagination** | Phân trang bằng ID/timestamp thay vì OFFSET (nhanh gấp 10x với dataset lớn) |
-| **EXPLAIN ANALYZE** | Phân tích kế hoạch query: Index Scan vs Seq Scan |
-| **Query Optimization** | Tránh `SELECT *`, tránh N+1, dùng `JOIN`, chỉ lấy cột cần |
-| **Materialized Views** | View được lưu vật lý, refresh theo schedule. Tối ưu report/dashboard |
-| **Partitioning** | Chia bảng lớn thành phân vùng nhỏ theo range (date) hoặc list (status) |
-| **Vacuum & Analyze** | Dọn rác và cập nhật statistics cho PostgreSQL query planner |
-
----
-
-## 4. Error Handling & Resilience Patterns (Xử lý lỗi & Phục hồi)
-
-| Pattern | Mô tả | Ví dụ trong dự án |
-|---|---|---|
-| **Global Exception Filter** | Bắt TẤT CẢ lỗi từ 1 chỗ, trả format chuẩn `{ statusCode, message, error }` | NestJS `@Catch()` decorator |
-| **Custom Exception Classes** | Tạo exception riêng cho từng loại lỗi nghiệp vụ | `InsufficientStockException`, `OrderExpiredException` |
-| **Retry with Exponential Backoff** | Thất bại → đợi 1s → 2s → 4s → 8s → retry | Gọi API thanh toán bên thứ 3 |
-| **Circuit Breaker** | Ngắt mạch khi service lỗi liên tục, tránh domino | Redis down → circuit open → fallback |
-| **Bulkhead Pattern** | Cô lập tài nguyên theo service, không cho ăn chung | Connection pool riêng cho mỗi module |
-| **Timeout Pattern** | Đặt timeout cho MỌI external call | HTTP call timeout 5s, DB query timeout 10s |
-| **Fallback / Graceful Degradation** | Khi Elasticsearch chết → Fallback sang query PostgreSQL | Search vẫn hoạt động, chỉ chậm hơn |
-| **Graceful Shutdown** | Bắt signal SIGTERM → Drain connection → Close DB → Exit | PM2 gửi SIGTERM khi reload |
-
----
-
-## 5. API Design Best Practices (Thiết kế API chuẩn)
-
-### 5.1 RESTful Conventions
 ```
-GET    /api/v1/products          → Lấy danh sách (hỗ trợ filter, sort, pagination)
-GET    /api/v1/products/:id      → Lấy chi tiết
-POST   /api/v1/products          → Tạo mới (Admin only)
-PATCH  /api/v1/products/:id      → Cập nhật 1 phần
-DELETE /api/v1/products/:id      → Xóa (Soft delete)
-POST   /api/v1/orders            → Đặt hàng
-GET    /api/v1/orders/me         → Đơn hàng của tôi
-POST   /api/v1/auth/login        → Đăng nhập
-POST   /api/v1/auth/register     → Đăng ký
-POST   /api/v1/auth/refresh      → Refresh token
-POST   /api/v1/upload/presigned  → Lấy Presigned URL
-POST   /api/v1/webhooks/payment  → Nhận payment callback
-GET    /api/v1/search?q=keyword  → Full-text Search
-GET    /health                   → Health Check
-GET    /metrics                  → Prometheus Metrics
+                      ┌─────────────────┐
+                      │   API Gateway    │
+                      │   (Kong/Nginx)   │
+                      │ • Route          │
+                      │ • Rate Limit     │
+                      │ • JWT pre-check  │
+                      └────────┬─────────┘
+                               │
+       ┌───────────────────────┼───────────────────────┐
+       │                       │                       │
+┌──────▼──────┐   ┌───────────▼──────────┐   ┌────────▼───────┐
+│ IAM Service  │   │   Main Service       │   │ Search Service │
+│ (NestJS #1)  │   │   (NestJS #2)        │   │ (NestJS #3)    │
+│              │   │                      │   │                │
+│ REST:        │   │ REST:                │   │ REST:          │
+│ • /login     │   │ • /products          │   │ • /search      │
+│ • /register  │   │ • /orders            │   │                │
+│ • /refresh   │   │ • /shops             │   │ gRPC:          │
+│ • /seller    │   │                      │   │ • SyncProduct  │
+│   /apply     │   │ gRPC → IAM:          │   │                │
+│              │   │ • CheckPermission    │   │ ┌────────────┐ │
+│ gRPC:        │   │ • CheckOwnership     │   │ │Elasticsearch│ │
+│ • Validate   │   │                      │   │ └────────────┘ │
+│ • CheckPerm  │   │ ┌──────────────┐     │   └────────────────┘
+│ • CheckOwner │   │ │   Main DB    │     │
+│ • GetUser    │   │ └──────────────┘     │
+│              │   └──────────────────────┘
+│ ┌──────────┐ │
+│ │  IAM DB  │ │        ┌──────────────┐
+│ └──────────┘ │        │   RabbitMQ    │ ← Event bus
+└──────────────┘        │              │
+       │                │ seller.approved → Main creates Shop
+       └────────────────│ user.banned → Main cancels orders
+                        │ product.synced → Search re-index
+                        └──────────────┘
 ```
 
-### 5.2 Response Format chuẩn
-```json
-// Success
-{
-  "success": true,
-  "data": { ... },
-  "meta": { "page": 1, "limit": 20, "total": 150, "cursor": "abc123" }
-}
+---
 
-// Error
-{
-  "success": false,
-  "statusCode": 400,
-  "message": "Validation failed",
-  "errors": [
-    { "field": "email", "message": "Email is required" }
-  ]
-}
+## 3. Authorization Architecture (Phase 3)
+
+### PDP/PEP Pattern
+
+```
+Request
+  │
+  ├─→ JwtAuthGuard (verify JWT, check blocklist)
+  │
+  ├─→ PermissionsGuard (PEP)
+  │       └─→ AuthzService (PDP): check role permissions (Redis cached)
+  │
+  ├─→ OwnershipGuard (PEP)
+  │       └─→ OwnershipStrategyRegistry:
+  │             • ProductOwnershipStrategy: product.shopId === user.shopId
+  │             • OrderOwnershipStrategy: order.userId === user.id
+  │             • ADMIN: bypass all ownership
+  │
+  └─→ Controller method
 ```
 
-### 5.3 API Versioning
-- URL-based: `/api/v1/`, `/api/v2/` (Đơn giản nhất, dùng trong dự án này).
-- Header-based: `Accept: application/vnd.api+json; version=2`.
+### Permission Model
+```
+Role ──N:N──→ RolePermission ←──N:N── Permission
+                                        │
+                                  product:create
+                                  product:update
+                                  product:delete
+                                  order:create
+                                  order:read
+                                  shop:manage
+                                  upload:create
+                                  ...
+```
 
 ---
 
-## 6. Advanced TypeScript Skills (Cần nắm)
+## 4. Core Data Flows
 
-| Kỹ thuật | Ví dụ |
-|---|---|
-| **Generics** | `class Repository<T> { findById(id: string): Promise<T> }` |
-| **Utility Types** | `Partial<User>`, `Pick<User, 'id' \| 'email'>`, `Omit<User, 'password'>` |
-| **Type Guards** | `function isAdmin(user: User): user is Admin { return user.role === 'admin' }` |
-| **Discriminated Unions** | `type Result = { ok: true; data: T } \| { ok: false; error: Error }` |
-| **Mapped Types** | `type ReadOnly<T> = { readonly [P in keyof T]: T[P] }` |
-| **Declaration Merging** | Mở rộng type Express Request thêm field `user` sau khi auth |
-| **Enums vs Const Assertions** | `const STATUS = { PENDING: 'PENDING', DONE: 'DONE' } as const` |
-| **Strict Mode** | `"strict": true` trong tsconfig. Bắt lỗi null, undefined, any tại compile-time |
+### 4.1 Flash Sale Order Flow (Phase 7–8)
+```
+Pre-sale (5 min before):
+  BullMQ delayed job → Pre-warm Redis: HSET stock per-SKU
+
+Sale starts:
+  1. 10k users click "Mua Ngay"
+  2. Virtual Queue: ZADD sorted set (score = timestamp)
+  3. Consumer: 50 users/giây → issue checkout token (TTL 5 min)
+  4. User with token: POST /orders (Idempotency-Key header)
+  5. RateLimitGuard → JwtAuth → Permissions → IdempotencyCheck
+  6. Redis DECRBY atomic (stock) → remaining ≥ 0?
+  7. Per-user limit check: max 2 units/user/SKU
+  8. Outbox: $transaction(Order + OutboxEvent)
+  9. Outbox worker → RabbitMQ OrderPlaced
+  10. Consumer: write OrderItems, multi-seller split
+  11. Socket.IO → push result to user
+  Response time: <50ms
+```
+
+### 4.2 Seller Onboarding (Phase 4)
+```
+USER: POST /seller/apply (shopName, upload CMND)
+  → SellerApplication (PENDING)
+  → AuditLog: seller.application.submitted
+
+ADMIN: PATCH /admin/seller-applications/:id/approve
+  → $transaction: status=APPROVED + create Shop + user.role=SELLER
+  → AuditLog: seller.application.approved (reviewedBy, reviewedAt)
+  → (Stage 3) Publish seller.approved → RabbitMQ
+  → Socket.IO notify user
+```
+
+### 4.3 CQRS Product Flow (Phase 5)
+```
+WRITE PATH:
+  POST/PATCH /products → Prisma normalized → AuditLog (price changes)
+  → Rebuild ProductDetailView → SET Redis cache
+  → Sync Elasticsearch document
+
+READ PATH:
+  GET /products/:id → Redis ProductDetailView (1ms, no DB)
+  → Cache miss → rebuild from DB → cache 1 hour
+  → Cursor pagination (no OFFSET)
+```
+
+### 4.4 Upload Flow (Phase 5)
+```
+Client: POST /upload/presigned → Backend: MinIO Presigned PUT URL (TTL 5 min)
+Client: PUT file → MinIO directly
+Client: POST /upload/confirm → Backend: statObject() verify → FileObject + FileReference
+Cleanup: Cron 3AM → delete PENDING FileObjects > 24h
+GC: refCount → 0 → RabbitMQ file.garbage_collect → Worker removeObject()
+MinIO Lifecycle: temp-uploads bucket TTL 24h
+```
 
 ---
 
-## 7. Các kỹ năng (Skills) thu được sau dự án
+## 5. Database Design (Bounded Contexts)
 
-### Hard Skills (Kỹ thuật)
-- ✅ Master **TypeScript nâng cao** (Generics, Utility Types, Type Guards, Strict mode)
-- ✅ **Clean Architecture** & **SOLID Principles** trong Node.js
-- ✅ **Caching Strategies** (Cache Aside, Write Through, Invalidation, Stampede Prevention)
-- ✅ **Concurrency Control** (Race Condition, Distributed Lock, Optimistic/Pessimistic Locking)
-- ✅ **Message Queue** (RabbitMQ, DLQ, Retry, ACK, Idempotency)
-- ✅ **Saga Pattern** & **Outbox Pattern** cho giao dịch phân tán
-- ✅ **Realtime** (WebSockets, Socket.IO, scale bằng Redis Adapter)
-- ✅ **Full-text Search** (Elasticsearch, Inverted Index, Analyzer, Relevance Scoring)
-- ✅ **Observability** (Structured Logging, ELK, Prometheus, Grafana, Alerting)
-- ✅ **Database Mastery** (Indexing B-Tree/Hash/GIN/Composite/Partial, EXPLAIN ANALYZE, Replication, Partitioning, Pagination)
-- ✅ **API Design** (RESTful, Versioning, Swagger/OpenAPI, Standard Response Format)
-- ✅ **File Upload** (Presigned URL, Streaming, MinIO/S3)
-- ✅ **Webhook** (Receiver + Sender, Signature Verification, HMAC)
-- ✅ **Cron Jobs** (Scheduled Tasks, BullMQ, Delayed Jobs)
-- ✅ **Error Handling & Resilience** (Circuit Breaker, Retry, Bulkhead, Timeout, Graceful Shutdown)
-- ✅ **Security** (JWT, Refresh Token, RBAC, Rate Limiting, Helmet, CORS, bcrypt, Input Validation)
-- ✅ **DevOps** (Docker, Docker Compose, Nginx, PM2, CI/CD, Health Check)
-- ✅ **Testing** (Unit Test, Integration Test, Load Test, Mocking)
+### Stage 1: Single Database (PgBouncer → PostgreSQL)
 
-### Soft Skills (Kỹ năng mềm chuyên môn)
-- ✅ **System Design Thinking** — Tư duy thiết kế hệ thống phân tán
-- ✅ **Code Review** — Nhìn ra code smell, security issue, performance trap
-- ✅ **Technical Writing** — Viết tài liệu kỹ thuật rõ ràng (ADR, RFC, API Docs)
-- ✅ **Estimation & Planning** — Ước lượng thời gian, chia nhỏ task
-- ✅ **Debugging Mindset** — Đọc log → Thu hẹp → Reproduce → Fix → Viết test chống tái phát
-- ✅ **Mentoring** — Giải thích concept phức tạp một cách đơn giản
+```
+PostgreSQL "flashsale"
+├── ENGINEERING CONTEXT (Phase 0)
+│   └── audit_logs (append-only, Row Security Policy)
+│
+├── AUTH CONTEXT (Phase 2–3)
+│   ├── users
+│   ├── permissions
+│   └── role_permissions
+│
+├── SELLER CONTEXT (Phase 4)
+│   ├── seller_applications
+│   └── shops
+│
+├── PRODUCT CONTEXT (Phase 5)
+│   ├── products
+│   ├── product_attributes
+│   ├── attribute_values
+│   ├── product_skus
+│   └── inventories
+│
+├── ORDER CONTEXT (Phase 8)
+│   ├── orders (groupId for multi-seller split)
+│   ├── order_items
+│   ├── outbox_events (Outbox Pattern)
+│   ├── carts
+│   └── cart_items
+│
+├── PAYMENT CONTEXT (Phase 9)
+│   ├── campaigns
+│   └── coupons
+│
+└── FILE CONTEXT (Phase 5)
+    ├── file_objects
+    └── file_references
+```
+
+### Stage 3: Database per Service
+```
+IAM DB:     users, permissions, role_permissions, seller_applications, audit_logs
+Main DB:    products, skus, shops, orders, inventories, carts, files, outbox_events
+Search:     Elasticsearch (product index)
+```
+
+---
+
+## 6. Key Patterns & Where Used
+
+| Pattern | Phase | Mô tả | Interview Q |
+|---|---|---|---|
+| Money Value Object | 0 | Integer cents, no float | Q1 |
+| Audit Log (append-only) | 0 | Business accountability | Q2 |
+| Correlation ID | 0 | Request tracing via AsyncLocalStorage | Q3 |
+| Repository Pattern | 5 | Tách DB query khỏi business logic | Q11 |
+| CQRS | 5 | Read/Write model separation | Q11 |
+| Permission RBAC + PDP/PEP | 3 | Role → Permissions, Guard enforce | Q9 |
+| Ownership Guard + Strategy | 3 | Check resource belongs to user/shop | Q10 |
+| Cache Aside + Stampede Prevention | 7 | Redis cache, mutex lock rebuild | Q15 |
+| Virtual Queue (Waiting Room) | 7 | Sorted Set, controlled checkout | Q16 |
+| Redis DECRBY Atomic | 7 | Lock-free stock decrement | Q14 |
+| Distributed Lock (Redlock) | 7 | Per-SKU lock for concurrency | Q14 |
+| Saga + Compensation Matrix | 8 | Rollback per step on failure | Q19 |
+| Outbox Pattern | 8 | Atomic DB write + event publish | Q18 |
+| Idempotency Key | 8 | Prevent duplicate processing | Q20 |
+| Multi-seller Order Splitting | 8 | Sub-orders per shop | — |
+| Feature Flags | 12 | Runtime kill-switch, canary release | Q24 |
+| Circuit Breaker | 11 | Graceful degradation on failure | Q22 |
+| Graceful Shutdown | 11 | Zero request drop on deploy | Q23 |
+| Expand-Contract Migration | 12 | Zero-downtime schema changes | Q27 |
+| JWT RS256 (Asymmetric) | 16 | Secure inter-service auth | Q25 |
+| Contract Testing (Pact) | 16 | Consumer-driven interface contracts | Q26 |
+| Database per Service | 16 | Service owns its data | Q25 |
+| Event-driven Communication | 16 | RabbitMQ events between services | — |
+| Strangler Fig | 16 | Gradual monolith → microservice | — |
+
+---
+
+## 7. Skills Matrix
+
+### Hard Skills
+- ✅ TypeScript nâng cao (Generics, Utility Types, Type Guards, Strict, Value Objects)
+- ✅ Clean Architecture & SOLID
+- ✅ Money Handling (integer cents, Decimal DB, Value Object) ⚡
+- ✅ Audit Log (append-only, compliance) ⚡
+- ✅ Correlation ID + AsyncLocalStorage ⚡
+- ✅ Structured Logging (Winston, Day 1) ⚡
+- ✅ PII Handling (anonymization, log sanitization) ⚡
+- ✅ Permission-based RBAC + Ownership + PDP/PEP ⚡
+- ✅ Seller Onboarding + Approval Flow ⚡
+- ✅ CQRS Read/Write Model ⚡
+- ✅ Cursor Pagination ⚡
+- ✅ Flash Sale: Virtual Queue, Pre-warming, DECRBY Atomic ⚡
+- ✅ Multi-seller Order Splitting ⚡
+- ✅ Feature Flags (runtime, canary, kill-switch) ⚡
+- ✅ Idempotency Full Coverage ⚡
+- ✅ Saga Compensation Matrix ⚡
+- ✅ Expand-Contract Migration (zero-downtime) ⚡
+- ✅ Caching (Cache Aside, Invalidation, Stampede Prevention)
+- ✅ Concurrency Control (Redlock, Optimistic/Pessimistic Lock)
+- ✅ Message Queue (RabbitMQ, DLQ, Outbox)
+- ✅ Realtime (Socket.IO + Redis Adapter)
+- ✅ Full-text Search (Elasticsearch)
+- ✅ Observability (ELK, Prometheus, Grafana)
+- ✅ Database Mastery (Indexing, EXPLAIN, PgBouncer)
+- ✅ gRPC + Protobuf + Contract Testing (Pact) ⚡
+- ✅ JWT RS256 + Database per Service ⚡
+- ✅ API Gateway + Distributed Tracing (Jaeger) ⚡
+- ✅ Resilience (Circuit Breaker, Retry+Jitter, Bulkhead, Graceful Shutdown)
+- ✅ Security (JWT Blocklist/Family, CSRF, Helmet, IDOR Audit)
+- ✅ DevOps (Docker, PM2, CI/CD)
+- ✅ Testing (Unit, E2E, Load Test, Coverage)
+- ✅ ADR Documentation ⚡
+
+### Soft Skills
+- ✅ System Design Thinking (evolution-based architecture)
+- ✅ Technical Writing (ADR, interview-prep.md)
+- ✅ Debugging Mindset (CorrelationID → Kibana → Jaeger → AuditLog → Reproduce)
+- ✅ Trade-off Analysis (Context → Options → Decision → Regret framework)
+
+> ⚡ = Mới bổ sung so với bản gốc, thể hiện enterprise-grade mindset.
