@@ -61,11 +61,10 @@ export class CreateSkuDto {
 
 // DTO chính
 export class CreateProductDto {
-    @ApiProperty({ example: '123e4567-e89b-12d3-a456-426614174000' })
+    @ApiProperty({ example: 'shop-uuid', description: 'Chỉ ADMIN cần truyền, SELLER tự resolve từ JWT', required: false })
     @IsString()
-    @IsNotEmpty({ message: 'Shop ID không được để trống' })
-    shopId!: string;
-
+    @IsOptional()
+    shopId?: string;
     @ApiProperty({ example: 'iPhone 15 Pro Max' })
     @IsString()
     @IsNotEmpty({ message: 'Tên sản phẩm không được để trống' })

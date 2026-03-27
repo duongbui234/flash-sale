@@ -16,5 +16,6 @@ model User {
 
 enum Role {
     ADMIN
+    SELLER
     USER
 }
