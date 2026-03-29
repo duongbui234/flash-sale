@@ -1,13 +1,20 @@
+import 'dotenv/config'; // ← Dòng này PHẢI ĐỨNG ĐẦU TIÊN
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import cookieParser from 'cookie-parser';
+import { winstonConfig } from './common/logger/winston.config';
+import { WinstonModule } from 'nest-winston';
 
 async function bootstrap() {
-    const app = await NestFactory.create(AppModule);
+    const app = await NestFactory.create(AppModule, {
+        logger: WinstonModule.createLogger(winstonConfig),
+    });
+
+    const logger = new Logger('Bootstrap');
 
     const configService = app.get(ConfigService);
 
@@ -40,17 +47,17 @@ async function bootstrap() {
     );
 
     //log metadata
-    const metadata = Reflect.getMetadataKeys(AppModule);
-    console.log(metadata);
+    // const metadata = Reflect.getMetadataKeys(AppModule);
+    // console.log(metadata);
 
-    for (const key of metadata) {
-        if (key === 'imports') {
-            const imports = Reflect.getMetadata(key, AppModule);
-            console.log('Imports', imports);
-        }
-    }
+    // for (const key of metadata) {
+    //     if (key === 'imports') {
+    //         const imports = Reflect.getMetadata(key, AppModule);
+    //         console.log('Imports', imports);
+    //     }
+    // }
 
     await app.listen(configService.getOrThrow<number>('PORT'));
-    console.log(`Application is running on: ${await app.getUrl()}`);
+    logger.log(`Application is running on: ${await app.getUrl()}`);
 }
 bootstrap();
