@@ -1,6 +1,6 @@
 import { IsEnum, IsNotEmpty, IsString } from 'class-validator';
-import { FILE_TYPE } from 'src/common/minio/minio.constants';
-import type { FileType } from 'src/common/minio/minio.constants';
+import { FILE_TYPE } from 'src/core/storage/minio.constants';
+import type { FileType } from 'src/core/storage/minio.constants';
 
 export class ConfirmUploadDto {
     @IsString()

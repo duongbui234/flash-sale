@@ -1,5 +1,5 @@
 import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus } from '@nestjs/common';
-import { ResponseDto } from '../dto/response.dto';
+import { ResponseDto } from 'src/shared/dto/response.dto';
 import { Request, Response } from 'express';
 
 // Để trống @Catch() nghĩa là bắt TẤT CẢ mọi loại lỗi trên đời (Kể cả sập Database)

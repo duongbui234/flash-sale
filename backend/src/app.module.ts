@@ -1,20 +1,28 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
-import { RedisModule } from './common/redis/redis.module';
-import { AuthModule } from './modules/auth/auth.module';
-import { PrismaModule } from './common/prisma/prisma.module';
-import { TransformInterceptor } from './common/interceptors/transform.interceptor';
-import { ProductModule } from './modules/product/product.module';
-import { JwtConfigModule } from './common/jwt/jwt-config.module';
-import { MinioModule } from './common/minio/minio.module';
-import { UploadModule } from './modules/upload/upload.module';
 import { ConfigModule } from '@nestjs/config';
-import { envValidationSchema } from './config/env.validation';
-import { winstonConfig } from './common/logger/winston.config';
 import { WinstonModule } from 'nest-winston';
+
+// Core — Infrastructure modules
+import { RedisModule } from './core/cache/redis.module';
+import { PrismaModule } from './core/database/prisma.module';
+import { JwtConfigModule } from './core/jwt/jwt-config.module';
+import { MinioModule } from './core/storage/minio.module';
+import { AuditModule } from './core/audit/audit.module';
+import { winstonConfig } from './core/logger/winston.config';
+
+// Common — NestJS pipeline
+import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
-import { AuditModule } from './common/audit/audit.module';
+
+// Config
+import { envValidationSchema } from './config/env.validation';
+
+// Modules — Business features
+import { AuthModule } from './modules/auth/auth.module';
+import { ProductModule } from './modules/product/product.module';
+import { UploadModule } from './modules/upload/upload.module';
 
 @Module({
     imports: [

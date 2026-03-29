@@ -3,8 +3,8 @@ import { ProductRepository } from './product.repository';
 import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { UpdateSkuDto } from './dto/update-sku.dto';
-import { PrismaService } from 'src/common/prisma/prisma.service';
-import { Role } from 'src/common/constants/role.constant';
+import { PrismaService } from 'src/core/database/prisma.service';
+import { Role } from 'src/shared/constants/role.constant';
 
 @Injectable()
 export class ProductService {

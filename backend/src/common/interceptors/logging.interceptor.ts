@@ -2,7 +2,7 @@ import { CallHandler, ExecutionContext, Inject, Injectable, Logger, NestIntercep
 import { Request } from 'express';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
 import { Observable, tap } from 'rxjs';
-import { RequestContext } from '../context/request-context';
+import { RequestContext } from '../middleware/request-context';
 
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {

@@ -6,7 +6,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import cookieParser from 'cookie-parser';
-import { winstonConfig } from './common/logger/winston.config';
+import { winstonConfig } from './core/logger/winston.config';
 import { WinstonModule } from 'nest-winston';
 
 async function bootstrap() {

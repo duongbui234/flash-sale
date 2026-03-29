@@ -1,5 +1,5 @@
 import { SetMetadata } from '@nestjs/common';
-import { RoleType } from 'src/common/constants/role.constant';
+import { RoleType } from 'src/shared/constants/role.constant';
 
 export const ROLES_KEY = 'roles';
 export const Roles = (...roles: RoleType[]) => SetMetadata(ROLES_KEY, roles);

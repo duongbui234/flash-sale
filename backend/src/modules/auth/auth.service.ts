@@ -1,8 +1,8 @@
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { RegisterDto } from './dto/register.dto';
-import { PrismaService } from 'src/common/prisma/prisma.service';
+import { PrismaService } from 'src/core/database/prisma.service';
 import { JwtService } from '@nestjs/jwt';
-import { RedisService } from 'src/common/redis/redis.service';
+import { RedisService } from 'src/core/cache/redis.service';
 import * as bcrypt from 'bcrypt';
 import { LoginDto } from './dto/login.dto';
 

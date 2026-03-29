@@ -1,7 +1,7 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { randomUUID } from 'crypto';
-import { RequestContext } from '../context/request-context';
+import { RequestContext } from './request-context';
 
 @Injectable()
 export class CorrelationIdMiddleware implements NestMiddleware {
