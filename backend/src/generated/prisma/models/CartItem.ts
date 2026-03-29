@@ -27,12 +27,12 @@ export type AggregateCartItem = {
 }
 
 export type CartItemAvgAggregateOutputType = {
-  price: number | null
+  price: runtime.Decimal | null
   quantity: number | null
 }
 
 export type CartItemSumAggregateOutputType = {
-  price: number | null
+  price: runtime.Decimal | null
   quantity: number | null
 }
 
@@ -43,7 +43,7 @@ export type CartItemMinAggregateOutputType = {
   shopName: string | null
   skuId: string | null
   productImg: string | null
-  price: number | null
+  price: runtime.Decimal | null
   quantity: number | null
   isSelected: boolean | null
   createdAt: Date | null
@@ -57,7 +57,7 @@ export type CartItemMaxAggregateOutputType = {
   shopName: string | null
   skuId: string | null
   productImg: string | null
-  price: number | null
+  price: runtime.Decimal | null
   quantity: number | null
   isSelected: boolean | null
   createdAt: Date | null
@@ -229,7 +229,7 @@ export type CartItemGroupByOutputType = {
   skuId: string
   skuInfo: runtime.JsonValue | null
   productImg: string | null
-  price: number
+  price: runtime.Decimal
   quantity: number
   isSelected: boolean
   createdAt: Date
@@ -267,7 +267,7 @@ export type CartItemWhereInput = {
   skuId?: Prisma.StringFilter<"CartItem"> | string
   skuInfo?: Prisma.JsonNullableFilter<"CartItem">
   productImg?: Prisma.StringNullableFilter<"CartItem"> | string | null
-  price?: Prisma.FloatFilter<"CartItem"> | number
+  price?: Prisma.DecimalFilter<"CartItem"> | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntFilter<"CartItem"> | number
   isSelected?: Prisma.BoolFilter<"CartItem"> | boolean
   createdAt?: Prisma.DateTimeFilter<"CartItem"> | Date | string
@@ -302,7 +302,7 @@ export type CartItemWhereUniqueInput = Prisma.AtLeast<{
   skuId?: Prisma.StringFilter<"CartItem"> | string
   skuInfo?: Prisma.JsonNullableFilter<"CartItem">
   productImg?: Prisma.StringNullableFilter<"CartItem"> | string | null
-  price?: Prisma.FloatFilter<"CartItem"> | number
+  price?: Prisma.DecimalFilter<"CartItem"> | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntFilter<"CartItem"> | number
   isSelected?: Prisma.BoolFilter<"CartItem"> | boolean
   createdAt?: Prisma.DateTimeFilter<"CartItem"> | Date | string
@@ -341,7 +341,7 @@ export type CartItemScalarWhereWithAggregatesInput = {
   skuId?: Prisma.StringWithAggregatesFilter<"CartItem"> | string
   skuInfo?: Prisma.JsonNullableWithAggregatesFilter<"CartItem">
   productImg?: Prisma.StringNullableWithAggregatesFilter<"CartItem"> | string | null
-  price?: Prisma.FloatWithAggregatesFilter<"CartItem"> | number
+  price?: Prisma.DecimalWithAggregatesFilter<"CartItem"> | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntWithAggregatesFilter<"CartItem"> | number
   isSelected?: Prisma.BoolWithAggregatesFilter<"CartItem"> | boolean
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"CartItem"> | Date | string
@@ -355,7 +355,7 @@ export type CartItemCreateInput = {
   skuId: string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: string | null
-  price: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity: number
   isSelected?: boolean
   createdAt?: Date | string
@@ -371,7 +371,7 @@ export type CartItemUncheckedCreateInput = {
   skuId: string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: string | null
-  price: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity: number
   isSelected?: boolean
   createdAt?: Date | string
@@ -385,7 +385,7 @@ export type CartItemUpdateInput = {
   skuId?: Prisma.StringFieldUpdateOperationsInput | string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   isSelected?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -401,7 +401,7 @@ export type CartItemUncheckedUpdateInput = {
   skuId?: Prisma.StringFieldUpdateOperationsInput | string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   isSelected?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -416,7 +416,7 @@ export type CartItemCreateManyInput = {
   skuId: string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: string | null
-  price: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity: number
   isSelected?: boolean
   createdAt?: Date | string
@@ -430,7 +430,7 @@ export type CartItemUpdateManyMutationInput = {
   skuId?: Prisma.StringFieldUpdateOperationsInput | string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   isSelected?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -445,7 +445,7 @@ export type CartItemUncheckedUpdateManyInput = {
   skuId?: Prisma.StringFieldUpdateOperationsInput | string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   isSelected?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -557,12 +557,12 @@ export type CartItemUncheckedUpdateManyWithoutCartNestedInput = {
   deleteMany?: Prisma.CartItemScalarWhereInput | Prisma.CartItemScalarWhereInput[]
 }
 
-export type FloatFieldUpdateOperationsInput = {
-  set?: number
-  increment?: number
-  decrement?: number
-  multiply?: number
-  divide?: number
+export type DecimalFieldUpdateOperationsInput = {
+  set?: runtime.Decimal | runtime.DecimalJsLike | number | string
+  increment?: runtime.Decimal | runtime.DecimalJsLike | number | string
+  decrement?: runtime.Decimal | runtime.DecimalJsLike | number | string
+  multiply?: runtime.Decimal | runtime.DecimalJsLike | number | string
+  divide?: runtime.Decimal | runtime.DecimalJsLike | number | string
 }
 
 export type IntFieldUpdateOperationsInput = {
@@ -584,7 +584,7 @@ export type CartItemCreateWithoutCartInput = {
   skuId: string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: string | null
-  price: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity: number
   isSelected?: boolean
   createdAt?: Date | string
@@ -598,7 +598,7 @@ export type CartItemUncheckedCreateWithoutCartInput = {
   skuId: string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: string | null
-  price: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity: number
   isSelected?: boolean
   createdAt?: Date | string
@@ -642,7 +642,7 @@ export type CartItemScalarWhereInput = {
   skuId?: Prisma.StringFilter<"CartItem"> | string
   skuInfo?: Prisma.JsonNullableFilter<"CartItem">
   productImg?: Prisma.StringNullableFilter<"CartItem"> | string | null
-  price?: Prisma.FloatFilter<"CartItem"> | number
+  price?: Prisma.DecimalFilter<"CartItem"> | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntFilter<"CartItem"> | number
   isSelected?: Prisma.BoolFilter<"CartItem"> | boolean
   createdAt?: Prisma.DateTimeFilter<"CartItem"> | Date | string
@@ -656,7 +656,7 @@ export type CartItemCreateManyCartInput = {
   skuId: string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: string | null
-  price: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity: number
   isSelected?: boolean
   createdAt?: Date | string
@@ -670,7 +670,7 @@ export type CartItemUpdateWithoutCartInput = {
   skuId?: Prisma.StringFieldUpdateOperationsInput | string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   isSelected?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -684,7 +684,7 @@ export type CartItemUncheckedUpdateWithoutCartInput = {
   skuId?: Prisma.StringFieldUpdateOperationsInput | string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   isSelected?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -698,7 +698,7 @@ export type CartItemUncheckedUpdateManyWithoutCartInput = {
   skuId?: Prisma.StringFieldUpdateOperationsInput | string
   skuInfo?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   productImg?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   isSelected?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -794,7 +794,7 @@ export type $CartItemPayload<ExtArgs extends runtime.Types.Extensions.InternalAr
     skuId: string
     skuInfo: runtime.JsonValue | null
     productImg: string | null
-    price: number
+    price: runtime.Decimal
     quantity: number
     isSelected: boolean
     createdAt: Date
@@ -1230,7 +1230,7 @@ export interface CartItemFieldRefs {
   readonly skuId: Prisma.FieldRef<"CartItem", 'String'>
   readonly skuInfo: Prisma.FieldRef<"CartItem", 'Json'>
   readonly productImg: Prisma.FieldRef<"CartItem", 'String'>
-  readonly price: Prisma.FieldRef<"CartItem", 'Float'>
+  readonly price: Prisma.FieldRef<"CartItem", 'Decimal'>
   readonly quantity: Prisma.FieldRef<"CartItem", 'Int'>
   readonly isSelected: Prisma.FieldRef<"CartItem", 'Boolean'>
   readonly createdAt: Prisma.FieldRef<"CartItem", 'DateTime'>

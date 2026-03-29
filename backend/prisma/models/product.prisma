@@ -51,8 +51,9 @@ model ProductSku {
     id             String      @id @default(uuid())
     productId      String      @map("product_id")
     sku            String      @unique                    // "IP15-RED-128"
-    price          Float                                  // Giá bán
-    originalPrice  Float       @map("original_price")     // Giá gốc (gạch)
+    price          Decimal     @db.Decimal(19, 4)                                  // Giá bán
+    originalPrice  Decimal     @db.Decimal(19, 4) @map("original_price")     // Giá gốc (gạch)
+    currencyCode   String      @default("VND") @map("currency_code")
     attributes     Json                                   // {"Màu sắc":"Đỏ","Size":"XL"}
     status         Int         @default(1)                // 1: active, 0: inactive
 

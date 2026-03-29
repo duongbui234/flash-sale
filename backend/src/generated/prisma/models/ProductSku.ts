@@ -27,14 +27,14 @@ export type AggregateProductSku = {
 }
 
 export type ProductSkuAvgAggregateOutputType = {
-  price: number | null
-  originalPrice: number | null
+  price: runtime.Decimal | null
+  originalPrice: runtime.Decimal | null
   status: number | null
 }
 
 export type ProductSkuSumAggregateOutputType = {
-  price: number | null
-  originalPrice: number | null
+  price: runtime.Decimal | null
+  originalPrice: runtime.Decimal | null
   status: number | null
 }
 
@@ -42,8 +42,9 @@ export type ProductSkuMinAggregateOutputType = {
   id: string | null
   productId: string | null
   sku: string | null
-  price: number | null
-  originalPrice: number | null
+  price: runtime.Decimal | null
+  originalPrice: runtime.Decimal | null
+  currencyCode: string | null
   status: number | null
 }
 
@@ -51,8 +52,9 @@ export type ProductSkuMaxAggregateOutputType = {
   id: string | null
   productId: string | null
   sku: string | null
-  price: number | null
-  originalPrice: number | null
+  price: runtime.Decimal | null
+  originalPrice: runtime.Decimal | null
+  currencyCode: string | null
   status: number | null
 }
 
@@ -62,6 +64,7 @@ export type ProductSkuCountAggregateOutputType = {
   sku: number
   price: number
   originalPrice: number
+  currencyCode: number
   attributes: number
   status: number
   _all: number
@@ -86,6 +89,7 @@ export type ProductSkuMinAggregateInputType = {
   sku?: true
   price?: true
   originalPrice?: true
+  currencyCode?: true
   status?: true
 }
 
@@ -95,6 +99,7 @@ export type ProductSkuMaxAggregateInputType = {
   sku?: true
   price?: true
   originalPrice?: true
+  currencyCode?: true
   status?: true
 }
 
@@ -104,6 +109,7 @@ export type ProductSkuCountAggregateInputType = {
   sku?: true
   price?: true
   originalPrice?: true
+  currencyCode?: true
   attributes?: true
   status?: true
   _all?: true
@@ -199,8 +205,9 @@ export type ProductSkuGroupByOutputType = {
   id: string
   productId: string
   sku: string
-  price: number
-  originalPrice: number
+  price: runtime.Decimal
+  originalPrice: runtime.Decimal
+  currencyCode: string
   attributes: runtime.JsonValue
   status: number
   _count: ProductSkuCountAggregateOutputType | null
@@ -232,8 +239,9 @@ export type ProductSkuWhereInput = {
   id?: Prisma.StringFilter<"ProductSku"> | string
   productId?: Prisma.StringFilter<"ProductSku"> | string
   sku?: Prisma.StringFilter<"ProductSku"> | string
-  price?: Prisma.FloatFilter<"ProductSku"> | number
-  originalPrice?: Prisma.FloatFilter<"ProductSku"> | number
+  price?: Prisma.DecimalFilter<"ProductSku"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFilter<"ProductSku"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFilter<"ProductSku"> | string
   attributes?: Prisma.JsonFilter<"ProductSku">
   status?: Prisma.IntFilter<"ProductSku"> | number
   product?: Prisma.XOR<Prisma.ProductScalarRelationFilter, Prisma.ProductWhereInput>
@@ -246,6 +254,7 @@ export type ProductSkuOrderByWithRelationInput = {
   sku?: Prisma.SortOrder
   price?: Prisma.SortOrder
   originalPrice?: Prisma.SortOrder
+  currencyCode?: Prisma.SortOrder
   attributes?: Prisma.SortOrder
   status?: Prisma.SortOrder
   product?: Prisma.ProductOrderByWithRelationInput
@@ -259,8 +268,9 @@ export type ProductSkuWhereUniqueInput = Prisma.AtLeast<{
   OR?: Prisma.ProductSkuWhereInput[]
   NOT?: Prisma.ProductSkuWhereInput | Prisma.ProductSkuWhereInput[]
   productId?: Prisma.StringFilter<"ProductSku"> | string
-  price?: Prisma.FloatFilter<"ProductSku"> | number
-  originalPrice?: Prisma.FloatFilter<"ProductSku"> | number
+  price?: Prisma.DecimalFilter<"ProductSku"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFilter<"ProductSku"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFilter<"ProductSku"> | string
   attributes?: Prisma.JsonFilter<"ProductSku">
   status?: Prisma.IntFilter<"ProductSku"> | number
   product?: Prisma.XOR<Prisma.ProductScalarRelationFilter, Prisma.ProductWhereInput>
@@ -273,6 +283,7 @@ export type ProductSkuOrderByWithAggregationInput = {
   sku?: Prisma.SortOrder
   price?: Prisma.SortOrder
   originalPrice?: Prisma.SortOrder
+  currencyCode?: Prisma.SortOrder
   attributes?: Prisma.SortOrder
   status?: Prisma.SortOrder
   _count?: Prisma.ProductSkuCountOrderByAggregateInput
@@ -289,8 +300,9 @@ export type ProductSkuScalarWhereWithAggregatesInput = {
   id?: Prisma.StringWithAggregatesFilter<"ProductSku"> | string
   productId?: Prisma.StringWithAggregatesFilter<"ProductSku"> | string
   sku?: Prisma.StringWithAggregatesFilter<"ProductSku"> | string
-  price?: Prisma.FloatWithAggregatesFilter<"ProductSku"> | number
-  originalPrice?: Prisma.FloatWithAggregatesFilter<"ProductSku"> | number
+  price?: Prisma.DecimalWithAggregatesFilter<"ProductSku"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalWithAggregatesFilter<"ProductSku"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringWithAggregatesFilter<"ProductSku"> | string
   attributes?: Prisma.JsonWithAggregatesFilter<"ProductSku">
   status?: Prisma.IntWithAggregatesFilter<"ProductSku"> | number
 }
@@ -298,8 +310,9 @@ export type ProductSkuScalarWhereWithAggregatesInput = {
 export type ProductSkuCreateInput = {
   id?: string
   sku: string
-  price: number
-  originalPrice: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice: runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: string
   attributes: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: number
   product: Prisma.ProductCreateNestedOneWithoutSkusInput
@@ -310,8 +323,9 @@ export type ProductSkuUncheckedCreateInput = {
   id?: string
   productId: string
   sku: string
-  price: number
-  originalPrice: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice: runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: string
   attributes: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: number
   inventory?: Prisma.InventoryUncheckedCreateNestedOneWithoutSkuInput
@@ -320,8 +334,9 @@ export type ProductSkuUncheckedCreateInput = {
 export type ProductSkuUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   sku?: Prisma.StringFieldUpdateOperationsInput | string
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
-  originalPrice?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFieldUpdateOperationsInput | string
   attributes?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: Prisma.IntFieldUpdateOperationsInput | number
   product?: Prisma.ProductUpdateOneRequiredWithoutSkusNestedInput
@@ -332,8 +347,9 @@ export type ProductSkuUncheckedUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   productId?: Prisma.StringFieldUpdateOperationsInput | string
   sku?: Prisma.StringFieldUpdateOperationsInput | string
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
-  originalPrice?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFieldUpdateOperationsInput | string
   attributes?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: Prisma.IntFieldUpdateOperationsInput | number
   inventory?: Prisma.InventoryUncheckedUpdateOneWithoutSkuNestedInput
@@ -343,8 +359,9 @@ export type ProductSkuCreateManyInput = {
   id?: string
   productId: string
   sku: string
-  price: number
-  originalPrice: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice: runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: string
   attributes: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: number
 }
@@ -352,8 +369,9 @@ export type ProductSkuCreateManyInput = {
 export type ProductSkuUpdateManyMutationInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   sku?: Prisma.StringFieldUpdateOperationsInput | string
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
-  originalPrice?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFieldUpdateOperationsInput | string
   attributes?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: Prisma.IntFieldUpdateOperationsInput | number
 }
@@ -362,8 +380,9 @@ export type ProductSkuUncheckedUpdateManyInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   productId?: Prisma.StringFieldUpdateOperationsInput | string
   sku?: Prisma.StringFieldUpdateOperationsInput | string
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
-  originalPrice?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFieldUpdateOperationsInput | string
   attributes?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: Prisma.IntFieldUpdateOperationsInput | number
 }
@@ -389,6 +408,7 @@ export type ProductSkuCountOrderByAggregateInput = {
   sku?: Prisma.SortOrder
   price?: Prisma.SortOrder
   originalPrice?: Prisma.SortOrder
+  currencyCode?: Prisma.SortOrder
   attributes?: Prisma.SortOrder
   status?: Prisma.SortOrder
 }
@@ -405,6 +425,7 @@ export type ProductSkuMaxOrderByAggregateInput = {
   sku?: Prisma.SortOrder
   price?: Prisma.SortOrder
   originalPrice?: Prisma.SortOrder
+  currencyCode?: Prisma.SortOrder
   status?: Prisma.SortOrder
 }
 
@@ -414,6 +435,7 @@ export type ProductSkuMinOrderByAggregateInput = {
   sku?: Prisma.SortOrder
   price?: Prisma.SortOrder
   originalPrice?: Prisma.SortOrder
+  currencyCode?: Prisma.SortOrder
   status?: Prisma.SortOrder
 }
 
@@ -482,8 +504,9 @@ export type ProductSkuUncheckedUpdateManyWithoutProductNestedInput = {
 export type ProductSkuCreateWithoutInventoryInput = {
   id?: string
   sku: string
-  price: number
-  originalPrice: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice: runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: string
   attributes: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: number
   product: Prisma.ProductCreateNestedOneWithoutSkusInput
@@ -493,8 +516,9 @@ export type ProductSkuUncheckedCreateWithoutInventoryInput = {
   id?: string
   productId: string
   sku: string
-  price: number
-  originalPrice: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice: runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: string
   attributes: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: number
 }
@@ -518,8 +542,9 @@ export type ProductSkuUpdateToOneWithWhereWithoutInventoryInput = {
 export type ProductSkuUpdateWithoutInventoryInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   sku?: Prisma.StringFieldUpdateOperationsInput | string
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
-  originalPrice?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFieldUpdateOperationsInput | string
   attributes?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: Prisma.IntFieldUpdateOperationsInput | number
   product?: Prisma.ProductUpdateOneRequiredWithoutSkusNestedInput
@@ -529,8 +554,9 @@ export type ProductSkuUncheckedUpdateWithoutInventoryInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   productId?: Prisma.StringFieldUpdateOperationsInput | string
   sku?: Prisma.StringFieldUpdateOperationsInput | string
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
-  originalPrice?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFieldUpdateOperationsInput | string
   attributes?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: Prisma.IntFieldUpdateOperationsInput | number
 }
@@ -538,8 +564,9 @@ export type ProductSkuUncheckedUpdateWithoutInventoryInput = {
 export type ProductSkuCreateWithoutProductInput = {
   id?: string
   sku: string
-  price: number
-  originalPrice: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice: runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: string
   attributes: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: number
   inventory?: Prisma.InventoryCreateNestedOneWithoutSkuInput
@@ -548,8 +575,9 @@ export type ProductSkuCreateWithoutProductInput = {
 export type ProductSkuUncheckedCreateWithoutProductInput = {
   id?: string
   sku: string
-  price: number
-  originalPrice: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice: runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: string
   attributes: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: number
   inventory?: Prisma.InventoryUncheckedCreateNestedOneWithoutSkuInput
@@ -588,8 +616,9 @@ export type ProductSkuScalarWhereInput = {
   id?: Prisma.StringFilter<"ProductSku"> | string
   productId?: Prisma.StringFilter<"ProductSku"> | string
   sku?: Prisma.StringFilter<"ProductSku"> | string
-  price?: Prisma.FloatFilter<"ProductSku"> | number
-  originalPrice?: Prisma.FloatFilter<"ProductSku"> | number
+  price?: Prisma.DecimalFilter<"ProductSku"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFilter<"ProductSku"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFilter<"ProductSku"> | string
   attributes?: Prisma.JsonFilter<"ProductSku">
   status?: Prisma.IntFilter<"ProductSku"> | number
 }
@@ -597,8 +626,9 @@ export type ProductSkuScalarWhereInput = {
 export type ProductSkuCreateManyProductInput = {
   id?: string
   sku: string
-  price: number
-  originalPrice: number
+  price: runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice: runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: string
   attributes: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: number
 }
@@ -606,8 +636,9 @@ export type ProductSkuCreateManyProductInput = {
 export type ProductSkuUpdateWithoutProductInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   sku?: Prisma.StringFieldUpdateOperationsInput | string
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
-  originalPrice?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFieldUpdateOperationsInput | string
   attributes?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: Prisma.IntFieldUpdateOperationsInput | number
   inventory?: Prisma.InventoryUpdateOneWithoutSkuNestedInput
@@ -616,8 +647,9 @@ export type ProductSkuUpdateWithoutProductInput = {
 export type ProductSkuUncheckedUpdateWithoutProductInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   sku?: Prisma.StringFieldUpdateOperationsInput | string
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
-  originalPrice?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFieldUpdateOperationsInput | string
   attributes?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: Prisma.IntFieldUpdateOperationsInput | number
   inventory?: Prisma.InventoryUncheckedUpdateOneWithoutSkuNestedInput
@@ -626,8 +658,9 @@ export type ProductSkuUncheckedUpdateWithoutProductInput = {
 export type ProductSkuUncheckedUpdateManyWithoutProductInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   sku?: Prisma.StringFieldUpdateOperationsInput | string
-  price?: Prisma.FloatFieldUpdateOperationsInput | number
-  originalPrice?: Prisma.FloatFieldUpdateOperationsInput | number
+  price?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  originalPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  currencyCode?: Prisma.StringFieldUpdateOperationsInput | string
   attributes?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   status?: Prisma.IntFieldUpdateOperationsInput | number
 }
@@ -640,6 +673,7 @@ export type ProductSkuSelect<ExtArgs extends runtime.Types.Extensions.InternalAr
   sku?: boolean
   price?: boolean
   originalPrice?: boolean
+  currencyCode?: boolean
   attributes?: boolean
   status?: boolean
   product?: boolean | Prisma.ProductDefaultArgs<ExtArgs>
@@ -652,6 +686,7 @@ export type ProductSkuSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Ex
   sku?: boolean
   price?: boolean
   originalPrice?: boolean
+  currencyCode?: boolean
   attributes?: boolean
   status?: boolean
   product?: boolean | Prisma.ProductDefaultArgs<ExtArgs>
@@ -663,6 +698,7 @@ export type ProductSkuSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Ex
   sku?: boolean
   price?: boolean
   originalPrice?: boolean
+  currencyCode?: boolean
   attributes?: boolean
   status?: boolean
   product?: boolean | Prisma.ProductDefaultArgs<ExtArgs>
@@ -674,11 +710,12 @@ export type ProductSkuSelectScalar = {
   sku?: boolean
   price?: boolean
   originalPrice?: boolean
+  currencyCode?: boolean
   attributes?: boolean
   status?: boolean
 }
 
-export type ProductSkuOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "productId" | "sku" | "price" | "originalPrice" | "attributes" | "status", ExtArgs["result"]["productSku"]>
+export type ProductSkuOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "productId" | "sku" | "price" | "originalPrice" | "currencyCode" | "attributes" | "status", ExtArgs["result"]["productSku"]>
 export type ProductSkuInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   product?: boolean | Prisma.ProductDefaultArgs<ExtArgs>
   inventory?: boolean | Prisma.ProductSku$inventoryArgs<ExtArgs>
@@ -700,8 +737,9 @@ export type $ProductSkuPayload<ExtArgs extends runtime.Types.Extensions.Internal
     id: string
     productId: string
     sku: string
-    price: number
-    originalPrice: number
+    price: runtime.Decimal
+    originalPrice: runtime.Decimal
+    currencyCode: string
     attributes: runtime.JsonValue
     status: number
   }, ExtArgs["result"]["productSku"]>
@@ -1132,8 +1170,9 @@ export interface ProductSkuFieldRefs {
   readonly id: Prisma.FieldRef<"ProductSku", 'String'>
   readonly productId: Prisma.FieldRef<"ProductSku", 'String'>
   readonly sku: Prisma.FieldRef<"ProductSku", 'String'>
-  readonly price: Prisma.FieldRef<"ProductSku", 'Float'>
-  readonly originalPrice: Prisma.FieldRef<"ProductSku", 'Float'>
+  readonly price: Prisma.FieldRef<"ProductSku", 'Decimal'>
+  readonly originalPrice: Prisma.FieldRef<"ProductSku", 'Decimal'>
+  readonly currencyCode: Prisma.FieldRef<"ProductSku", 'String'>
   readonly attributes: Prisma.FieldRef<"ProductSku", 'Json'>
   readonly status: Prisma.FieldRef<"ProductSku", 'Int'>
 }
