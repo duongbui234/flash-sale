@@ -51,6 +51,7 @@ export const AnyNull = runtime.AnyNull
 
 
 export const ModelName = {
+  AuditLog: 'AuditLog',
   Cart: 'Cart',
   CartItem: 'CartItem',
   Campaign: 'Campaign',
@@ -82,6 +83,23 @@ export const TransactionIsolationLevel = runtime.makeStrictEnum({
 } as const)
 
 export type TransactionIsolationLevel = (typeof TransactionIsolationLevel)[keyof typeof TransactionIsolationLevel]
+
+
+export const AuditLogScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  action: 'action',
+  entityType: 'entityType',
+  entityId: 'entityId',
+  oldValue: 'oldValue',
+  newValue: 'newValue',
+  ipAddress: 'ipAddress',
+  userAgent: 'userAgent',
+  correlationId: 'correlationId',
+  createdAt: 'createdAt'
+} as const
+
+export type AuditLogScalarFieldEnum = (typeof AuditLogScalarFieldEnum)[keyof typeof AuditLogScalarFieldEnum]
 
 
 export const CartScalarFieldEnum = {
@@ -203,6 +221,7 @@ export const OrderScalarFieldEnum = {
   shippingFee: 'shippingFee',
   discount: 'discount',
   totalPrice: 'totalPrice',
+  currencyCode: 'currencyCode',
   status: 'status',
   appliedCoupon: 'appliedCoupon',
   idempotencyKey: 'idempotencyKey',
@@ -267,6 +286,7 @@ export const ProductSkuScalarFieldEnum = {
   sku: 'sku',
   price: 'price',
   originalPrice: 'originalPrice',
+  currencyCode: 'currencyCode',
   attributes: 'attributes',
   status: 'status'
 } as const
@@ -337,14 +357,6 @@ export const QueryMode = {
 export type QueryMode = (typeof QueryMode)[keyof typeof QueryMode]
 
 
-export const NullsOrder = {
-  first: 'first',
-  last: 'last'
-} as const
-
-export type NullsOrder = (typeof NullsOrder)[keyof typeof NullsOrder]
-
-
 export const JsonNullValueFilter = {
   DbNull: DbNull,
   JsonNull: JsonNull,
@@ -352,4 +364,12 @@ export const JsonNullValueFilter = {
 } as const
 
 export type JsonNullValueFilter = (typeof JsonNullValueFilter)[keyof typeof JsonNullValueFilter]
+
+
+export const NullsOrder = {
+  first: 'first',
+  last: 'last'
+} as const
+
+export type NullsOrder = (typeof NullsOrder)[keyof typeof NullsOrder]
 

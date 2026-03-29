@@ -26,7 +26,7 @@ model CartItem {
   // Bổ sung những field thiết thực cho hiển thị Giỏ hàng
   productImg  String? @map("product_img")
 
-  price       Float
+  price       Decimal  @db.Decimal(19, 4)
   quantity    Int
 
   // Trạng thái được chọn (checkbox) trong giỏ hàng để chuẩn bị đem đi checkout

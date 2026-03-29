@@ -27,17 +27,17 @@ export type AggregateCoupon = {
 }
 
 export type CouponAvgAggregateOutputType = {
-  discountValue: number | null
-  minOrderValue: number | null
-  maxDiscount: number | null
+  discountValue: runtime.Decimal | null
+  minOrderValue: runtime.Decimal | null
+  maxDiscount: runtime.Decimal | null
   usageLimit: number | null
   usageCount: number | null
 }
 
 export type CouponSumAggregateOutputType = {
-  discountValue: number | null
-  minOrderValue: number | null
-  maxDiscount: number | null
+  discountValue: runtime.Decimal | null
+  minOrderValue: runtime.Decimal | null
+  maxDiscount: runtime.Decimal | null
   usageLimit: number | null
   usageCount: number | null
 }
@@ -47,9 +47,9 @@ export type CouponMinAggregateOutputType = {
   campaignId: string | null
   code: string | null
   type: $Enums.DiscountType | null
-  discountValue: number | null
-  minOrderValue: number | null
-  maxDiscount: number | null
+  discountValue: runtime.Decimal | null
+  minOrderValue: runtime.Decimal | null
+  maxDiscount: runtime.Decimal | null
   usageLimit: number | null
   usageCount: number | null
 }
@@ -59,9 +59,9 @@ export type CouponMaxAggregateOutputType = {
   campaignId: string | null
   code: string | null
   type: $Enums.DiscountType | null
-  discountValue: number | null
-  minOrderValue: number | null
-  maxDiscount: number | null
+  discountValue: runtime.Decimal | null
+  minOrderValue: runtime.Decimal | null
+  maxDiscount: runtime.Decimal | null
   usageLimit: number | null
   usageCount: number | null
 }
@@ -224,9 +224,9 @@ export type CouponGroupByOutputType = {
   campaignId: string
   code: string
   type: $Enums.DiscountType
-  discountValue: number
-  minOrderValue: number | null
-  maxDiscount: number | null
+  discountValue: runtime.Decimal
+  minOrderValue: runtime.Decimal | null
+  maxDiscount: runtime.Decimal | null
   usageLimit: number
   usageCount: number
   _count: CouponCountAggregateOutputType | null
@@ -259,9 +259,9 @@ export type CouponWhereInput = {
   campaignId?: Prisma.StringFilter<"Coupon"> | string
   code?: Prisma.StringFilter<"Coupon"> | string
   type?: Prisma.EnumDiscountTypeFilter<"Coupon"> | $Enums.DiscountType
-  discountValue?: Prisma.FloatFilter<"Coupon"> | number
-  minOrderValue?: Prisma.FloatNullableFilter<"Coupon"> | number | null
-  maxDiscount?: Prisma.FloatNullableFilter<"Coupon"> | number | null
+  discountValue?: Prisma.DecimalFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.DecimalNullableFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.DecimalNullableFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntFilter<"Coupon"> | number
   usageCount?: Prisma.IntFilter<"Coupon"> | number
   campaign?: Prisma.XOR<Prisma.CampaignScalarRelationFilter, Prisma.CampaignWhereInput>
@@ -288,9 +288,9 @@ export type CouponWhereUniqueInput = Prisma.AtLeast<{
   NOT?: Prisma.CouponWhereInput | Prisma.CouponWhereInput[]
   campaignId?: Prisma.StringFilter<"Coupon"> | string
   type?: Prisma.EnumDiscountTypeFilter<"Coupon"> | $Enums.DiscountType
-  discountValue?: Prisma.FloatFilter<"Coupon"> | number
-  minOrderValue?: Prisma.FloatNullableFilter<"Coupon"> | number | null
-  maxDiscount?: Prisma.FloatNullableFilter<"Coupon"> | number | null
+  discountValue?: Prisma.DecimalFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.DecimalNullableFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.DecimalNullableFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntFilter<"Coupon"> | number
   usageCount?: Prisma.IntFilter<"Coupon"> | number
   campaign?: Prisma.XOR<Prisma.CampaignScalarRelationFilter, Prisma.CampaignWhereInput>
@@ -321,9 +321,9 @@ export type CouponScalarWhereWithAggregatesInput = {
   campaignId?: Prisma.StringWithAggregatesFilter<"Coupon"> | string
   code?: Prisma.StringWithAggregatesFilter<"Coupon"> | string
   type?: Prisma.EnumDiscountTypeWithAggregatesFilter<"Coupon"> | $Enums.DiscountType
-  discountValue?: Prisma.FloatWithAggregatesFilter<"Coupon"> | number
-  minOrderValue?: Prisma.FloatNullableWithAggregatesFilter<"Coupon"> | number | null
-  maxDiscount?: Prisma.FloatNullableWithAggregatesFilter<"Coupon"> | number | null
+  discountValue?: Prisma.DecimalWithAggregatesFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.DecimalNullableWithAggregatesFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.DecimalNullableWithAggregatesFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntWithAggregatesFilter<"Coupon"> | number
   usageCount?: Prisma.IntWithAggregatesFilter<"Coupon"> | number
 }
@@ -332,9 +332,9 @@ export type CouponCreateInput = {
   id?: string
   code: string
   type: $Enums.DiscountType
-  discountValue: number
-  minOrderValue?: number | null
-  maxDiscount?: number | null
+  discountValue: runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: number
   usageCount?: number
   campaign: Prisma.CampaignCreateNestedOneWithoutCouponsInput
@@ -345,9 +345,9 @@ export type CouponUncheckedCreateInput = {
   campaignId: string
   code: string
   type: $Enums.DiscountType
-  discountValue: number
-  minOrderValue?: number | null
-  maxDiscount?: number | null
+  discountValue: runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: number
   usageCount?: number
 }
@@ -356,9 +356,9 @@ export type CouponUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   code?: Prisma.StringFieldUpdateOperationsInput | string
   type?: Prisma.EnumDiscountTypeFieldUpdateOperationsInput | $Enums.DiscountType
-  discountValue?: Prisma.FloatFieldUpdateOperationsInput | number
-  minOrderValue?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
-  maxDiscount?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  discountValue?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntFieldUpdateOperationsInput | number
   usageCount?: Prisma.IntFieldUpdateOperationsInput | number
   campaign?: Prisma.CampaignUpdateOneRequiredWithoutCouponsNestedInput
@@ -369,9 +369,9 @@ export type CouponUncheckedUpdateInput = {
   campaignId?: Prisma.StringFieldUpdateOperationsInput | string
   code?: Prisma.StringFieldUpdateOperationsInput | string
   type?: Prisma.EnumDiscountTypeFieldUpdateOperationsInput | $Enums.DiscountType
-  discountValue?: Prisma.FloatFieldUpdateOperationsInput | number
-  minOrderValue?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
-  maxDiscount?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  discountValue?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntFieldUpdateOperationsInput | number
   usageCount?: Prisma.IntFieldUpdateOperationsInput | number
 }
@@ -381,9 +381,9 @@ export type CouponCreateManyInput = {
   campaignId: string
   code: string
   type: $Enums.DiscountType
-  discountValue: number
-  minOrderValue?: number | null
-  maxDiscount?: number | null
+  discountValue: runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: number
   usageCount?: number
 }
@@ -392,9 +392,9 @@ export type CouponUpdateManyMutationInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   code?: Prisma.StringFieldUpdateOperationsInput | string
   type?: Prisma.EnumDiscountTypeFieldUpdateOperationsInput | $Enums.DiscountType
-  discountValue?: Prisma.FloatFieldUpdateOperationsInput | number
-  minOrderValue?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
-  maxDiscount?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  discountValue?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntFieldUpdateOperationsInput | number
   usageCount?: Prisma.IntFieldUpdateOperationsInput | number
 }
@@ -404,9 +404,9 @@ export type CouponUncheckedUpdateManyInput = {
   campaignId?: Prisma.StringFieldUpdateOperationsInput | string
   code?: Prisma.StringFieldUpdateOperationsInput | string
   type?: Prisma.EnumDiscountTypeFieldUpdateOperationsInput | $Enums.DiscountType
-  discountValue?: Prisma.FloatFieldUpdateOperationsInput | number
-  minOrderValue?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
-  maxDiscount?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  discountValue?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntFieldUpdateOperationsInput | number
   usageCount?: Prisma.IntFieldUpdateOperationsInput | number
 }
@@ -519,21 +519,21 @@ export type EnumDiscountTypeFieldUpdateOperationsInput = {
   set?: $Enums.DiscountType
 }
 
-export type NullableFloatFieldUpdateOperationsInput = {
-  set?: number | null
-  increment?: number
-  decrement?: number
-  multiply?: number
-  divide?: number
+export type NullableDecimalFieldUpdateOperationsInput = {
+  set?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  increment?: runtime.Decimal | runtime.DecimalJsLike | number | string
+  decrement?: runtime.Decimal | runtime.DecimalJsLike | number | string
+  multiply?: runtime.Decimal | runtime.DecimalJsLike | number | string
+  divide?: runtime.Decimal | runtime.DecimalJsLike | number | string
 }
 
 export type CouponCreateWithoutCampaignInput = {
   id?: string
   code: string
   type: $Enums.DiscountType
-  discountValue: number
-  minOrderValue?: number | null
-  maxDiscount?: number | null
+  discountValue: runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: number
   usageCount?: number
 }
@@ -542,9 +542,9 @@ export type CouponUncheckedCreateWithoutCampaignInput = {
   id?: string
   code: string
   type: $Enums.DiscountType
-  discountValue: number
-  minOrderValue?: number | null
-  maxDiscount?: number | null
+  discountValue: runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: number
   usageCount?: number
 }
@@ -583,9 +583,9 @@ export type CouponScalarWhereInput = {
   campaignId?: Prisma.StringFilter<"Coupon"> | string
   code?: Prisma.StringFilter<"Coupon"> | string
   type?: Prisma.EnumDiscountTypeFilter<"Coupon"> | $Enums.DiscountType
-  discountValue?: Prisma.FloatFilter<"Coupon"> | number
-  minOrderValue?: Prisma.FloatNullableFilter<"Coupon"> | number | null
-  maxDiscount?: Prisma.FloatNullableFilter<"Coupon"> | number | null
+  discountValue?: Prisma.DecimalFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.DecimalNullableFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.DecimalNullableFilter<"Coupon"> | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntFilter<"Coupon"> | number
   usageCount?: Prisma.IntFilter<"Coupon"> | number
 }
@@ -594,9 +594,9 @@ export type CouponCreateManyCampaignInput = {
   id?: string
   code: string
   type: $Enums.DiscountType
-  discountValue: number
-  minOrderValue?: number | null
-  maxDiscount?: number | null
+  discountValue: runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: number
   usageCount?: number
 }
@@ -605,9 +605,9 @@ export type CouponUpdateWithoutCampaignInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   code?: Prisma.StringFieldUpdateOperationsInput | string
   type?: Prisma.EnumDiscountTypeFieldUpdateOperationsInput | $Enums.DiscountType
-  discountValue?: Prisma.FloatFieldUpdateOperationsInput | number
-  minOrderValue?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
-  maxDiscount?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  discountValue?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntFieldUpdateOperationsInput | number
   usageCount?: Prisma.IntFieldUpdateOperationsInput | number
 }
@@ -616,9 +616,9 @@ export type CouponUncheckedUpdateWithoutCampaignInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   code?: Prisma.StringFieldUpdateOperationsInput | string
   type?: Prisma.EnumDiscountTypeFieldUpdateOperationsInput | $Enums.DiscountType
-  discountValue?: Prisma.FloatFieldUpdateOperationsInput | number
-  minOrderValue?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
-  maxDiscount?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  discountValue?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntFieldUpdateOperationsInput | number
   usageCount?: Prisma.IntFieldUpdateOperationsInput | number
 }
@@ -627,9 +627,9 @@ export type CouponUncheckedUpdateManyWithoutCampaignInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   code?: Prisma.StringFieldUpdateOperationsInput | string
   type?: Prisma.EnumDiscountTypeFieldUpdateOperationsInput | $Enums.DiscountType
-  discountValue?: Prisma.FloatFieldUpdateOperationsInput | number
-  minOrderValue?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
-  maxDiscount?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  discountValue?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  minOrderValue?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
+  maxDiscount?: Prisma.NullableDecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string | null
   usageLimit?: Prisma.IntFieldUpdateOperationsInput | number
   usageCount?: Prisma.IntFieldUpdateOperationsInput | number
 }
@@ -708,9 +708,9 @@ export type $CouponPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs
     campaignId: string
     code: string
     type: $Enums.DiscountType
-    discountValue: number
-    minOrderValue: number | null
-    maxDiscount: number | null
+    discountValue: runtime.Decimal
+    minOrderValue: runtime.Decimal | null
+    maxDiscount: runtime.Decimal | null
     usageLimit: number
     usageCount: number
   }, ExtArgs["result"]["coupon"]>
@@ -1141,9 +1141,9 @@ export interface CouponFieldRefs {
   readonly campaignId: Prisma.FieldRef<"Coupon", 'String'>
   readonly code: Prisma.FieldRef<"Coupon", 'String'>
   readonly type: Prisma.FieldRef<"Coupon", 'DiscountType'>
-  readonly discountValue: Prisma.FieldRef<"Coupon", 'Float'>
-  readonly minOrderValue: Prisma.FieldRef<"Coupon", 'Float'>
-  readonly maxDiscount: Prisma.FieldRef<"Coupon", 'Float'>
+  readonly discountValue: Prisma.FieldRef<"Coupon", 'Decimal'>
+  readonly minOrderValue: Prisma.FieldRef<"Coupon", 'Decimal'>
+  readonly maxDiscount: Prisma.FieldRef<"Coupon", 'Decimal'>
   readonly usageLimit: Prisma.FieldRef<"Coupon", 'Int'>
   readonly usageCount: Prisma.FieldRef<"Coupon", 'Int'>
 }

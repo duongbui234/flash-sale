@@ -9,11 +9,12 @@ model Order {
   shopId           String      @map("shop_id") // Mỗi Đơn hàng chỉ thuộc về đúng 1 Cửa hàng
   shopName         String      @map("shop_name") // Tên Cửa hàng lúc khách đặt mua
 
-  // Tính toán Tài chính
-  subTotal         Float       @map("sub_total") // Tổng tiền hàng thủ công
-  shippingFee      Float       @default(0) @map("shipping_fee") // Phí ship (Mỗi shop có 1 phí ship khác nhau)
-  discount         Float       @default(0)
-  totalPrice       Float       @map("total_price") // Giá chốt (subTotal + shippingFee - discount)
+  // Tính toán Tài chính — Money Policy: Integer cents, Decimal(19,4) in DB
+  subTotal         Decimal     @map("sub_total") @db.Decimal(19, 4)
+  shippingFee      Decimal     @default(0) @map("shipping_fee") @db.Decimal(19, 4)
+  discount         Decimal     @default(0) @db.Decimal(19, 4)
+  totalPrice       Decimal     @map("total_price") @db.Decimal(19, 4)
+  currencyCode     String      @default("VND") @map("currency_code")
 
   status           OrderStatus @default(PENDING)
   appliedCoupon    String?     @map("applied_coupon")
@@ -36,7 +37,7 @@ model OrderItem {
   skuId       String @map("sku_id")
   skuInfo     Json?  @map("sku_info")
   productImg  String? @map("product_img")
-  price       Float
+  price       Decimal  @db.Decimal(19, 4)
   quantity    Int
 
   order       Order  @relation(fields: [orderId], references: [id])

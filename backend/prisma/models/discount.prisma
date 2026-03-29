@@ -21,9 +21,9 @@ model Coupon {
   campaignId    String       @map("campaign_id")
   code          String       @unique // VD: FLASHSALE99, giảm giá chớp nhoáng
   type          DiscountType
-  discountValue Float        @map("discount_value")    // Giảm bao nhiêu % hoặc bao nhiêu VND
-  minOrderValue Float?       @map("min_order_value")   // Đơn tối thiểu để áp dụng
-  maxDiscount   Float?       @map("max_discount")      // Giảm tối đa (hữu dụng khi type là PERCENTAGE)
+  discountValue Decimal      @map("discount_value") @db.Decimal(19, 4)    // Giảm bao nhiêu % hoặc bao nhiêu VND
+  minOrderValue Decimal?     @map("min_order_value") @db.Decimal(19, 4)   // Đơn tối thiểu để áp dụng
+  maxDiscount   Decimal?     @map("max_discount") @db.Decimal(19, 4)      // Giảm tối đa (hữu dụng khi type là PERCENTAGE)
   usageLimit    Int          @default(0) @map("usage_limit") // Số lượng mã phát ra (cực quan trọng cho Flash Sale)
   usageCount    Int          @default(0) @map("usage_count") // Đang sử dụng bao nhiêu mã
 
