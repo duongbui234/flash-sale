@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import * as Minio from 'minio';
 import { FILE_RULES, FILE_TYPE, FileType, PRESIGNED_URL_EXPIRY } from './minio.constants';
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService } from '../database/prisma.service';
 import { randomUUID } from 'node:crypto';
 import { FileStatus } from 'src/generated/prisma/enums';
 import { ConfigService } from '@nestjs/config';

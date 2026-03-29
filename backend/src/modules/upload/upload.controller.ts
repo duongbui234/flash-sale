@@ -1,10 +1,10 @@
 import { Controller, Post, Body, Req, UseGuards, Delete, Param } from '@nestjs/common';
 import type { Request } from 'express';
-import { Role } from 'src/common/constants/role.constant';
+import { Role } from 'src/shared/constants/role.constant';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { RoleGuard } from 'src/common/guards/roles.guard';
-import { MinioService } from 'src/common/minio/minio.service';
+import { MinioService } from 'src/core/storage/minio.service';
 import { CreatePresignedUrlDto } from './dto/create-presigned-url.dto';
 import { ConfirmUploadDto } from './dto/confirm-upload.dto';
 

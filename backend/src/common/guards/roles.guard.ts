@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Observable } from 'rxjs';
-import { RoleType } from '../constants/role.constant';
+import { RoleType } from 'src/shared/constants/role.constant';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 import { Request } from 'express';
 import { Role } from 'src/generated/prisma/enums';

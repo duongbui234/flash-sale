@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
-import { RequestContext } from '../context/request-context';
+import { PrismaService } from '../database/prisma.service';
+import { RequestContext } from 'src/common/middleware/request-context';
 import { Prisma } from 'src/generated/prisma/client';
 
 export interface AuditEntry {
