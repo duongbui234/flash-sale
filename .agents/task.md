@@ -145,7 +145,7 @@
 - [x] **[ESLint + Prettier]** Linting + formatting
 - [x] **[Git]** `commitlint` + `husky` pre-commit
 - [x] **[NestJS]** Clean Architecture folder structure
-- [ ] **[NestJS]** Thêm `paths` alias trong `tsconfig.json`:
+- [x] **[NestJS]** Thêm `paths` alias trong `tsconfig.json`:
     ```json
     "@modules/*": ["src/modules/*"],
     "@common/*": ["src/common/*"],
