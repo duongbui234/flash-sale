@@ -38,3 +38,23 @@ export interface ProductListResponse {
     data: Product[];
     total: number;
 }
+
+export interface SkuFormData {
+    frontendId: string; // ID tạm thời sinh bằng react-id (tránh lỗi key UI frontend)
+    sku: string;
+    price: string; // Dùng string để gõ text input dễ, không bị lỗi gõ chấm phân cách
+    originalPrice: string;
+    stock: string;
+    attributes: Record<string, string>; // { "Màu": "Đỏ", "Size": "XL" }
+}
+export interface AttributeFormData {
+    name: string; // "Màu"
+    values: string[]; // ["Đỏ", "Xanh"]
+}
+export interface ProductFormData {
+    name: string;
+    description: string;
+    attributes: AttributeFormData[];
+    skus: SkuFormData[];
+
+}
