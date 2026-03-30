@@ -12,6 +12,13 @@ export const apiClient = axios.create({
     },
 });
 
+// Instance "trần" — KHÔNG có interceptor, chỉ dùng cho refresh token
+const rawAxios = axios.create({
+    baseURL: process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api/v1",
+    withCredentials: true,
+});
+
+
 // Bộ đánh chặn trước khi máy bay cất cánh (Request Interceptor)
 apiClient.interceptors.request.use(
     (config) => {
@@ -41,7 +48,7 @@ apiClient.interceptors.response.use(
         // Nếu NestJS báo thành công 200 => Trả thẳng cục data ra ngoài, bớt một tầng `.data` lồng nhau.
         return response.data;
     },
-    async (error) => {
+    async (error) => {        
         const originalRequest = error.config;
         // Nếu 401 VÀ chưa retry
         if (error.response?.status === 401 && !originalRequest._retry) {
@@ -58,15 +65,15 @@ apiClient.interceptors.response.use(
             isRefreshing = true;
             try {
                 // Gọi API refresh (refreshToken tự gửi qua httpOnly cookie)
-                const res: any = await apiClient.post('/auth/refresh');
-                const accessToken = res.data.accessToken;
+                const res = await rawAxios.post<{ data: AuthResponse }>('/auth/refresh');
+                const accessToken = res.data.data.accessToken;
                 const payload = JSON.parse(atob(accessToken.split('.')[1]));
                 useAuthStore.getState().setAuth({ id: payload.sub, role: payload.role }, accessToken);
 
                 processQueue(null, accessToken);
                 originalRequest.headers.Authorization = `Bearer ${accessToken}`;
                 return apiClient(originalRequest);
-            } catch (refreshError) {
+            } catch (refreshError) {                
                 processQueue(refreshError, null);
                 useAuthStore.getState().logout();
                 window.location.href = '/login';
@@ -77,4 +84,9 @@ apiClient.interceptors.response.use(
         }
         return Promise.reject(error);
     }
+
+
+
+
+
 );
