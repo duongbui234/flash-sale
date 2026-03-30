@@ -40,6 +40,12 @@ Hệ thống e-commerce flash-sale enterprise-grade, thiết kế theo lộ trì
 - **Audit**: Mọi thay đổi business-critical cần AuditLog (append-only)
 
 ### 4. Architecture Rules
+- **SOLID Principles**: Mọi tính năng (cả Frontend lẫn Backend) phải tuân thủ nghiêm ngặt 5 nguyên lý SOLID.
+  - **(S) Single Responsibility**: Mỗi Class/Component chỉ làm MỘT việc. Frontend phải tách bạch UI Component, Custom Hook (State/Logic), và API Service. Backend phải tách riêng Controller và Service.
+  - **(O) Open/Closed**: Mở để mở rộng, đóng để sửa đổi. Mở rộng bằng Pattern Interface/Strategy thay vì viết chèn if/else vào logic cũ.
+  - **(L) Liskov Substitution**: Class con (VD: OrderExpiredException) phải đứng thay thế hoàn hảo cho Class cha (HttpException) mà không làm sập luồng.
+  - **(I) Interface Segregation**: Chia nhỏ Interface (VD: Thay vì IProduct nhồi nhét, chẻ thành IProductBase, IProductImage), không ép client phụ thuộc thứ nó không dùng.
+  - **(D) Dependency Inversion**: Trực tiếp phụ thuộc vào Abstraction (Interface), Inject thông qua Constructor thay vì tự khởi tạo (`new()`).
 - **Clean Architecture**: Controller → Service → Repository → Database
 - **Prisma**: Multi-file Schema (`prisma/models/`), relationMode="prisma" (soft-link)
 - **Guard chain**: JwtAuth → Permissions → Ownership → Controller

@@ -1,3 +1,4 @@
+import { AppConfig } from '@config/app.config';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
@@ -7,14 +8,14 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     private redisClient!: Redis;
     private readonly logger = new Logger(RedisService.name);
 
-    constructor(private readonly configService: ConfigService) {}
+    constructor(private readonly configService: ConfigService<AppConfig>) {}
 
     async onModuleInit() {
         // Khởi tạo connection ioredis tại đây
         this.redisClient = new Redis({
-            host: this.configService.getOrThrow<string>('REDIS_HOST'),
-            port: this.configService.getOrThrow<number>('REDIS_PORT'),
-            password: this.configService.get<string>('REDIS_PASSWORD'),
+            host: this.configService.getOrThrow('redis.host', {infer: true}),
+            port: this.configService.getOrThrow('redis.port', {infer: true}),
+            password: this.configService.get('redis.password', {infer: true}),
         });
 
         // Test kết nối

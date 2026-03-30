@@ -23,6 +23,7 @@ import { envValidationSchema } from './config/env.validation';
 import { AuthModule } from './modules/auth/auth.module';
 import { ProductModule } from './modules/product/product.module';
 import { UploadModule } from './modules/upload/upload.module';
+import appConfig from '@config/app.config';
 
 @Module({
     imports: [
@@ -31,6 +32,7 @@ import { UploadModule } from './modules/upload/upload.module';
             isGlobal: true,
             validationSchema: envValidationSchema,
             envFilePath: '.env',
+            load: [appConfig],
         }),
         RedisModule,
         AuthModule,
