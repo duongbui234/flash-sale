@@ -19,7 +19,8 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@flash-sale/shared-types": ["../packages/shared-types/src"]
     }
   },
   "include": [

@@ -105,3 +105,11 @@ dist
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Backend build artifacts outside dist
+backend/prisma.config.js
+backend/prisma.config.d.ts
+backend/prisma.config.js.map
+backend/prisma/**/*.js
+backend/prisma/**/*.d.ts
+backend/prisma/**/*.js.map
