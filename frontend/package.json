@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@flash-sale/shared-types": "*",
     "@tanstack/react-query": "^5.94.5",
     "axios": "^1.13.6",
     "next": "16.1.7",
