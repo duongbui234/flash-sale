@@ -35,7 +35,7 @@
   },
   "lint-staged": {
     "backend/src/**/*.ts": [
-      "eslint --fix"
+      "eslint --fix --config backend/eslint.config.mjs"
     ],
     "!backend/src/generated/**": []
   }
