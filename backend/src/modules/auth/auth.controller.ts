@@ -29,9 +29,9 @@ export class AuthController {
     @ApiResponse({ status: 201, description: 'Đăng ký thành công' })
     @ApiResponse({ status: 409, description: 'Email đã tồn tại' })
     async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
-        const { accessToken, refreshToken } = await this.authServ.register(dto);
+        const { accessToken, refreshToken, permissions } = await this.authServ.register(dto);
         this.setRefreshTokenCookie(res, refreshToken);
-        return { accessToken };
+        return { accessToken, permissions };
     }
 
     @Post('login')
@@ -40,9 +40,9 @@ export class AuthController {
     @ApiResponse({ status: 200, description: 'Đăng nhập thành công' })
     @ApiResponse({ status: 401, description: 'Email hoặc mật khẩu không chính xác' })
     async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
-        const { accessToken, refreshToken } = await this.authServ.login(dto);
+        const { accessToken, refreshToken, permissions } = await this.authServ.login(dto);
         this.setRefreshTokenCookie(res, refreshToken);
-        return { accessToken }; // KHÔNG trả refreshToken qua body nữa
+        return { accessToken, permissions };
     }
 
     @Post('refresh')
@@ -56,7 +56,7 @@ export class AuthController {
         if (!refreshToken) throw new UnauthorizedException('Không có refresh token');
 
         const tokens = await this.authServ.refreshTokens(refreshToken);
-        this.setRefreshTokenCookie(res, tokens.refreshToken); // Token Rotation
-        return { accessToken: tokens.accessToken };
+        this.setRefreshTokenCookie(res, tokens.refreshToken);
+        return { accessToken: tokens.accessToken, permissions: tokens.permissions };
     }
 }

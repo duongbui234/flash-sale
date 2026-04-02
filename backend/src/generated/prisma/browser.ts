@@ -33,6 +33,11 @@ export type Cart = Prisma.CartModel
  */
 export type CartItem = Prisma.CartItemModel
 /**
+ * Model CasbinRule
+ * 
+ */
+export type CasbinRule = Prisma.CasbinRuleModel
+/**
  * Model Campaign
  * 
  */

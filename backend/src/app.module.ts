@@ -23,6 +23,7 @@ import { envValidationSchema } from './config/env.validation';
 import { AuthModule } from './modules/auth/auth.module';
 import { ProductModule } from './modules/product/product.module';
 import { UploadModule } from './modules/upload/upload.module';
+import { AuthzModule } from '@modules/authz/authz.module';
 import appConfig from '@config/app.config';
 
 @Module({
@@ -36,6 +37,7 @@ import appConfig from '@config/app.config';
         }),
         RedisModule,
         AuthModule,
+        AuthzModule,
         PrismaModule,
         ProductModule,
         JwtConfigModule,

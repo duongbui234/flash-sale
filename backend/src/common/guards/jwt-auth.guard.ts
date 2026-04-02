@@ -14,7 +14,6 @@ export class JwtAuthGuard implements CanActivate {
         if (!token) {
             throw new UnauthorizedException('Token không tồn tại');
         }
-
         try {
             const payload = await this.jwtServ.verifyAsync(token);
             request.user = { id: payload.sub, role: payload.role };
@@ -30,3 +29,4 @@ export class JwtAuthGuard implements CanActivate {
         return type === 'Bearer' ? token : undefined;
     }
 }
+

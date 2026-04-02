@@ -387,6 +387,7 @@ export const ModelName = {
   AuditLog: 'AuditLog',
   Cart: 'Cart',
   CartItem: 'CartItem',
+  CasbinRule: 'CasbinRule',
   Campaign: 'Campaign',
   Coupon: 'Coupon',
   FileObject: 'FileObject',
@@ -415,7 +416,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "auditLog" | "cart" | "cartItem" | "campaign" | "coupon" | "fileObject" | "fileReference" | "inventory" | "order" | "orderItem" | "product" | "productAttribute" | "attributeValue" | "productSku" | "shop" | "user"
+    modelProps: "auditLog" | "cart" | "cartItem" | "casbinRule" | "campaign" | "coupon" | "fileObject" | "fileReference" | "inventory" | "order" | "orderItem" | "product" | "productAttribute" | "attributeValue" | "productSku" | "shop" | "user"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -638,6 +639,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.CartItemCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.CartItemCountAggregateOutputType> | number
+        }
+      }
+    }
+    CasbinRule: {
+      payload: Prisma.$CasbinRulePayload<ExtArgs>
+      fields: Prisma.CasbinRuleFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.CasbinRuleFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.CasbinRuleFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload>
+        }
+        findFirst: {
+          args: Prisma.CasbinRuleFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.CasbinRuleFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload>
+        }
+        findMany: {
+          args: Prisma.CasbinRuleFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload>[]
+        }
+        create: {
+          args: Prisma.CasbinRuleCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload>
+        }
+        createMany: {
+          args: Prisma.CasbinRuleCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.CasbinRuleCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload>[]
+        }
+        delete: {
+          args: Prisma.CasbinRuleDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload>
+        }
+        update: {
+          args: Prisma.CasbinRuleUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload>
+        }
+        deleteMany: {
+          args: Prisma.CasbinRuleDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.CasbinRuleUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.CasbinRuleUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload>[]
+        }
+        upsert: {
+          args: Prisma.CasbinRuleUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$CasbinRulePayload>
+        }
+        aggregate: {
+          args: Prisma.CasbinRuleAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateCasbinRule>
+        }
+        groupBy: {
+          args: Prisma.CasbinRuleGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.CasbinRuleGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.CasbinRuleCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.CasbinRuleCountAggregateOutputType> | number
         }
       }
     }
@@ -1689,6 +1764,20 @@ export const CartItemScalarFieldEnum = {
 export type CartItemScalarFieldEnum = (typeof CartItemScalarFieldEnum)[keyof typeof CartItemScalarFieldEnum]
 
 
+export const CasbinRuleScalarFieldEnum = {
+  id: 'id',
+  ptype: 'ptype',
+  v0: 'v0',
+  v1: 'v1',
+  v2: 'v2',
+  v3: 'v3',
+  v4: 'v4',
+  v5: 'v5'
+} as const
+
+export type CasbinRuleScalarFieldEnum = (typeof CasbinRuleScalarFieldEnum)[keyof typeof CasbinRuleScalarFieldEnum]
+
+
 export const CampaignScalarFieldEnum = {
   id: 'id',
   name: 'name',
@@ -2195,6 +2284,7 @@ export type GlobalOmitConfig = {
   auditLog?: Prisma.AuditLogOmit
   cart?: Prisma.CartOmit
   cartItem?: Prisma.CartItemOmit
+  casbinRule?: Prisma.CasbinRuleOmit
   campaign?: Prisma.CampaignOmit
   coupon?: Prisma.CouponOmit
   fileObject?: Prisma.FileObjectOmit
