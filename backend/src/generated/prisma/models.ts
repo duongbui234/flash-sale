@@ -11,6 +11,7 @@
 export type * from './models/AuditLog.js'
 export type * from './models/Cart.js'
 export type * from './models/CartItem.js'
+export type * from './models/CasbinRule.js'
 export type * from './models/Campaign.js'
 export type * from './models/Coupon.js'
 export type * from './models/FileObject.js'

@@ -54,6 +54,7 @@ export const ModelName = {
   AuditLog: 'AuditLog',
   Cart: 'Cart',
   CartItem: 'CartItem',
+  CasbinRule: 'CasbinRule',
   Campaign: 'Campaign',
   Coupon: 'Coupon',
   FileObject: 'FileObject',
@@ -130,6 +131,20 @@ export const CartItemScalarFieldEnum = {
 } as const
 
 export type CartItemScalarFieldEnum = (typeof CartItemScalarFieldEnum)[keyof typeof CartItemScalarFieldEnum]
+
+
+export const CasbinRuleScalarFieldEnum = {
+  id: 'id',
+  ptype: 'ptype',
+  v0: 'v0',
+  v1: 'v1',
+  v2: 'v2',
+  v3: 'v3',
+  v4: 'v4',
+  v5: 'v5'
+} as const
+
+export type CasbinRuleScalarFieldEnum = (typeof CasbinRuleScalarFieldEnum)[keyof typeof CasbinRuleScalarFieldEnum]
 
 
 export const CampaignScalarFieldEnum = {

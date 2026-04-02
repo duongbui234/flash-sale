@@ -3,6 +3,7 @@ import { RegisterDto } from './dto/register.dto';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { JwtService } from '@nestjs/jwt';
 import { RedisService } from 'src/core/cache/redis.service';
+import { AuthzService } from '@modules/authz/authz.service';
 import * as bcrypt from 'bcrypt';
 import { LoginDto } from './dto/login.dto';
 
@@ -12,6 +13,7 @@ export class AuthService {
         private readonly prismaServ: PrismaService,
         private readonly jwtServ: JwtService,
         private readonly redisServ: RedisService,
+        private readonly authzServ: AuthzService,
     ) {}
 
     async register(dto: RegisterDto) {
@@ -95,6 +97,9 @@ export class AuthService {
         const redisClient = this.redisServ.getClient();
         await redisClient.set(`refresh_token:${user_id}`, refreshToken, 'EX', 60 * 60 * 24 * 7);
 
-        return { accessToken, refreshToken };
+        // Lấy permissions từ Casbin dựa trên role
+        const permissions = await this.authzServ.getPermissionsForRole(role);
+
+        return { accessToken, refreshToken, permissions };
     }
 }

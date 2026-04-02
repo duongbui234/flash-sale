@@ -5,12 +5,11 @@ import { UpdateProductDto } from './dto/update-product.dto';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
-import { Role } from 'src/shared/constants/role.constant';
-import { Roles } from 'src/common/decorators/roles.decorator';
-import { RoleGuard } from 'src/common/guards/roles.guard';
 import { PaginationDto } from 'src/shared/dto/pagination.dto';
 import { UpdateSkuDto } from './dto/update-sku.dto';
 import type { Request } from 'express';
+import { PoliciesGuard } from '@modules/authz/guards/policies.guard';
+import { CheckPolicies } from '@modules/authz/decorators/check-policies.decorator';
 
 @ApiTags('Product')
 @Controller('products')
@@ -18,8 +17,8 @@ export class ProductController {
     constructor(private readonly productService: ProductService) {}
 
     @Post()
-    @UseGuards(JwtAuthGuard, RoleGuard)
-    @Roles(Role.ADMIN, Role.SELLER)
+    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @CheckPolicies({ resource: '/api/v1/products', action: 'POST' })
     @ApiOperation({ summary: 'Tạo sản phẩm mới' })
     @ResponseMessage('Tạo sản phẩm mới thành công')
     @ApiBearerAuth()
@@ -47,8 +46,8 @@ export class ProductController {
     }
 
     @Patch(':id')
-    @UseGuards(JwtAuthGuard, RoleGuard)
-    @Roles(Role.ADMIN, Role.SELLER)
+    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @CheckPolicies({ resource: '/api/v1/products/:id', action: 'PATCH' })
     @ApiOperation({ summary: 'Cập nhật thông tin sản phẩm' })
     @ResponseMessage('Cập nhật thông tin sản phẩm thành công')
     @ApiBearerAuth()
@@ -60,8 +59,8 @@ export class ProductController {
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, RoleGuard)
-    @Roles(Role.ADMIN, Role.SELLER)
+    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @CheckPolicies({ resource: '/api/v1/products/:id', action: 'DELETE' })
     @ApiOperation({ summary: 'Xóa sản phẩm' })
     @ResponseMessage('Xóa sản phẩm thành công')
     @ApiBearerAuth()
@@ -73,8 +72,8 @@ export class ProductController {
     }
 
     @Patch(':id/restore')
-    @UseGuards(JwtAuthGuard, RoleGuard)
-    @Roles(Role.ADMIN, Role.SELLER)
+    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @CheckPolicies({ resource: '/api/v1/products/:id', action: 'PATCH' })
     @ApiOperation({ summary: 'Khôi phục sản phẩm' })
     @ResponseMessage('Khôi phục sản phẩm thành công')
     @ApiBearerAuth()
@@ -86,16 +85,16 @@ export class ProductController {
     }
 
     @Patch(':id/skus/:skuId')
-    @UseGuards(JwtAuthGuard, RoleGuard)
-    @Roles(Role.ADMIN, Role.SELLER)
+    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @CheckPolicies({ resource: '/api/v1/products/:id', action: 'PATCH' })
     @ApiOperation({ summary: 'Cập nhật SKU' })
     async updateSku(@Param('id') productId: string, @Param('skuId') skuId: string, @Body() dto: UpdateSkuDto) {
         return this.productService.updateSku(productId, skuId, dto);
     }
 
     @Post(':id/attributes')
-    @UseGuards(JwtAuthGuard, RoleGuard)
-    @Roles(Role.ADMIN, Role.SELLER)
+    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @CheckPolicies({ resource: '/api/v1/products/:id', action: 'POST' })
     @ApiOperation({ summary: 'Thêm thuộc tính cho sản phẩm' })
     @ResponseMessage('Thêm thuộc tính thành công')
     async addAttribute(@Param('id') id: string, @Body() dto: CreateAttributeDto) {
@@ -103,8 +102,8 @@ export class ProductController {
     }
 
     @Post(':id/skus')
-    @UseGuards(JwtAuthGuard, RoleGuard)
-    @Roles(Role.ADMIN, Role.SELLER)
+    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @CheckPolicies({ resource: '/api/v1/products/:id', action: 'POST' })
     @ApiOperation({ summary: 'Thêm SKU mới cho sản phẩm' })
     @ResponseMessage('Thêm SKU thành công')
     async addSku(@Param('id') id: string, @Body() dto: CreateSkuDto) {
