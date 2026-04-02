@@ -1161,6 +1161,249 @@ DATABASE_URL=postgresql://user:pass@localhost:5433/db?pgbouncer=true
 
 ---
 
+## 1.6 Infrastructure Abstraction Layer (Medusa-inspired)
+
+### Tại sao phải abstract Infrastructure?
+
+💡 **WHY — Dependency Inversion Principle (D trong SOLID):**
+
+```typescript
+// ❌ WRONG — Business code phụ thuộc trực tiếp vào Redis:
+import Redis from 'ioredis';
+
+@Injectable()
+export class ProductService {
+    constructor(private redis: Redis) {} // ← Coupled!
+
+    async getProduct(id: string) {
+        const cached = await this.redis.get(`product:${id}`); // ← redis.get()
+    }
+}
+// Vấn đề: Đổi sang Memcached? Sửa MỌI service!
+// Vấn đề: Unit test? Phải mock Redis instance!
+
+// ✅ CORRECT — Business code phụ thuộc vào Interface:
+@Injectable()
+export class ProductService {
+    constructor(@Inject(CACHE_SERVICE) private cache: ICacheService) {}
+
+    async getProduct(id: string) {
+        const cached = await this.cache.get(`product:${id}`); // ← interface method
+    }
+}
+// Đổi Redis → Memcached? Chỉ sửa 1 dòng ở Module registration!
+// Unit test? InMemoryCacheService — zero dependency!
+```
+
+### Interface Design
+
+```typescript
+// src/core/contracts/cache.interface.ts
+export const CACHE_SERVICE = Symbol('CACHE_SERVICE');
+
+export interface ICacheService {
+    get<T>(key: string): Promise<T | null>;
+    set(key: string, value: unknown, ttlSeconds?: number): Promise<void>;
+    del(key: string): Promise<void>;
+    exists(key: string): Promise<boolean>;
+    setNX(key: string, value: unknown, ttlSeconds: number): Promise<boolean>; // Distributed Lock
+    incr(key: string): Promise<number>;
+    decr(key: string): Promise<number>;
+}
+```
+
+```typescript
+// src/core/contracts/file-storage.interface.ts
+export const FILE_STORAGE_SERVICE = Symbol('FILE_STORAGE_SERVICE');
+
+export interface IFileStorageService {
+    getPresignedUploadUrl(key: string, contentType: string, expiresInSeconds?: number): Promise<string>;
+    getPresignedDownloadUrl(key: string, expiresInSeconds?: number): Promise<string>;
+    deleteObject(key: string): Promise<void>;
+    statObject(key: string): Promise<FileObjectStat | null>;
+}
+
+export interface FileObjectStat {
+    size: number;
+    contentType: string;
+    lastModified: Date;
+    etag: string;
+}
+```
+
+```typescript
+// src/core/contracts/queue.interface.ts
+export const QUEUE_SERVICE = Symbol('QUEUE_SERVICE');
+
+export interface IQueueService {
+    publish<T>(exchange: string, routingKey: string, message: MessageEnvelope<T>): Promise<void>;
+    subscribe<T>(queue: string, handler: (message: MessageEnvelope<T>) => Promise<void>): Promise<void>;
+    ack(message: unknown): void;
+    nack(message: unknown, requeue?: boolean): void;
+}
+```
+
+```typescript
+// src/core/contracts/search.interface.ts
+export const SEARCH_SERVICE = Symbol('SEARCH_SERVICE');
+
+export interface ISearchService {
+    index<T>(indexName: string, id: string, document: T): Promise<void>;
+    search<T>(indexName: string, query: SearchQuery): Promise<SearchResult<T>>;
+    delete(indexName: string, id: string): Promise<void>;
+    bulkIndex<T>(indexName: string, documents: Array<{ id: string; body: T }>): Promise<void>;
+}
+```
+
+### NestJS Custom Provider Registration
+
+```typescript
+// src/core/infrastructure/infrastructure.module.ts
+@Global()
+@Module({
+    providers: [
+        {
+            provide: CACHE_SERVICE,
+            useClass: RedisCacheService, // Swap sang MemcachedCacheService? Chỉ sửa dòng này!
+        },
+        {
+            provide: FILE_STORAGE_SERVICE,
+            useClass: MinioStorageService, // Swap sang S3StorageService? Chỉ sửa dòng này!
+        },
+        {
+            provide: QUEUE_SERVICE,
+            useClass: RabbitMqQueueService,
+        },
+        {
+            provide: SEARCH_SERVICE,
+            useClass: ElasticsearchSearchService,
+        },
+    ],
+    exports: [CACHE_SERVICE, FILE_STORAGE_SERVICE, QUEUE_SERVICE, SEARCH_SERVICE],
+})
+export class InfrastructureModule {}
+```
+
+### Adapter Implementation (Ví dụ RedisCacheService)
+
+```typescript
+// src/core/infrastructure/redis-cache.service.ts
+@Injectable()
+export class RedisCacheService implements ICacheService {
+    private readonly client: Redis;
+
+    constructor(private readonly configService: ConfigService<AppConfig>) {
+        this.client = new Redis({
+            host: this.configService.get('redis.host', { infer: true }),
+            port: this.configService.get('redis.port', { infer: true }),
+        });
+    }
+
+    async get<T>(key: string): Promise<T | null> {
+        const value = await this.client.get(key);
+        return value ? JSON.parse(value) : null;
+    }
+
+    async set(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
+        const serialized = JSON.stringify(value);
+        ttlSeconds
+            ? await this.client.setex(key, ttlSeconds, serialized)
+            : await this.client.set(key, serialized);
+    }
+
+    async del(key: string): Promise<void> {
+        await this.client.del(key);
+    }
+
+    async exists(key: string): Promise<boolean> {
+        return (await this.client.exists(key)) === 1;
+    }
+
+    async setNX(key: string, value: unknown, ttlSeconds: number): Promise<boolean> {
+        const result = await this.client.set(key, JSON.stringify(value), 'EX', ttlSeconds, 'NX');
+        return result === 'OK';
+    }
+
+    async incr(key: string): Promise<number> {
+        return this.client.incr(key);
+    }
+
+    async decr(key: string): Promise<number> {
+        return this.client.decr(key);
+    }
+}
+```
+
+### Testing — Zero Infrastructure
+
+```typescript
+// test/in-memory-cache.service.ts
+export class InMemoryCacheService implements ICacheService {
+    private store = new Map<string, { value: string; expireAt?: number }>();
+
+    async get<T>(key: string): Promise<T | null> {
+        const entry = this.store.get(key);
+        if (!entry) return null;
+        if (entry.expireAt && Date.now() > entry.expireAt) {
+            this.store.delete(key);
+            return null;
+        }
+        return JSON.parse(entry.value);
+    }
+
+    async set(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
+        this.store.set(key, {
+            value: JSON.stringify(value),
+            expireAt: ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined,
+        });
+    }
+
+    async del(key: string): Promise<void> { this.store.delete(key); }
+    async exists(key: string): Promise<boolean> { return this.store.has(key); }
+    async setNX(key: string, value: unknown, ttl: number): Promise<boolean> {
+        if (this.store.has(key)) return false;
+        await this.set(key, value, ttl);
+        return true;
+    }
+    async incr(key: string): Promise<number> {
+        const current = await this.get<number>(key) || 0;
+        await this.set(key, current + 1);
+        return current + 1;
+    }
+    async decr(key: string): Promise<number> {
+        const current = await this.get<number>(key) || 0;
+        await this.set(key, current - 1);
+        return current - 1;
+    }
+}
+
+// Unit test — KHÔNG cần Redis chạy!
+describe('ProductService', () => {
+    let service: ProductService;
+    beforeEach(async () => {
+        const module = await Test.createTestingModule({
+            providers: [
+                ProductService,
+                { provide: CACHE_SERVICE, useClass: InMemoryCacheService },
+            ],
+        }).compile();
+        service = module.get(ProductService);
+    });
+});
+```
+
+### ❓ Câu hỏi phỏng vấn Phase 1.6
+
+**🔥 Q: "Tại sao không dùng thẳng Redis mà phải abstract qua Interface?"**
+
+> Dependency Inversion: high-level modules (ProductService) không nên phụ thuộc low-level modules (Redis). Cả hai nên phụ thuộc abstractions (ICacheService). Lợi ích: (1) Swap implementation zero-downtime, (2) Unit test không cần infrastructure, (3) Từng service có thể dùng cache provider khác nhau.
+
+**🔥 Q: "Medusa.js xử lý infrastructure pluggability như thế nào?"**
+
+> Medusa dùng Infrastructure Modules — mỗi infrastructure concern (cache, event, file, notification) là pluggable module với interface chuẩn. Đổi provider chỉ cần swap module config, không sửa business code. Đây chính là Dependency Inversion ở module level.
+
+---
+
 # Phase 2: API Standards & Authentication
 
 ## JWT Lifecycle — đầy đủ
@@ -2344,6 +2587,376 @@ export class OrderSagaService {
 
 ---
 
+## 8.10 Workflow Engine (Medusa-inspired Durable Execution)
+
+### Tại sao Saga thủ công không đủ?
+
+```typescript
+// ❌ Saga thủ công (Phase 8.6) — vấn đề:
+// 1. Compensation logic trộn lẫn với business logic
+// 2. Không persist state → crash giữa chừng = mất trạng thái
+// 3. Không reuse được cho workflow khác (refund, seller payout...)
+// 4. Không có hook cho extensibility (gửi email, audit...)
+
+// ✅ Workflow Engine — giải quyết tất cả:
+// 1. Mỗi step là unit độc lập: execute() + compensate()
+// 2. Durable Execution: persist state vào DB sau mỗi step
+// 3. Reusable: createWorkflow('refund-order').addStep(...)
+// 4. Hooks: afterStep('create-order', sendEmail)
+```
+
+### Core Architecture
+
+```typescript
+// src/core/workflow/workflow-step.interface.ts
+export interface IWorkflowStep<TInput = unknown, TOutput = unknown> {
+    readonly name: string;
+    execute(input: TInput, context: WorkflowContext): Promise<TOutput>;
+    compensate?(input: TInput, context: WorkflowContext): Promise<void>;
+}
+
+// src/core/workflow/workflow-context.ts
+export class WorkflowContext {
+    readonly correlationId: string;
+    readonly startedAt: Date;
+    private _stepResults: Map<string, unknown> = new Map();
+    private _metadata: Map<string, unknown> = new Map();
+
+    constructor(correlationId: string) {
+        this.correlationId = correlationId;
+        this.startedAt = new Date();
+    }
+
+    addStepResult(stepName: string, result: unknown): void {
+        this._stepResults.set(stepName, result);
+    }
+
+    getStepResult<T>(stepName: string): T {
+        return this._stepResults.get(stepName) as T;
+    }
+
+    getAllStepResults(): Record<string, unknown> {
+        return Object.fromEntries(this._stepResults);
+    }
+
+    setMeta(key: string, value: unknown): void {
+        this._metadata.set(key, value);
+    }
+}
+```
+
+### WorkflowBuilder — Fluent API
+
+```typescript
+// src/core/workflow/workflow-builder.ts
+export interface WorkflowDefinition {
+    name: string;
+    steps: IWorkflowStep[];
+    hooks: Map<string, WorkflowHookFn[]>;
+}
+
+type WorkflowHookFn = (context: WorkflowContext) => Promise<void>;
+
+export class WorkflowBuilder {
+    private steps: IWorkflowStep[] = [];
+    private hooks: Map<string, WorkflowHookFn[]> = new Map();
+
+    constructor(private readonly name: string) {}
+
+    addStep(step: IWorkflowStep): this {
+        this.steps.push(step);
+        return this;
+    }
+
+    afterStep(stepName: string, hook: WorkflowHookFn): this {
+        const key = `afterStep:${stepName}`;
+        const existing = this.hooks.get(key) || [];
+        existing.push(hook);
+        this.hooks.set(key, existing);
+        return this;
+    }
+
+    build(): WorkflowDefinition {
+        return {
+            name: this.name,
+            steps: [...this.steps],
+            hooks: new Map(this.hooks),
+        };
+    }
+}
+
+export function createWorkflow(name: string): WorkflowBuilder {
+    return new WorkflowBuilder(name);
+}
+
+// Sử dụng:
+const placeOrderWorkflow = createWorkflow('place-order')
+    .addStep(new ValidateOrderStep())
+    .addStep(new ReserveStockStep())     // compensate: releaseStock()
+    .addStep(new CreateOrderStep())      // compensate: markOrderFailed()
+    .addStep(new ChargePaymentStep())    // compensate: refundPayment()
+    .afterStep('create-order', async (ctx) => {
+        const order = ctx.getStepResult<Order>('create-order');
+        await emailService.send(order.userEmail, 'Order confirmed!');
+    })
+    .build();
+```
+
+### WorkflowEngine — Execution + Compensation + Persistence
+
+```typescript
+// src/core/workflow/workflow-engine.service.ts
+@Injectable()
+export class WorkflowEngine {
+    private readonly logger = new Logger(WorkflowEngine.name);
+
+    constructor(private readonly prisma: PrismaService) {}
+
+    async execute<TInput>(workflow: WorkflowDefinition, input: TInput): Promise<WorkflowResult> {
+        const context = new WorkflowContext(RequestContext.getCorrelationId());
+        const completedSteps: IWorkflowStep[] = [];
+
+        // Persist workflow execution start (Durable Execution)
+        const execution = await this.prisma.workflowExecution.create({
+            data: {
+                workflowName: workflow.name,
+                status: 'RUNNING',
+                input: input as any,
+                correlationId: context.correlationId,
+            },
+        });
+
+        try {
+            for (let i = 0; i < workflow.steps.length; i++) {
+                const step = workflow.steps[i];
+                this.logger.log(
+                    `[${workflow.name}] Step ${i + 1}/${workflow.steps.length}: ${step.name}`,
+                );
+
+                // Execute with retry
+                const result = await this.executeStepWithRetry(step, input, context);
+                context.addStepResult(step.name, result);
+                completedSteps.push(step);
+
+                // Persist progress after EACH step
+                await this.prisma.workflowExecution.update({
+                    where: { id: execution.id },
+                    data: {
+                        currentStep: i + 1,
+                        stepResults: context.getAllStepResults() as any,
+                    },
+                });
+
+                // Run hooks
+                await this.runHooks(workflow, step.name, context);
+            }
+
+            await this.prisma.workflowExecution.update({
+                where: { id: execution.id },
+                data: { status: 'COMPLETED', completedAt: new Date() },
+            });
+
+            return { success: true, executionId: execution.id, results: context.getAllStepResults() };
+        } catch (error) {
+            this.logger.error(`[${workflow.name}] Failed: ${error.message}`);
+
+            // Compensate in REVERSE order
+            await this.compensate(completedSteps, input, context);
+
+            await this.prisma.workflowExecution.update({
+                where: { id: execution.id },
+                data: { status: 'COMPENSATED', error: error.message, completedAt: new Date() },
+            });
+
+            return { success: false, executionId: execution.id, error: error.message };
+        }
+    }
+
+    private async executeStepWithRetry(
+        step: IWorkflowStep, input: unknown, context: WorkflowContext,
+        maxRetries = 3,
+    ): Promise<unknown> {
+        for (let attempt = 1; attempt <= maxRetries; attempt++) {
+            try {
+                return await step.execute(input, context);
+            } catch (err) {
+                if (attempt === maxRetries) throw err;
+                const delay = Math.pow(2, attempt) * 1000; // 2s, 4s, 8s
+                this.logger.warn(
+                    `Step [${step.name}] failed, retry ${attempt}/${maxRetries} in ${delay}ms`,
+                );
+                await new Promise((resolve) => setTimeout(resolve, delay));
+            }
+        }
+    }
+
+    private async compensate(
+        completedSteps: IWorkflowStep[], input: unknown, context: WorkflowContext,
+    ): Promise<void> {
+        for (const step of [...completedSteps].reverse()) {
+            if (!step.compensate) continue;
+            try {
+                this.logger.warn(`Compensating step: ${step.name}`);
+                await step.compensate(input, context);
+            } catch (compensationErr) {
+                // CRITICAL: compensation failure = data inconsistency
+                this.logger.error(
+                    `CRITICAL: Compensation failed for ${step.name}`,
+                    compensationErr,
+                );
+                // → Alert team immediately via Slack/PagerDuty
+            }
+        }
+    }
+
+    private async runHooks(
+        workflow: WorkflowDefinition, stepName: string, context: WorkflowContext,
+    ): Promise<void> {
+        const key = `afterStep:${stepName}`;
+        const hooks = workflow.hooks.get(key) || [];
+        for (const hook of hooks) {
+            try {
+                await hook(context);
+            } catch (hookErr) {
+                // Hook failure should NOT fail the workflow
+                this.logger.warn(`Hook failed for ${stepName}: ${hookErr.message}`);
+            }
+        }
+    }
+}
+```
+
+### Workflow Step Example (PlaceOrder)
+
+```typescript
+// src/modules/order/workflow-steps/reserve-stock.step.ts
+@Injectable()
+export class ReserveStockStep implements IWorkflowStep<PlaceOrderInput, ReserveResult> {
+    readonly name = 'reserve-stock';
+
+    constructor(
+        @Inject(CACHE_SERVICE) private cache: ICacheService,
+    ) {}
+
+    async execute(input: PlaceOrderInput, context: WorkflowContext): Promise<ReserveResult> {
+        const reserved: string[] = [];
+        try {
+            for (const item of input.items) {
+                const remaining = await this.cache.decr(`sku:stock:${item.skuId}`);
+                if (remaining < 0) {
+                    await this.cache.incr(`sku:stock:${item.skuId}`);
+                    throw new InsufficientStockException(item.skuId);
+                }
+                reserved.push(item.skuId);
+            }
+        } catch (err) {
+            // Rollback partially reserved items
+            for (const skuId of reserved) {
+                await this.cache.incr(`sku:stock:${skuId}`);
+            }
+            throw err;
+        }
+        return { reservedItems: input.items };
+    }
+
+    async compensate(input: PlaceOrderInput, context: WorkflowContext): Promise<void> {
+        for (const item of input.items) {
+            await this.cache.incr(`sku:stock:${item.skuId}`);
+        }
+    }
+}
+
+// src/modules/order/workflow-steps/create-order.step.ts
+@Injectable()
+export class CreateOrderStep implements IWorkflowStep<PlaceOrderInput, Order> {
+    readonly name = 'create-order';
+
+    async execute(input: PlaceOrderInput, context: WorkflowContext): Promise<Order> {
+        return this.prisma.$transaction(async (tx) => {
+            const order = await tx.order.create({
+                data: {
+                    userId: input.userId,
+                    status: 'PENDING',
+                    totalAmount: input.totalAmount,
+                },
+            });
+            await tx.outboxEvent.create({
+                data: {
+                    aggregateId: order.id,
+                    eventType: 'OrderPlaced',
+                    payload: { orderId: order.id, items: input.items },
+                    correlationId: context.correlationId,
+                },
+            });
+            return order;
+        });
+    }
+
+    async compensate(input: PlaceOrderInput, context: WorkflowContext): Promise<void> {
+        const order = context.getStepResult<Order>('create-order');
+        if (order) {
+            await this.prisma.order.update({
+                where: { id: order.id },
+                data: { status: 'FAILED', failReason: 'Workflow compensation' },
+            });
+        }
+    }
+}
+```
+
+### Recovery Worker (Durable Execution)
+
+```typescript
+// Cron job: Quét workflow bị treo (server crash giữa chừng)
+@Cron('*/5 * * * *')
+async recoverStuckWorkflows(): Promise<void> {
+    const stuck = await this.prisma.workflowExecution.findMany({
+        where: {
+            status: 'RUNNING',
+            startedAt: { lt: subMinutes(new Date(), 30) },
+        },
+    });
+
+    for (const execution of stuck) {
+        this.logger.warn(`Recovering stuck workflow: ${execution.id} (${execution.workflowName})`);
+        await this.prisma.workflowExecution.update({
+            where: { id: execution.id },
+            data: { status: 'FAILED', error: 'Recovery: timed out after 30 minutes' },
+        });
+        // TODO: Auto-compensate based on currentStep and workflow definition
+    }
+}
+```
+
+### So sánh với Medusa Workflow Engine
+
+| Feature | Flash Sale Engine | Medusa Workflow |
+|---|---|---|
+| Step-based execution | ✅ | ✅ |
+| Automatic compensation | ✅ Reverse order | ✅ Reverse order |
+| Durable execution (DB) | ✅ WorkflowExecution | ✅ Built-in |
+| Retry per-step | ✅ Exponential backoff | ✅ |
+| Hooks (extensibility) | ✅ afterStep hooks | ✅ Workflow Hooks |
+| Fluent builder API | ✅ createWorkflow() | ✅ createWorkflow() |
+| Type-safe steps | ✅ Generics | ✅ |
+| Recovery worker | ✅ Cron-based | ✅ Built-in |
+
+### ❓ Câu hỏi phỏng vấn Phase 8.10
+
+**🔥 Q: "Saga pattern với Workflow Engine khác nhau thế nào?"**
+
+> Saga là PATTERN (choreography hoặc orchestration), Workflow Engine là FRAMEWORK implement orchestration saga. Workflow Engine thêm: durable execution (persist state), retry per-step, hooks cho extensibility, và recovery mechanism cho crash giữa chừng. Medusa.js, Temporal.io, AWS Step Functions đều là workflow engines.
+
+**🔥 Q: "Durable Execution là gì? Tại sao cần?"**
+
+> Workflow Engine persist state vào DB sau MỖI step. Nếu server crash giữa step 3/5, khi restart có thể resume từ step 4 hoặc compensate step 3, 2, 1. Không có durable execution thì crash = mất trạng thái = data inconsistency.
+
+**🔥 Q: "Workflow Hook dùng để làm gì?"**
+
+> Hook cho phép inject logic vào workflow có sẵn mà không sửa workflow code. VD: afterStep('create-order') gửi email, log audit. Hook failure không fail workflow (fire-and-forget). Giống middleware pattern của Express — composable và extensible.
+
+---
+
 # Phase 9: Payment & Webhooks
 
 ## HMAC Webhook Verification
@@ -2923,6 +3536,367 @@ getJwks(): JWKSResponse {
 **🔥 Q: "HS256 vs RS256?"**
 
 > HS256: shared secret → scale kém (N services = N nơi có secret). RS256: private key chỉ ở IAM, public key share qua JWKS → verify local, không round-trip.
+
+---
+
+## 16.5 Module Boundary & Link Pattern (Medusa-inspired)
+
+### Tại sao phải tách Module Boundary ngay trong Monolith?
+
+💡 **WHY:**
+
+```typescript
+// ❌ Hiện tại: OrderService import trực tiếp ProductService
+import { ProductService } from '../product/product.service';
+
+@Injectable()
+export class OrderService {
+    constructor(private productService: ProductService) {}
+    // → OrderModule PHẢI import ProductModule
+    // → Tách microservice? Phải sửa MỌI chỗ import + rewrite logic
+}
+
+// ✅ Module Contract: OrderService phụ thuộc Interface
+@Injectable()
+export class OrderService {
+    constructor(
+        @Inject(PRODUCT_MODULE) private productModule: IProductModuleContract,
+    ) {}
+    // → Monolith: IProductModuleContract = ProductModuleAdapter (in-process)
+    // → Microservice: IProductModuleContract = ProductGrpcClient (remote)
+    // → KHÔNG SỬA OrderService khi tách service!
+}
+```
+
+### Module Contract Interface
+
+```typescript
+// src/core/contracts/modules/product-module.contract.ts
+export const PRODUCT_MODULE = Symbol('PRODUCT_MODULE');
+
+export interface IProductModuleContract {
+    getProductById(id: string): Promise<ProductDTO | null>;
+    getProductsByIds(ids: string[]): Promise<ProductDTO[]>;
+    getSkuById(skuId: string): Promise<SkuDTO | null>;
+    getSkusByProductId(productId: string): Promise<SkuDTO[]>;
+    decrementStock(skuId: string, quantity: number): Promise<boolean>;
+    incrementStock(skuId: string, quantity: number): Promise<void>;
+}
+
+// DTO — KHÔNG expose Prisma model ra ngoài module!
+// DTO là "hợp đồng" giữa các module
+export interface ProductDTO {
+    id: string;
+    name: string;
+    slug: string;
+    shopId: string;
+    status: string;
+}
+
+export interface SkuDTO {
+    id: string;
+    productId: string;
+    sku: string;
+    price: string; // Decimal as string — safe serialization
+    stock: number;
+    attributes: Record<string, string>;
+}
+```
+
+```typescript
+// src/core/contracts/modules/order-module.contract.ts
+export const ORDER_MODULE = Symbol('ORDER_MODULE');
+
+export interface IOrderModuleContract {
+    getOrderById(id: string): Promise<OrderDTO | null>;
+    getOrdersByUserId(userId: string, cursor?: string, limit?: number): Promise<OrderDTO[]>;
+    createOrder(data: CreateOrderDTO): Promise<OrderDTO>;
+    updateOrderStatus(id: string, status: string): Promise<void>;
+}
+```
+
+```typescript
+// src/core/contracts/modules/iam-module.contract.ts
+export const IAM_MODULE = Symbol('IAM_MODULE');
+
+export interface IIAMModuleContract {
+    getUserById(id: string): Promise<UserDTO | null>;
+    validateToken(token: string): Promise<TokenPayload>;
+    checkPermission(userId: string, resource: string, action: string): Promise<boolean>;
+    getShopByOwnerId(userId: string): Promise<ShopDTO | null>;
+}
+```
+
+### In-Process Implementation (Monolith Adapter)
+
+```typescript
+// src/modules/product/product-module.adapter.ts
+// Wrap ProductService thành IProductModuleContract
+@Injectable()
+export class ProductModuleAdapter implements IProductModuleContract {
+    constructor(private readonly productService: ProductService) {}
+
+    async getProductById(id: string): Promise<ProductDTO | null> {
+        const product = await this.productService.findById(id);
+        return product ? this.toDTO(product) : null;
+    }
+
+    async getProductsByIds(ids: string[]): Promise<ProductDTO[]> {
+        const products = await this.productService.findByIds(ids);
+        return products.map(this.toDTO);
+    }
+
+    async decrementStock(skuId: string, quantity: number): Promise<boolean> {
+        return this.productService.decrementStock(skuId, quantity);
+    }
+
+    async incrementStock(skuId: string, quantity: number): Promise<void> {
+        await this.productService.incrementStock(skuId, quantity);
+    }
+
+    // Transform: Prisma Model → DTO (decoupling data format)
+    private toDTO(product: Product): ProductDTO {
+        return {
+            id: product.id,
+            name: product.name,
+            slug: product.slug,
+            shopId: product.shopId,
+            status: product.status,
+        };
+    }
+}
+```
+
+### gRPC Implementation (Microservice Adapter — Stage 3)
+
+```typescript
+// src/modules/product/product-grpc.client.ts
+// Cùng Interface, khác Implementation — swap không sửa code!
+@Injectable()
+export class ProductGrpcClient implements IProductModuleContract {
+    constructor(
+        @Inject('PRODUCT_GRPC') private readonly client: ClientGrpc,
+    ) {}
+
+    async getProductById(id: string): Promise<ProductDTO | null> {
+        const productService = this.client.getService<ProductGrpcService>('ProductService');
+        const response = await firstValueFrom(
+            productService.getProductById({ id }),
+        );
+        return response.product || null;
+    }
+
+    async decrementStock(skuId: string, quantity: number): Promise<boolean> {
+        const productService = this.client.getService<ProductGrpcService>('ProductService');
+        const response = await firstValueFrom(
+            productService.decrementStock({ skuId, quantity }),
+        );
+        return response.success;
+    }
+}
+```
+
+### Module Registration — Swap Pattern
+
+```typescript
+// src/modules/product/product.module.ts
+@Module({
+    providers: [
+        ProductService,
+        ProductRepository,
+        {
+            provide: PRODUCT_MODULE,
+            useClass: ProductModuleAdapter,  // ← Monolith: in-process
+            // useClass: ProductGrpcClient,  // ← Microservice: remote gRPC
+        },
+    ],
+    exports: [PRODUCT_MODULE], // Export Interface, KHÔNG export ProductService!
+})
+export class ProductModule {}
+```
+
+### DomainEventBus — Cross-module Communication
+
+```typescript
+// src/core/contracts/domain-event-bus.interface.ts
+export const DOMAIN_EVENT_BUS = Symbol('DOMAIN_EVENT_BUS');
+
+export interface IDomainEvent<T = unknown> {
+    eventName: string;
+    aggregateId: string;
+    payload: T;
+    timestamp: string;
+    correlationId?: string;
+}
+
+export interface IDomainEventBus {
+    emit<T>(event: IDomainEvent<T>): Promise<void>;
+    on<T>(eventName: string, handler: (event: IDomainEvent<T>) => Promise<void>): void;
+}
+
+// Monolith: In-process EventEmitter
+@Injectable()
+export class InProcessEventBus implements IDomainEventBus {
+    private emitter = new EventEmitter();
+
+    async emit<T>(event: IDomainEvent<T>): Promise<void> {
+        this.emitter.emit(event.eventName, event);
+    }
+
+    on<T>(eventName: string, handler: (event: IDomainEvent<T>) => Promise<void>): void {
+        this.emitter.on(eventName, handler);
+    }
+}
+
+// Microservice: RabbitMQ
+@Injectable()
+export class RabbitMqEventBus implements IDomainEventBus {
+    async emit<T>(event: IDomainEvent<T>): Promise<void> {
+        await this.channel.publish(
+            'domain-events',
+            event.eventName,
+            Buffer.from(JSON.stringify(event)),
+        );
+    }
+
+    on<T>(eventName: string, handler: (event: IDomainEvent<T>) => Promise<void>): void {
+        this.channel.consume(eventName, async (msg) => {
+            const event = JSON.parse(msg.content.toString());
+            await handler(event);
+            this.channel.ack(msg);
+        });
+    }
+}
+```
+
+### Usage in Business Code
+
+```typescript
+// OrderService — depend on contracts only
+@Injectable()
+export class OrderService {
+    constructor(
+        @Inject(PRODUCT_MODULE) private productModule: IProductModuleContract,
+        @Inject(DOMAIN_EVENT_BUS) private eventBus: IDomainEventBus,
+    ) {}
+
+    async createOrder(userId: string, items: CartItem[]): Promise<Order> {
+        // Gọi Product Module qua contract
+        // Monolith: in-process call (microseconds)
+        // Microservice: gRPC call (milliseconds)
+        // → OrderService KHÔNG BIẾT và KHÔNG CẦN BIẾT!
+        for (const item of items) {
+            const sku = await this.productModule.getSkuById(item.skuId);
+            if (!sku) throw new NotFoundException(`SKU ${item.skuId}`);
+
+            const reserved = await this.productModule.decrementStock(
+                item.skuId, item.quantity,
+            );
+            if (!reserved) throw new InsufficientStockException(item.skuId);
+        }
+
+        const order = await this.orderRepo.create({ userId, items });
+
+        // Publish domain event
+        // Monolith: EventEmitter (sync, in-process)
+        // Microservice: RabbitMQ (async, out-of-process)
+        await this.eventBus.emit({
+            eventName: 'order.placed',
+            aggregateId: order.id,
+            payload: { orderId: order.id, userId, items },
+            timestamp: new Date().toISOString(),
+        });
+
+        return order;
+    }
+}
+```
+
+### Link Tables — Cross-module Data Relationships
+
+```prisma
+// prisma/models/links.prisma
+// Link Tables thay thế cross-module FK trực tiếp
+// Khi tách DB: xóa Link Table, dùng API call thay thế
+
+model ProductOrderLink {
+    id        String  @id @default(uuid())
+    productId String  @map("product_id")
+    orderId   String  @map("order_id")
+    quantity  Int     @default(1)
+    price     Decimal @db.Decimal(19, 4) // Snapshot price at order time
+    @@unique([productId, orderId])
+    @@index([orderId])
+    @@map("product_order_links")
+}
+
+model UserShopLink {
+    id     String @id @default(uuid())
+    userId String @map("user_id")
+    shopId String @map("shop_id")
+    role   String @default("owner") // owner, staff, manager
+    @@unique([userId, shopId])
+    @@map("user_shop_links")
+}
+```
+
+### Lộ trình tách Microservice (Strangler Fig Pattern)
+
+```
+Phase 1 (Monolith — hiện tại):
+  IProductModuleContract → ProductModuleAdapter (in-process, Prisma query)
+  IDomainEventBus        → InProcessEventBus (EventEmitter, sync)
+  Data relationships     → Direct FK (join queries)
+
+Phase 2 (Tách IAM Service):
+  IIAMModuleContract     → IAMGrpcClient (gRPC call → IAM microservice)
+  IDomainEventBus        → RabbitMqEventBus (cho IAM events)
+  IAM data              → Separate database, gRPC API
+
+Phase 3 (Tách Product Service):
+  IProductModuleContract → ProductGrpcClient (gRPC call → Product microservice)
+  Link Tables           → API calls thay thế join queries
+  Product data          → Separate database
+
+→ OrderService KHÔNG SỬA GÌ CẢ!
+→ Chỉ swap provider registration trong Module
+→ Đây là Strangler Fig Pattern: decompose dần, không big-bang rewrite
+```
+
+### Module Dependency Graph
+
+```mermaid
+graph TD
+    A[OrderModule] -->|IProductModuleContract| B[ProductModule]
+    A -->|IPaymentModuleContract| C[PaymentModule]
+    B -->|IInventoryModuleContract| D[InventoryModule]
+    E[CartModule] -->|IProductModuleContract| B
+    F[FlashSaleModule] -->|IProductModuleContract| B
+    F -->|IOrderModuleContract| A
+
+    A -.->|DomainEvent| G((EventBus))
+    B -.->|DomainEvent| G
+    C -.->|DomainEvent| G
+
+    style A fill:#ff6b6b,color:#fff
+    style B fill:#4dabf7,color:#fff
+    style C fill:#51cf66,color:#fff
+    style G fill:#ffd43b,color:#333
+```
+
+### ❓ Câu hỏi phỏng vấn Phase 16.5
+
+**🔥 Q: "Làm sao chuẩn bị Monolith để tách Microservice mà không rewrite?"**
+
+> Module Contract Pattern: mỗi module expose Interface (IProductModuleContract), không expose implementation (ProductService). Cross-module communication qua DomainEventBus. Khi tách: swap in-process adapter → gRPC client tại provider registration. Business code không thay đổi. Đây là Strangler Fig Pattern.
+
+**🔥 Q: "Medusa.js Link Modules là gì?"**
+
+> Medusa dùng Link Modules để tạo quan hệ giữa 2 module tách rời (VD: Product ↔ Inventory). Thay vì FK trực tiếp (coupling DB), Link Table lưu mapping. Khi tách DB: xóa Link Table, thay bằng API call. Pattern này cho phép decompose dần, không cần big-bang rewrite.
+
+**🔥 Q: "DomainEventBus khác RabbitMQ Message Queue thế nào?"**
+
+> DomainEventBus là ABSTRACTION — có thể implement bằng EventEmitter (monolith) hoặc RabbitMQ (microservice). Business code gọi eventBus.emit() — không biết đang dùng gì. Message Queue (RabbitMQ) là IMPLEMENTATION cụ thể. Dependency Inversion: depend on abstraction, not implementation.
 
 ---
 

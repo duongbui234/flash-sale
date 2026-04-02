@@ -186,6 +186,37 @@
     limit_req_zone $binary_remote_addr zone=api:10m rate=100r/m;
     ```
 
+### 1.6 Infrastructure Abstraction Layer 🏗️ (Medusa-inspired)
+
+> Mọi Infrastructure service phải đứng sau Interface — tuân thủ **Dependency Inversion (D-SOLID)**.
+> Swap Redis ↔ Memcached, MinIO ↔ S3, RabbitMQ ↔ Kafka mà KHÔNG sửa business code.
+
+- [ ] **[TypeScript]** Tạo `ICacheService` interface: `get()`, `set()`, `del()`, `setex()`, `exists()`
+    - 💡 WHY: Business code không cần biết đang dùng Redis hay Memcached. Test dùng `InMemoryCacheService`
+- [ ] **[NestJS]** Implement `RedisCacheService` (adapter cho `ICacheService`)
+- [ ] **[NestJS — DI]** Register bằng Custom Provider: `{ provide: CACHE_SERVICE, useClass: RedisCacheService }`
+- [ ] **[TypeScript]** Tạo `IFileStorageService` interface: `getPresignedUploadUrl()`, `getPresignedDownloadUrl()`, `deleteObject()`, `statObject()`
+- [ ] **[NestJS]** Implement `MinioStorageService` (adapter cho `IFileStorageService`)
+- [ ] **[TypeScript]** Tạo `IQueueService` interface: `publish()`, `subscribe()`, `ack()`, `nack()`
+- [ ] **[NestJS]** Implement `RabbitMqQueueService` (adapter cho `IQueueService`)
+- [ ] **[TypeScript]** Tạo `ISearchService` interface: `index()`, `search()`, `delete()`, `bulkIndex()`
+- [ ] **[NestJS]** Implement `ElasticsearchSearchService` (adapter cho `ISearchService`)
+- [ ] **[NestJS]** Migrate existing `RedisService`, `FileService` → inject qua Interface tokens
+- [ ] **[TypeScript]** Folder structure:
+    ```
+    src/core/contracts/          ← Interfaces (KHÔNG phụ thuộc implementation)
+    ├── cache.interface.ts
+    ├── file-storage.interface.ts
+    ├── queue.interface.ts
+    └── search.interface.ts
+    src/core/infrastructure/     ← Implementations (phụ thuộc lib cụ thể)
+    ├── redis-cache.service.ts
+    ├── minio-storage.service.ts
+    ├── rabbitmq-queue.service.ts
+    └── elasticsearch-search.service.ts
+    ```
+- [ ] **[NestJS]** Tạo `InfrastructureModule` (Global) — register tất cả providers tập trung
+
 ---
 
 ## Phase 2: API Standards & Authentication
@@ -581,6 +612,61 @@
 - [ ] **[RabbitMQ]** `refCount → 0` → publish `file.garbage_collect`
 - [ ] **[RabbitMQ]** Worker → `minioClient.removeObject()` → xóa `FileObject` DB
 
+### 8.10 Workflow Engine ⭐ (Medusa-inspired Durable Execution)
+
+> Nâng cấp từ Saga thủ công (8.6) → reusable Workflow Engine với step-based execution,
+> automatic compensation, durable state persistence, và extensibility hooks.
+
+- [ ] **[TypeScript]** Tạo `IWorkflowStep<TInput, TOutput>` interface:
+    ```typescript
+    interface IWorkflowStep<TInput, TOutput> {
+        name: string;
+        execute(input: TInput, context: WorkflowContext): Promise<TOutput>;
+        compensate?(input: TInput, context: WorkflowContext): Promise<void>;
+    }
+    ```
+- [ ] **[TypeScript]** Tạo `WorkflowContext` class: chứa `correlationId`, `stepResults`, `metadata`
+- [ ] **[TypeScript]** Tạo `WorkflowBuilder` — fluent API:
+    ```typescript
+    const workflow = createWorkflow('place-order')
+        .addStep(validateOrderStep)
+        .addStep(reserveStockStep)     // có compensate: release stock
+        .addStep(createOrderStep)      // có compensate: mark FAILED
+        .addStep(chargePaymentStep)    // có compensate: refund
+        .build();
+    ```
+- [ ] **[NestJS]** Tạo `WorkflowEngine` service:
+    - Execute steps tuần tự, collect `stepResults` sau mỗi step
+    - Nếu step N fail → compensate N-1, N-2, ..., 1 (reverse order)
+    - Persist execution state vào DB sau mỗi step (Durable Execution)
+    - Retry per-step (1s → 2s → 4s) trước khi trigger compensation
+- [ ] **[Prisma]** Tạo model `WorkflowExecution`:
+    ```prisma
+    model WorkflowExecution {
+        id            String          @id @default(uuid())
+        workflowName  String          @map("workflow_name")
+        status        WorkflowStatus  @default(RUNNING)
+        currentStep   Int             @default(0) @map("current_step")
+        input         Json
+        stepResults   Json            @default("[]") @map("step_results")
+        error         String?
+        startedAt     DateTime        @default(now()) @map("started_at")
+        completedAt   DateTime?       @map("completed_at")
+        correlationId String?         @map("correlation_id")
+        @@index([status, startedAt])
+        @@map("workflow_executions")
+    }
+    ```
+- [ ] **[TypeScript]** Tạo `WorkflowHook` system — inject logic vào workflow có sẵn:
+    ```typescript
+    placeOrderWorkflow.hooks.afterStep('create-order', async (ctx) => {
+        await sendOrderConfirmationEmail(ctx.stepResults);
+    });
+    ```
+- [ ] **[NestJS]** Implement `PlaceOrderWorkflow` bằng engine (thay thế `OrderSagaService` thủ công)
+- [ ] **[NestJS — Cron]** Recovery worker: quét `WorkflowExecution` status=RUNNING quá 30 phút → resume hoặc compensate
+- [ ] **[NestJS]** Dashboard API: `GET /admin/workflows` — xem trạng thái tất cả workflow executions
+
 ---
 
 ## Phase 9: Payment Integration & Scheduled Tasks
@@ -806,6 +892,52 @@
 
 - [ ] **[RabbitMQ]** IAM publish: `seller.approved`, `user.banned`, `role.changed`
 - [ ] **[NestJS]** Event handlers trong từng service
+
+### 16.5 Module Boundary & Link Pattern 🔗 (Medusa-inspired)
+
+> Chuẩn bị cho Microservices bằng cách tách **Module Boundary** ngay trong Monolith.
+> Mỗi module giao tiếp qua **Contract Interface**, không import trực tiếp service lẫn nhau.
+
+- [ ] **[TypeScript]** Tạo `ModuleContract` interface cho mỗi bounded context:
+    ```typescript
+    // Product Module chỉ expose interface, không expose Prisma model
+    interface IProductModuleContract {
+        getProductById(id: string): Promise<ProductDTO>;
+        getSkusByProductId(productId: string): Promise<SkuDTO[]>;
+        decrementStock(skuId: string, qty: number): Promise<boolean>;
+    }
+    ```
+- [ ] **[TypeScript]** Tạo contracts cho: `IProductModule`, `IOrderModule`, `IIAMModule`, `IInventoryModule`, `IPaymentModule`
+- [ ] **[Prisma]** Tạo Link Tables thay thế cross-module FK trực tiếp:
+    ```prisma
+    // Thay vì Order có FK trực tiếp tới Product
+    // → Dùng Link Table, dễ tách DB sau này
+    model ProductOrderLink {
+        id        String @id @default(uuid())
+        productId String @map("product_id")
+        orderId   String @map("order_id")
+        @@unique([productId, orderId])
+        @@map("product_order_links")
+    }
+    ```
+- [ ] **[NestJS]** Tạo `DomainEventBus` service cho cross-module communication:
+    ```typescript
+    // Monolith: EventEmitter (in-process, sync)
+    // Microservices: RabbitMQ (out-of-process, async)
+    // Cùng interface, swap implementation!
+    interface IDomainEventBus {
+        emit<T>(event: string, payload: T): Promise<void>;
+        on<T>(event: string, handler: (payload: T) => Promise<void>): void;
+    }
+    ```
+- [ ] **[NestJS]** Implement `InProcessEventBus` (Monolith) + `RabbitMqEventBus` (Microservices)
+- [ ] **[NestJS]** Refactor cross-module imports:
+    - OrderModule không `import { ProductService }` trực tiếp
+    - Thay bằng `@Inject(PRODUCT_MODULE) productModule: IProductModuleContract`
+- [ ] **[TypeScript]** Tạo `ModuleRegistry` — track tất cả module contracts tại runtime
+    - 💡 WHY: Khi tách microservice, chỉ cần swap implementation từ in-process → gRPC client
+- [ ] **[NestJS]** Document module dependency graph (Mermaid diagram)
+- [ ] **[ADR]** `ADR-011`: Module Boundary Strategy — In-process vs gRPC vs Event-driven
 
 ---
 
