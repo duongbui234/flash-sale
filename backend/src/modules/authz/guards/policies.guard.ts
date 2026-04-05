@@ -1,7 +1,8 @@
 import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthzService } from '../authz.service';
-import { CHECK_POLICIES_KEY, PolicyRule } from '../decorators/check-policies.decorator';
+import { REQUIRE_PERMISSIONS_KEY } from '../decorators/check-policies.decorator';
+import type { AppPermission } from '@flash-sale/shared-types';
 import { Request } from 'express';
 
 @Injectable()
@@ -12,22 +13,20 @@ export class PoliciesGuard implements CanActivate {
     ) {}
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
-        const rules = this.reflector.getAllAndOverride<PolicyRule[]>(CHECK_POLICIES_KEY, [
+        const permissions = this.reflector.getAllAndOverride<AppPermission[]>(REQUIRE_PERMISSIONS_KEY, [
             context.getHandler(),
             context.getClass(),
         ]);
 
-        if (!rules || rules.length === 0) return true;
+        if (!permissions || permissions.length === 0) return true;
 
         const { user } = context.switchToHttp().getRequest<Request>();
         if (!user) throw new ForbiddenException('User not authenticated');
 
-        for (const rule of rules) {
-            const allowed = await this.authzService.enforce(user.role, rule.resource, rule.action);
+        for (const permission of permissions) {
+            const allowed = await this.authzService.enforcePermission(user.role, permission);
             if (!allowed) {
-                throw new ForbiddenException(
-                    `Permission denied: ${user.role} cannot ${rule.action} on ${rule.resource}`,
-                );
+                throw new ForbiddenException(`Permission denied: ${user.role} lacks '${permission}'`);
             }
         }
 
