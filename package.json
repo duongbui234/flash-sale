@@ -1,42 +1,43 @@
 {
-  "name": "flash-sale",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "build:shared": "npm run build --workspace=@flash-sale/shared-types",
-    "dev:backend": "npm run build:shared && npm run start:dev --workspace=backend",
-    "dev:frontend": "npm run build:shared && npm run dev --workspace=frontend",
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "prepare": "husky"
-  },
-  "workspaces": [
-    "packages/*",
-    "backend",
-    "frontend"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/duongbui234/flash-sale.git"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
-  "bugs": {
-    "url": "https://github.com/duongbui234/flash-sale/issues"
-  },
-  "homepage": "https://github.com/duongbui234/flash-sale#readme",
-  "devDependencies": {
-    "@commitlint/cli": "^20.5.0",
-    "@commitlint/config-conventional": "^20.5.0",
-    "husky": "^9.1.7",
-    "lint-staged": "^16.4.0"
-  },
-  "lint-staged": {
-    "backend/src/**/*.ts": [
-      "eslint --fix --config backend/eslint.config.mjs"
+    "name": "flash-sale",
+    "version": "1.0.0",
+    "description": "",
+    "main": "index.js",
+    "scripts": {
+        "build:shared": "npm run build --workspace=@flash-sale/shared-types",
+        "dev:backend": "npm run build:shared && npm run start:dev --workspace=backend",
+        "dev:frontend": "npm run build:shared && npm run dev --workspace=frontend",
+        "test": "echo \"Error: no test specified\" && exit 1",
+        "prepare": "husky"
+    },
+    "workspaces": [
+        "packages/*",
+        "backend",
+        "frontend"
     ],
-    "!backend/src/generated/**": []
-  }
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/duongbui234/flash-sale.git"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "type": "commonjs",
+    "bugs": {
+        "url": "https://github.com/duongbui234/flash-sale/issues"
+    },
+    "homepage": "https://github.com/duongbui234/flash-sale#readme",
+    "devDependencies": {
+        "@commitlint/cli": "^20.5.0",
+        "@commitlint/config-conventional": "^20.5.0",
+        "husky": "^9.1.7",
+        "lint-staged": "^16.4.0"
+    },
+    "lint-staged": {
+        "backend/src/**/*.ts": [
+            "eslint --fix --config backend/eslint.config.mjs"
+        ],
+        "!backend/src/generated/**": []
+    }
 }
+
