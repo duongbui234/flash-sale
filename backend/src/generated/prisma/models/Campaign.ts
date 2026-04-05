@@ -206,7 +206,7 @@ export type CampaignGroupByOutputType = {
   _max: CampaignMaxAggregateOutputType | null
 }
 
-type GetCampaignGroupByPayload<T extends CampaignGroupByArgs> = Prisma.PrismaPromise<
+export type GetCampaignGroupByPayload<T extends CampaignGroupByArgs> = Prisma.PrismaPromise<
   Array<
     Prisma.PickEnumerable<CampaignGroupByOutputType, T['by']> &
       {

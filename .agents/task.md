@@ -873,7 +873,7 @@
 
 - [ ] **[gRPC]** Protobuf cho IAM Service: `ValidateToken`, `CheckPermission`, `CheckOwnership`, `GetUserById`
 - [ ] **[NestJS — Hybrid]** `iam-service/`: serve REST (public) + gRPC (internal)
-
+grpc
 ### 16.2 JWT RS256 + Database per Service
 
 - [ ] **[JWT — RS256]** IAM sign bằng private key → services verify bằng public key

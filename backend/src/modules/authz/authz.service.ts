@@ -1,147 +1,226 @@
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
-import { newEnforcer, Enforcer } from 'casbin';
-import { join } from 'path';
 import { PrismaService } from '@core/database/prisma.service';
-import { CasbinPrismaAdapter } from '@core/authz/casbin-prisma.adapter';
+import { RedisService } from '@core/cache/redis.service';
+import { Role } from 'src/generated/prisma/enums';
 import {
+    PERMISSION_DEFS,
     ROLE_PERMISSIONS,
     ROLE_HIERARCHY,
-    PERMISSION_DEFS,
-    type PermissionDef,
+    type AppPermission,
 } from '@flash-sale/shared-types';
+
+const CACHE_PREFIX = 'perms';
+const CACHE_TTL = 60 * 60; // 1 hour
 
 @Injectable()
 export class AuthzService implements OnModuleInit {
-    private enforcer!: Enforcer;
     private readonly logger = new Logger(AuthzService.name);
 
-    constructor(private readonly prisma: PrismaService) {}
+    constructor(
+        private readonly prisma: PrismaService,
+        private readonly redis: RedisService,
+    ) {}
 
     async onModuleInit(): Promise<void> {
-        const adapter = new CasbinPrismaAdapter(this.prisma);
-        const modelPath = join(process.cwd(), 'src/config/casbin-model.conf');
-
-        this.enforcer = await newEnforcer(modelPath, adapter);
-        await this.enforcer.loadPolicy();
-        this.logger.log('Casbin enforcer initialized');
-
-        // Seed default policies (chỉ thêm nếu chưa có)
-        await this.seedDefaultPolicies();
+        await this.syncPermissions();
+        await this.seedRolePermissions();
+        this.logger.log('Authorization initialized (DB + Redis)');
     }
 
+    // ── Public API (Guard + Auth Service gọi) ──────────────
+
     /**
-     * Seed Casbin policies FROM shared-types PERMISSION_DEFS
-     * Source of truth: packages/shared-types/src/permissions.ts
+     * Check: does this role have this permission?
+     * O(1) Redis SISMEMBER — no DB query at enforce time
      */
-    private async seedDefaultPolicies(): Promise<void> {
-        const existingPolicies = await this.enforcer.getPolicy();
-        if (existingPolicies.length > 0) return; // Đã seed rồi
+    async enforcePermission(subject: string, permission: AppPermission): Promise<boolean> {
+        const redis = this.redis.getClient();
+        const cacheKey = `${CACHE_PREFIX}:${subject}`;
 
-        // ADMIN — full quyền (wildcard)
-        await this.enforcer.addPolicy('ADMIN', '/api/*', '.*');
+        // Check cache
+        const exists = await redis.sismember(cacheKey, permission);
+        if (exists === 1) return true;
 
-        // SELLER + USER — seed từ ROLE_PERMISSIONS
-        for (const [role, permDefs] of Object.entries(ROLE_PERMISSIONS)) {
-            if (permDefs === '__ALL__') continue; // ADMIN handled above
-
-            // Group policies by resource to merge actions: GET + POST → 'GET|POST'
-            const resourceActions = new Map<string, Set<string>>();
-
-            for (const def of permDefs as PermissionDef[]) {
-                for (const policy of def.policies) {
-                    const existing = resourceActions.get(policy.resource) || new Set<string>();
-                    existing.add(policy.action);
-                    resourceActions.set(policy.resource, existing);
-                }
-            }
-
-            // Convert to Casbin format: ['SELLER', '/api/v1/products', 'GET|POST']
-            const policies: string[][] = [];
-            for (const [resource, actions] of resourceActions) {
-                policies.push([role, resource, Array.from(actions).join('|')]);
-            }
-
-            if (policies.length > 0) {
-                await this.enforcer.addPolicies(policies);
-            }
-        }
-
-        // Role hierarchy
-        await this.enforcer.addGroupingPolicies(ROLE_HIERARCHY);
-
-        this.logger.log('Default policies seeded from shared-types');
+        // Cache miss — load from DB, might be new assignment
+        await this.cacheRolePermissions(subject);
+        return (await redis.sismember(cacheKey, permission)) === 1;
     }
 
     /**
-     * Convert Casbin policies → frontend-friendly permission strings
-     * Uses PERMISSION_DEFS reverse lookup instead of string parsing
+     * Get all permission keys for a role (including inherited via hierarchy)
      */
     async getPermissionsForRole(role: string): Promise<string[]> {
-        const policies = await this.enforcer.getImplicitPermissionsForUser(role);
-        const permissions = new Set<string>();
+        const redis = this.redis.getClient();
+        const cacheKey = `${CACHE_PREFIX}:${role}`;
 
-        for (const [, resource, actions] of policies) {
-            for (const action of actions.split('|')) {
-                const permission = this.reverseLookupPermission(
-                    resource,
-                    action.trim(),
-                );
-                if (permission) permissions.add(permission);
-            }
+        let perms = await redis.smembers(cacheKey);
+        if (perms.length === 0) {
+            await this.cacheRolePermissions(role);
+            perms = await redis.smembers(cacheKey);
         }
-
-        return Array.from(permissions);
+        return perms;
     }
 
     /**
-     * Reverse lookup: given (resource, action) find the permission key
-     * from PERMISSION_DEFS instead of manual string parsing
+     * Invalidate cache when admin changes role permissions
+     * Call this from Admin API after updating role_permissions table
      */
-    private reverseLookupPermission(
-        resource: string,
-        httpMethod: string,
-    ): string | null {
-        for (const moduleDefs of Object.values(PERMISSION_DEFS)) {
-            for (const def of Object.values(moduleDefs)) {
-                const permDef = def as PermissionDef;
-                if (!permDef.policies) continue;
+    async invalidateCache(role: string): Promise<void> {
+        const redis = this.redis.getClient();
+        await redis.del(`${CACHE_PREFIX}:${role}`);
 
-                for (const policy of permDef.policies) {
-                    if (policy.resource === resource && policy.action === httpMethod) {
-                        return permDef.key;
-                    }
+        // Also invalidate parent roles (hierarchy)
+        for (const [parent, child] of ROLE_HIERARCHY) {
+            if (child === role) {
+                await redis.del(`${CACHE_PREFIX}:${parent}`);
+            }
+        }
+        this.logger.log(`Cache invalidated for role: ${role}`);
+    }
+
+    // ── Seeding (onModuleInit) ─────────────────────────────
+
+    /**
+     * Sync PERMISSION_DEFS → DB permissions table
+     * Ensures every key in code exists in DB
+     */
+    private async syncPermissions(): Promise<void> {
+        const allKeys = this.collectAllKeys(PERMISSION_DEFS);
+
+        for (const key of allKeys) {
+            await this.prisma.permission.upsert({
+                where: { key },
+                create: { key },
+                update: {},
+            });
+        }
+
+        this.logger.log(`Permissions synced to DB (${allKeys.length} keys)`);
+    }
+
+    /**
+     * Seed ROLE_PERMISSIONS → DB role_permissions table (only if empty)
+     * Then cache all roles to Redis
+     */
+    private async seedRolePermissions(): Promise<void> {
+        const existingCount = await this.prisma.rolePermission.count();
+        if (existingCount > 0) {
+            // Already seeded — just warm cache
+            await this.warmCache();
+            return;
+        }
+
+        for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+            if (permissions === '__ALL__') {
+                // ADMIN gets all permissions
+                const allPerms = await this.prisma.permission.findMany();
+                const data = allPerms.map((p: { id: string }) => ({
+                    role: role as Role,
+                    permissionId: p.id,
+                }));
+                await this.prisma.rolePermission.createMany({ data });
+            } else {
+                const permRecords = await this.prisma.permission.findMany({
+                    where: { key: { in: [...permissions] } },
+                });
+                const data = permRecords.map((p: { id: string }) => ({
+                    role: role as Role,
+                    permissionId: p.id,
+                }));
+                await this.prisma.rolePermission.createMany({ data });
+            }
+        }
+
+        this.logger.log('Role permissions seeded to DB');
+        await this.warmCache();
+    }
+
+    // ── Cache helpers ──────────────────────────────────────
+
+    /**
+     * Load permissions for a specific role from DB → Redis Set
+     * Includes inherited permissions via ROLE_HIERARCHY
+     */
+    private async cacheRolePermissions(role: string): Promise<void> {
+        const redis = this.redis.getClient();
+        const cacheKey = `${CACHE_PREFIX}:${role}`;
+
+        // Direct permissions
+        const directPerms = await this.prisma.rolePermission.findMany({
+            where: { role: role as Role },
+            include: { permission: true },
+        });
+
+        const allKeys = new Set(directPerms.map((rp: { permission: { key: string } }) => rp.permission.key));
+
+        // Inherited permissions via hierarchy (e.g. ADMIN inherits SELLER → USER)
+        const childRoles = this.getInheritedRoles(role);
+        for (const childRole of childRoles) {
+            const childPerms = await this.prisma.rolePermission.findMany({
+                where: { role: childRole as Role },
+                include: { permission: true },
+            });
+            for (const rp of childPerms as { permission: { key: string } }[]) {
+                allKeys.add(rp.permission.key);
+            }
+        }
+
+        if (allKeys.size > 0) {
+            const keysArray = Array.from(allKeys);
+            await redis.del(cacheKey);
+            await redis.sadd(cacheKey, ...keysArray);
+            await redis.expire(cacheKey, CACHE_TTL);
+        }
+    }
+
+    /**
+     * Warm cache for all roles at startup
+     */
+    private async warmCache(): Promise<void> {
+        const roles = ['ADMIN', 'SELLER', 'USER'];
+        for (const role of roles) {
+            await this.cacheRolePermissions(role);
+        }
+        this.logger.log('Role permissions cached to Redis');
+    }
+
+    // ── Utilities ──────────────────────────────────────────
+
+    /**
+     * Get all child roles via ROLE_HIERARCHY
+     * ADMIN → [SELLER, USER], SELLER → [USER], USER → []
+     */
+    private getInheritedRoles(role: string): string[] {
+        const inherited: string[] = [];
+        const queue = [role];
+
+        while (queue.length > 0) {
+            const current = queue.shift()!;
+            for (const [parent, child] of ROLE_HIERARCHY) {
+                if (parent === current && !inherited.includes(child)) {
+                    inherited.push(child);
+                    queue.push(child);
                 }
             }
         }
 
-        // Wildcard admin fallback
-        if (resource.includes('*')) return null;
-
-        return null;
+        return inherited;
     }
 
-    async enforce(sub: string, obj: string, act: string): Promise<boolean> {
-        return this.enforcer.enforce(sub, obj, act);
-    }
-
-    async addPolicy(sub: string, obj: string, act: string): Promise<boolean> {
-        return this.enforcer.addPolicy(sub, obj, act);
-    }
-
-    async removePolicy(sub: string, obj: string, act: string): Promise<boolean> {
-        return this.enforcer.removePolicy(sub, obj, act);
-    }
-
-    async addRoleForUser(user: string, role: string): Promise<boolean> {
-        return this.enforcer.addRoleForUser(user, role);
-    }
-
-    async getRolesForUser(user: string): Promise<string[]> {
-        return this.enforcer.getRolesForUser(user);
-    }
-
-    async reloadPolicy(): Promise<void> {
-        await this.enforcer.loadPolicy();
-        this.logger.log('Casbin policies reloaded');
+    /**
+     * Recursively collect all permission keys from PERMISSION_DEFS
+     */
+    private collectAllKeys(obj: unknown): string[] {
+        const keys: string[] = [];
+        if (typeof obj === 'object' && obj !== null) {
+            for (const v of Object.values(obj)) {
+                if (typeof v === 'object' && v !== null && 'key' in v) {
+                    keys.push((v as { key: string }).key);
+                } else {
+                    keys.push(...this.collectAllKeys(v));
+                }
+            }
+        }
+        return keys;
     }
 }

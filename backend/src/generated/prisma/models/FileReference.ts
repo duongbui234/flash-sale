@@ -224,7 +224,7 @@ export type FileReferenceGroupByOutputType = {
   _max: FileReferenceMaxAggregateOutputType | null
 }
 
-type GetFileReferenceGroupByPayload<T extends FileReferenceGroupByArgs> = Prisma.PrismaPromise<
+export type GetFileReferenceGroupByPayload<T extends FileReferenceGroupByArgs> = Prisma.PrismaPromise<
   Array<
     Prisma.PickEnumerable<FileReferenceGroupByOutputType, T['by']> &
       {

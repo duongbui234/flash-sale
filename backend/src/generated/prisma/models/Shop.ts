@@ -224,7 +224,7 @@ export type ShopGroupByOutputType = {
   _max: ShopMaxAggregateOutputType | null
 }
 
-type GetShopGroupByPayload<T extends ShopGroupByArgs> = Prisma.PrismaPromise<
+export type GetShopGroupByPayload<T extends ShopGroupByArgs> = Prisma.PrismaPromise<
   Array<
     Prisma.PickEnumerable<ShopGroupByOutputType, T['by']> &
       {
