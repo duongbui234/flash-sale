@@ -55,11 +55,6 @@ export type Cart = Prisma.CartModel
  */
 export type CartItem = Prisma.CartItemModel
 /**
- * Model CasbinRule
- * 
- */
-export type CasbinRule = Prisma.CasbinRuleModel
-/**
  * Model Campaign
  * 
  */
@@ -94,6 +89,16 @@ export type Order = Prisma.OrderModel
  * 
  */
 export type OrderItem = Prisma.OrderItemModel
+/**
+ * Model Permission
+ * 
+ */
+export type Permission = Prisma.PermissionModel
+/**
+ * Model RolePermission
+ * 
+ */
+export type RolePermission = Prisma.RolePermissionModel
 /**
  * Model Product
  * 

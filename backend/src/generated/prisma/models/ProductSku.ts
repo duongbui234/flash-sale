@@ -217,7 +217,7 @@ export type ProductSkuGroupByOutputType = {
   _max: ProductSkuMaxAggregateOutputType | null
 }
 
-type GetProductSkuGroupByPayload<T extends ProductSkuGroupByArgs> = Prisma.PrismaPromise<
+export type GetProductSkuGroupByPayload<T extends ProductSkuGroupByArgs> = Prisma.PrismaPromise<
   Array<
     Prisma.PickEnumerable<ProductSkuGroupByOutputType, T['by']> &
       {

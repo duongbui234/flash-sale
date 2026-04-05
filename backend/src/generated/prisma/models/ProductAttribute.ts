@@ -185,7 +185,7 @@ export type ProductAttributeGroupByOutputType = {
   _max: ProductAttributeMaxAggregateOutputType | null
 }
 
-type GetProductAttributeGroupByPayload<T extends ProductAttributeGroupByArgs> = Prisma.PrismaPromise<
+export type GetProductAttributeGroupByPayload<T extends ProductAttributeGroupByArgs> = Prisma.PrismaPromise<
   Array<
     Prisma.PickEnumerable<ProductAttributeGroupByOutputType, T['by']> &
       {

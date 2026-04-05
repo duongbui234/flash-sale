@@ -260,7 +260,7 @@ export type FileObjectGroupByOutputType = {
   _max: FileObjectMaxAggregateOutputType | null
 }
 
-type GetFileObjectGroupByPayload<T extends FileObjectGroupByArgs> = Prisma.PrismaPromise<
+export type GetFileObjectGroupByPayload<T extends FileObjectGroupByArgs> = Prisma.PrismaPromise<
   Array<
     Prisma.PickEnumerable<FileObjectGroupByOutputType, T['by']> &
       {

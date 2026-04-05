@@ -54,7 +54,6 @@ export const ModelName = {
   AuditLog: 'AuditLog',
   Cart: 'Cart',
   CartItem: 'CartItem',
-  CasbinRule: 'CasbinRule',
   Campaign: 'Campaign',
   Coupon: 'Coupon',
   FileObject: 'FileObject',
@@ -62,6 +61,8 @@ export const ModelName = {
   Inventory: 'Inventory',
   Order: 'Order',
   OrderItem: 'OrderItem',
+  Permission: 'Permission',
+  RolePermission: 'RolePermission',
   Product: 'Product',
   ProductAttribute: 'ProductAttribute',
   AttributeValue: 'AttributeValue',
@@ -131,20 +132,6 @@ export const CartItemScalarFieldEnum = {
 } as const
 
 export type CartItemScalarFieldEnum = (typeof CartItemScalarFieldEnum)[keyof typeof CartItemScalarFieldEnum]
-
-
-export const CasbinRuleScalarFieldEnum = {
-  id: 'id',
-  ptype: 'ptype',
-  v0: 'v0',
-  v1: 'v1',
-  v2: 'v2',
-  v3: 'v3',
-  v4: 'v4',
-  v5: 'v5'
-} as const
-
-export type CasbinRuleScalarFieldEnum = (typeof CasbinRuleScalarFieldEnum)[keyof typeof CasbinRuleScalarFieldEnum]
 
 
 export const CampaignScalarFieldEnum = {
@@ -258,6 +245,26 @@ export const OrderItemScalarFieldEnum = {
 } as const
 
 export type OrderItemScalarFieldEnum = (typeof OrderItemScalarFieldEnum)[keyof typeof OrderItemScalarFieldEnum]
+
+
+export const PermissionScalarFieldEnum = {
+  id: 'id',
+  key: 'key',
+  description: 'description',
+  createdAt: 'createdAt'
+} as const
+
+export type PermissionScalarFieldEnum = (typeof PermissionScalarFieldEnum)[keyof typeof PermissionScalarFieldEnum]
+
+
+export const RolePermissionScalarFieldEnum = {
+  id: 'id',
+  role: 'role',
+  permissionId: 'permissionId',
+  createdAt: 'createdAt'
+} as const
+
+export type RolePermissionScalarFieldEnum = (typeof RolePermissionScalarFieldEnum)[keyof typeof RolePermissionScalarFieldEnum]
 
 
 export const ProductScalarFieldEnum = {

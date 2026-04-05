@@ -185,7 +185,7 @@ export type AttributeValueGroupByOutputType = {
   _max: AttributeValueMaxAggregateOutputType | null
 }
 
-type GetAttributeValueGroupByPayload<T extends AttributeValueGroupByArgs> = Prisma.PrismaPromise<
+export type GetAttributeValueGroupByPayload<T extends AttributeValueGroupByArgs> = Prisma.PrismaPromise<
   Array<
     Prisma.PickEnumerable<AttributeValueGroupByOutputType, T['by']> &
       {
