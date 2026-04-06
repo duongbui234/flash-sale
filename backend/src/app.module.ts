@@ -1,5 +1,5 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { WinstonModule } from 'nest-winston';
 
@@ -15,6 +15,7 @@ import { winstonConfig } from './core/logger/winston.config';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
+import { RateLimitGuard } from './common/guards/rate-limit.guard';
 
 // Config
 import { envValidationSchema } from './config/env.validation';
@@ -49,6 +50,7 @@ import appConfig from '@config/app.config';
     providers: [
         { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
         { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
+        { provide: APP_GUARD, useClass: RateLimitGuard },
     ],
 })
 export class AppModule implements NestModule {

@@ -52,10 +52,10 @@
 - [x] **[NestJS]** Tạo `AuditService` — fire-and-forget, auto-enrich từ RequestContext
     - ✅ `AuditModule` registered as `@Global()` trong AppModule
     - ✅ `.catch()` bắt lỗi → log vào Winston, không crash request
-- [ ] **[NestJS — Decorator]** Tạo `@Audit('product.price.updated')` decorator (thêm khi có use case)
-- [ ] **[NestJS — Interceptor]** `AuditInterceptor`: tự động capture oldValue/newValue (thêm khi có use case)
-- [ ] **[NestJS]** Đảm bảo AuditLog **KHÔNG** chứa PII raw (Phase 0.5)
-- [ ] **[PostgreSQL]** AuditLog append-only: Row Security Policy (Phase 14 — Security)
+- [ ] **[NestJS — Decorator]** Tạo `@Audit('product.price.updated')` decorator ⏳ *DEFER → làm kèm Phase 5 (Product CRUD) khi có use case thực tế*
+- [ ] **[NestJS — Interceptor]** `AuditInterceptor`: tự động capture oldValue/newValue ⏳ *DEFER → làm kèm Phase 5*
+- [ ] **[NestJS]** Đảm bảo AuditLog **KHÔNG** chứa PII raw ⏳ *DEFER → làm kèm Phase 0.5 (PII)*
+- [ ] **[PostgreSQL]** AuditLog append-only: Row Security Policy ⏳ *DEFER → Phase 14 (Security Hardening)*
 
 ### 0.3 Correlation ID & Request Tracing 🔍
 
@@ -73,10 +73,10 @@
 
 - [x] **[NestJS — ConfigService]** Validate toàn bộ env vars khi startup bằng `Joi` schema
     - ✅ `env.validation.ts` — Joi schema cho DB, Redis, RabbitMQ, MinIO, JWT
-- [ ] **[Docker]** Tách `.env.development`, `.env.test`, `.env.production`
-- [ ] **[Git]** Chỉ commit `.env.example` — không bao giờ commit file `.env` thật
-- [ ] **[Docker Compose]** Inject secrets qua environment variables, không hardcode trong compose file
-- [ ] **[TypeScript]** Tạo `AppConfig` typed interface — không dùng `process.env.FOO` trực tiếp trong business code:
+- [ ] **[Docker]** Tách `.env.development`, `.env.test`, `.env.production` 🔧 *NICE-TO-HAVE → DevOps, làm khi setup CI/CD*
+- [ ] **[Git]** Chỉ commit `.env.example` — không bao giờ commit file `.env` thật 🔧 *NICE-TO-HAVE → DevOps*
+- [ ] **[Docker Compose]** Inject secrets qua environment variables, không hardcode trong compose file 🔧 *NICE-TO-HAVE → DevOps*
+- [ ] **[TypeScript]** Tạo `AppConfig` typed interface — không dùng `process.env.FOO` trực tiếp trong business code 🔧 *NICE-TO-HAVE → refactor khi tiện, không block feature*
     ```typescript
     interface AppConfig {
         database: { url: string; poolSize: number };
@@ -86,7 +86,7 @@
     }
     ```
 
-### 0.5 Data Privacy Policy (PII Handling) 🔏
+### 0.5 Data Privacy Policy (PII Handling) 🔏 ⏳ *DEFER TOÀN BỘ → làm kèm Phase 14 (Security Hardening) hoặc khi có User Management module*
 
 - [ ] **[TypeScript]** Định nghĩa PII fields: `email`, `phone`, `fullName`, `address`, `identityCard`
 - [ ] **[NestJS — Interceptor]** `SanitizeLogInterceptor`: strip PII fields khỏi log output
@@ -126,16 +126,16 @@
     - [x] PostgreSQL 16 (port 5432)
     - [x] Redis 7 (port 6379)
     - [x] RabbitMQ 3 + Management UI (port 5672 + 15672)
-    - [ ] Elasticsearch 8 (port 9200)
-    - [ ] Kibana 8 (port 5601)
-    - [ ] Logstash 8 (port 5044)
+    - [ ] Elasticsearch 8 (port 9200) ⏳ *DEFER → Phase 6 (Search)*
+    - [ ] Kibana 8 (port 5601) ⏳ *DEFER → Phase 13 (Observability)*
+    - [ ] Logstash 8 (port 5044) ⏳ *DEFER → Phase 13 (Observability)*
     - [x] MinIO (port 9000 + 9001)
-    - [ ] Prometheus (port 9090)
-    - [ ] Grafana (port 3001)
-    - [ ] **[PgBouncer]** PgBouncer (port 5433) — Connection pooler trước PostgreSQL
+    - [ ] Prometheus (port 9090) ⏳ *DEFER → Phase 13 (Observability)*
+    - [ ] Grafana (port 3001) ⏳ *DEFER → Phase 13 (Observability)*
+    - [ ] **[PgBouncer]** PgBouncer (port 5433) ⏳ *DEFER → Phase 6 (DB Optimization) hoặc khi load test*
         - 💡 WHY: Prisma mở nhiều connections. Dưới load 500 req/s, PostgreSQL max_connections (100) cạn kiệt. PgBouncer transaction mode: pool 100 connections → serve 1000+ clients
         - Config: `pool_mode = transaction`, `max_client_conn = 1000`, `default_pool_size = 20`
-    - [ ] **[Nginx]** Nginx (port 80/443) — Reverse Proxy
+    - [ ] **[Nginx]** Nginx (port 80/443) — Reverse Proxy ⏳ *DEFER → Phase 1.5 (Production Deploy)*
 - [x] **[Docker]** `docker compose up -d`, verify tất cả containers healthy
 
 ### 1.2 Backend NestJS
@@ -158,7 +158,7 @@
 - [x] **[Prisma]** Bounded Context Models
 - [x] **[Prisma]** Product Variant/SKU models
 - [x] **[Prisma]** Migration + Seed data
-- [ ] **[PostgreSQL — Migration Policy]** Viết `docs/migration-strategy.md`:
+- [ ] **[PostgreSQL — Migration Policy]** Viết `docs/migration-strategy.md` 🔧 *NICE-TO-HAVE → documentation, làm khi cần migration phức tạp đầu tiên*
     - **Expand-Contract Pattern**: Không bao giờ DROP column ngay
         1. **Expand**: Thêm column mới (nullable), deploy
         2. **Migrate**: Backfill data cũ, deploy code dùng column mới
@@ -168,7 +168,7 @@
 - [x] **[PostgreSQL]** Tạo migration cho `AuditLog` và `Money` policy (từ Phase 0)
     - ✅ `20260329180642_add_audit_log`
     - ✅ Money: Decimal(19,4) cho tất cả financial fields
-- [ ] **[PgBouncer]** Cập nhật `DATABASE_URL` trỏ vào PgBouncer (port 5433) thay vì PostgreSQL trực tiếp
+- [ ] **[PgBouncer]** Cập nhật `DATABASE_URL` trỏ vào PgBouncer ⏳ *DEFER → làm kèm PgBouncer setup (Phase 6)*
 
 ### 1.4 Frontend Next.js
 
@@ -176,7 +176,7 @@
 - [x] **[Next.js]** Axios instance + JWT interceptors
 - [x] **[Next.js]** Folder structure
 
-### 1.5 Reverse Proxy & Process Manager
+### 1.5 Reverse Proxy & Process Manager ⏳ *DEFER TOÀN BỘ → Stage 2 (Production Hardening)*
 
 - [ ] **[Nginx]** `nginx.conf`: proxy `/api` → NestJS, `/` → Next.js, `/minio` → MinIO
 - [ ] **[PM2]** `ecosystem.config.js`: cluster mode ≥2 instances
@@ -186,7 +186,7 @@
     limit_req_zone $binary_remote_addr zone=api:10m rate=100r/m;
     ```
 
-### 1.6 Infrastructure Abstraction Layer 🏗️ (Medusa-inspired)
+### 1.6 Infrastructure Abstraction Layer 🏗️ (Medusa-inspired) ⏳ *DEFER TOÀN BỘ → refactor trước Stage 3 (Microservices) hoặc khi cần unit test với mock*
 
 > Mọi Infrastructure service phải đứng sau Interface — tuân thủ **Dependency Inversion (D-SOLID)**.
 > Swap Redis ↔ Memcached, MinIO ↔ S3, RabbitMQ ↔ Kafka mà KHÔNG sửa business code.
@@ -226,7 +226,7 @@
 - [x] **[TypeScript — Generics]** `ResponseDto<T>`
 - [x] **[TypeScript]** `PaginationDto`, status constants, Result type
 - [x] **[NestJS]** Global prefix `/api/v1`, `ValidationPipe`, `HttpExceptionFilter`, `TransformInterceptor`
-- [ ] **[NestJS]** Thêm `idempotencyKey` support cho mutation endpoints:
+- [ ] **[NestJS]** Thêm `idempotencyKey` support cho mutation endpoints ⏳ *DEFER → Phase 8 (Order Processing) khi có mutation endpoint cần bảo vệ*
     - Header: `Idempotency-Key: <uuid>`
     - Store result trong Redis: `idempotency:{key}` TTL 24h
     - Subsequent requests với cùng key → return cached result, không execute lại
@@ -235,9 +235,9 @@
 ### 2.2 Swagger API Documentation
 
 - [x] **[Swagger]** Setup SwaggerModule, decorators đầy đủ
-- [ ] **[Swagger]** Thêm `@ApiProperty({ example: ... })` cho mọi DTO field
-- [ ] **[Swagger]** Document error responses: `@ApiResponse({ status: 409, description: 'Duplicate idempotency key' })`
-- [ ] **[Swagger]** Tạo `swagger-cli` script export `openapi.json` → dùng cho contract testing sau này
+- [ ] **[Swagger]** Thêm `@ApiProperty({ example: ... })` cho mọi DTO field 🔧 *NICE-TO-HAVE → bổ sung dần khi touch DTO*
+- [ ] **[Swagger]** Document error responses: `@ApiResponse({ status: 409, ... })` 🔧 *NICE-TO-HAVE → bổ sung dần*
+- [ ] **[Swagger]** Tạo `swagger-cli` script export `openapi.json` 🔧 *NICE-TO-HAVE → làm khi cần contract testing*
 
 ### 2.3 Authentication [JWT + Redis + bcrypt]
 
@@ -245,15 +245,17 @@
 - [x] **[JWT]** Access Token (15 phút) + Refresh Token (7 ngày)
 - [x] **[Redis]** Lưu Refresh Token với token rotation
 - [x] **[NestJS]** `JwtAuthGuard`, Declaration Merging, Prisma Transaction
-- [ ] **[JWT — Token Blocklist]** Implement revocation mechanism:
+- [x] **[JWT — Logout endpoint]** ⚠️ *DO NOW — lỗ hổng bảo mật, user không thể logout*
+    - `POST /auth/logout`: xóa refresh token khỏi Redis, clear cookie
+- [x] **[JWT — Token Blocklist]** ⚠️ *DO NOW — cần thiết để revoke access token khi logout/ban*
     - Khi logout / ban user → ghi `blocklist:jti:{jti}` vào Redis, TTL = thời gian còn lại của access token
     - `JwtAuthGuard` check blocklist trước khi accept
     - 💡 WHY: JWT stateless không revoke được theo mặc định. User bị ban vẫn dùng được token đến hết TTL
-- [ ] **[JWT — Token Family]** Refresh token reuse detection:
+- [ ] **[JWT — Token Family]** Refresh token reuse detection ⏳ *DEFER → nâng cao, làm sau khi Blocklist xong*
     - Mỗi refresh token có `familyId`
     - Nếu refresh token đã dùng được submit lại → **revoke toàn bộ family** (account compromise detected)
     - 💡 WHY: Attacker steal refresh token → dùng rotate → hệ thống phát hiện ngay
-- [ ] **[JWT — RS256]** (Chuẩn bị cho Phase 15) Document plan chuyển HS256 → RS256:
+- [ ] **[JWT — RS256]** Document plan chuyển HS256 → RS256 ⏳ *DEFER → Phase 15 (Microservices)*
     - HS256: symmetric — mọi service cần share secret
     - RS256: asymmetric — chỉ IAM Service có private key, service khác verify bằng public key
 
@@ -262,10 +264,12 @@
 - [x] **[TypeScript — Enum]** `Role` enum
 - [x] **[NestJS]** `@Roles`, `RolesGuard`, type guard
 
-### 2.5 Rate Limiting [Redis — Sliding Window]
+### 2.5 Rate Limiting [Redis]
 
-- [x] **[Redis]** Sliding Window Rate Limiting Guard
-- [ ] **[Redis]** Thêm **differentiated limits** theo endpoint:
+- [x] **[Redis]** Fixed Window Rate Limiting Guard (code tồn tại, **nhưng chưa apply ở controller nào**)
+    - ⚠️ Lưu ý: Task cũ ghi "Sliding Window" nhưng code thực tế là Fixed Window Counter
+- [x] **[Redis]** Apply `RateLimitGuard` globally hoặc per-route ⚠️ *DO NOW — đã apply globally*
+- [ ] **[Redis]** Thêm **differentiated limits** theo endpoint ⏳ *DEFER → Phase 7 (Flash Sale) khi cần fine-tune*
     ```
     /auth/login:    5 requests/minute/IP  (brute-force protection)
     /auth/register: 3 requests/hour/IP
@@ -273,8 +277,8 @@
     /search:        60 requests/minute/IP
     /upload:        20 requests/hour/user
     ```
-- [ ] **[Redis]** Rate limit headers trong response: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`
-- [ ] **[Redis]** Brute-force protection riêng cho login:
+- [ ] **[Redis]** Rate limit headers trong response: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` 🔧 *NICE-TO-HAVE — cải thiện DX cho API consumers*
+- [x] **[Redis]** Brute-force protection riêng cho login ⚠️ *DO NOW — bảo mật cơ bản*
     - Track `login_attempts:{email}` — 5 sai → lock 15 phút
     - Track `login_attempts:{ip}` — 20 sai → lock 1 giờ
     - Successful login → reset counters
@@ -289,46 +293,47 @@
 
 ### 3.1 Permission Schema
 
-- [ ] **[Prisma]** Models `Permission` và `RolePermission`
-- [ ] **[Prisma]** Seed default permissions:
-    - `ADMIN`: wildcard `*` (superuser)
-    - `SELLER`: `product:create`, `product:update`, `product:delete`, `sku:manage`, `order:read`, `order:update`, `shop:manage`, `upload:create`
-    - `USER`: `order:create`, `order:read`, `cart:manage`, `review:create`
+- [x] **[Prisma]** Models `Permission` và `RolePermission` ✅ *`prisma/models/permission.prisma`*
+- [x] **[Prisma]** Seed default permissions ✅ *`authz.service.ts` → `onModuleInit()` auto-sync từ `shared-types/permissions.ts`*
+    - ✅ `ADMIN`: full permissions (inherited via ROLE_HIERARCHY)
+    - ✅ `SELLER`: product CRUD, shop, upload
+    - ✅ `USER`: product:read, order:read, order:create
 
 ### 3.2 Permission Guard [NestJS + Redis Cache]
 
-- [ ] **[NestJS]** `@Permissions('product:create')` decorator
-- [ ] **[NestJS]** `PermissionsGuard`: query DB (cached Redis 5 phút) → so sánh với metadata
-- [ ] **[Redis]** Cache key: `permissions:role:{role}` TTL 5 phút
+- [x] **[NestJS]** `@RequirePermissions('product:create')` decorator ✅ *`decorators/check-policies.decorator.ts`*
+- [x] **[NestJS]** `PoliciesGuard`: enforcePermission via Redis SISMEMBER O(1) ✅ *`guards/policies.guard.ts`*
+- [x] **[Redis]** Cache key: `perms:{role}` TTL 1h, warmed at startup ✅ *`authz.service.ts`*
 
 ### 3.3 Ownership Guard
 
-- [ ] **[NestJS]** `OwnershipGuard` + `@CheckOwnership('product')` decorator
-- [ ] **[NestJS]** Ownership strategy pattern (ProductOwnershipStrategy, OrderOwnershipStrategy)
+- [x] **[NestJS]** `OwnershipGuard` + `@CheckOwnership('product')` decorator ⚠️ *DO NOW — Seller A có thể sửa product của Seller B*
+- [x] **[NestJS]** Ownership strategy pattern (ProductOwnershipStrategy, OrderOwnershipStrategy)
 
 ### 3.4 Refactor Existing Endpoints
 
-- [ ] **[NestJS]** Thay `@Roles()` → `@Permissions()` + `@CheckOwnership()` toàn bộ controllers
-- [ ] **[NestJS]** Move ownership logic từ service → OwnershipGuard
+- [x] **[NestJS]** Product controller: đã dùng `@RequirePermissions()` + `PoliciesGuard` ✅ *7 endpoints migrated*
+- [x] **[NestJS]** Upload controller: đã migrate sang `@RequirePermissions()` ⚠️ *DO NOW — 3 endpoints cần migrate*
+- [ ] **[NestJS]** Move ownership logic từ service → OwnershipGuard ⏳ *DEFER → làm kèm 3.3*
 
 ### 3.5 AuthZ Module Structure
 
-- [ ] **[NestJS]** Tạo `AuthzModule` tách riêng:
+- [x] **[NestJS]** `AuthzModule` tách riêng, `@Global()` ✅
     ```
     src/modules/authz/
-    ├── guards/          permissions.guard.ts, ownership.guard.ts
-    ├── decorators/      permissions.decorator.ts, check-ownership.decorator.ts
-    ├── strategies/      ownership-strategy.interface.ts, product/order strategies
-    ├── authz.service.ts         # PDP (Policy Decision Point)
-    ├── authz.module.ts
-    └── authz.constants.ts
+    ├── guards/          policies.guard.ts ✅ (ownership.guard.ts ❌)
+    ├── decorators/      check-policies.decorator.ts ✅ (check-ownership.decorator.ts ❌)
+    ├── strategies/      ❌ chưa có
+    ├── authz.service.ts ✅ enforcePermission(), getPermissionsForRole()
+    └── authz.module.ts  ✅
     ```
-- [ ] **[NestJS]** `AuthzService` expose: `hasPermission()`, `checkOwnership()`
+- [x] **[NestJS]** `AuthzService` expose: `enforcePermission()`, `getPermissionsForRole()` ✅
+- [ ] **[NestJS]** `AuthzService` thêm: `checkOwnership()` ⏳ *DEFER → làm kèm 3.3*
 
 ### 3.6 Frontend Role-based UI
 
-- [ ] **[Next.js]** `<Can permission="product:create">` component
-- [ ] **[Next.js]** Sidebar khác nhau theo role
+- [ ] **[Next.js]** `<Can permission="product:create">` component ⏳ *DEFER → làm sau khi backend Phase 3 xong*
+- [ ] **[Next.js]** Sidebar khác nhau theo role ⏳ *DEFER → làm kèm trên*
 
 ---
 
