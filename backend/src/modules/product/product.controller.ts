@@ -10,6 +10,8 @@ import { UpdateSkuDto } from './dto/update-sku.dto';
 import type { Request } from 'express';
 import { PoliciesGuard } from '@modules/authz/guards/policies.guard';
 import { RequirePermissions } from '@modules/authz/decorators/check-policies.decorator';
+import { OwnershipGuard } from '@modules/authz/guards/ownership.guard';
+import { CheckOwnership } from '@modules/authz/decorators/check-ownership.decorator';
 
 @ApiTags('Product')
 @Controller('products')
@@ -46,8 +48,9 @@ export class ProductController {
     }
 
     @Patch(':id')
-    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:update')
+    @CheckOwnership('product')
     @ApiOperation({ summary: 'Cập nhật thông tin sản phẩm' })
     @ResponseMessage('Cập nhật thông tin sản phẩm thành công')
     @ApiBearerAuth()
@@ -59,8 +62,9 @@ export class ProductController {
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:delete')
+    @CheckOwnership('product')
     @ApiOperation({ summary: 'Xóa sản phẩm' })
     @ResponseMessage('Xóa sản phẩm thành công')
     @ApiBearerAuth()
@@ -72,8 +76,9 @@ export class ProductController {
     }
 
     @Patch(':id/restore')
-    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:update')
+    @CheckOwnership('product')
     @ApiOperation({ summary: 'Khôi phục sản phẩm' })
     @ResponseMessage('Khôi phục sản phẩm thành công')
     @ApiBearerAuth()
@@ -85,16 +90,18 @@ export class ProductController {
     }
 
     @Patch(':id/skus/:skuId')
-    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:update')
+    @CheckOwnership('product')
     @ApiOperation({ summary: 'Cập nhật SKU' })
     async updateSku(@Param('id') productId: string, @Param('skuId') skuId: string, @Body() dto: UpdateSkuDto) {
         return this.productService.updateSku(productId, skuId, dto);
     }
 
     @Post(':id/attributes')
-    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:manage-sub')
+    @CheckOwnership('product')
     @ApiOperation({ summary: 'Thêm thuộc tính cho sản phẩm' })
     @ResponseMessage('Thêm thuộc tính thành công')
     async addAttribute(@Param('id') id: string, @Body() dto: CreateAttributeDto) {
@@ -102,8 +109,9 @@ export class ProductController {
     }
 
     @Post(':id/skus')
-    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:manage-sub')
+    @CheckOwnership('product')
     @ApiOperation({ summary: 'Thêm SKU mới cho sản phẩm' })
     @ResponseMessage('Thêm SKU thành công')
     async addSku(@Param('id') id: string, @Body() dto: CreateSkuDto) {

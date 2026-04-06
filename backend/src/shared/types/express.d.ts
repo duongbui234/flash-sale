@@ -3,6 +3,9 @@ declare namespace Express {
         user?: {
             id: string;
             role: string;
+            jti?: string;
+            sid?: string;
+            exp?: number;
         };
     }
 }

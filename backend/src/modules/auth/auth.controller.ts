@@ -1,4 +1,4 @@
-import { Body, Controller, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Post, Req, Res, UnauthorizedException, UseGuards, Ip } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
@@ -6,6 +6,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
 import type { Request, Response } from 'express';
+import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 
 @ApiTags('Authentication')
 @Controller('auth')
@@ -39,8 +40,8 @@ export class AuthController {
     @ResponseMessage('Đăng nhập thành công')
     @ApiResponse({ status: 200, description: 'Đăng nhập thành công' })
     @ApiResponse({ status: 401, description: 'Email hoặc mật khẩu không chính xác' })
-    async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
-        const { accessToken, refreshToken, permissions } = await this.authServ.login(dto);
+    async login(@Body() dto: LoginDto, @Ip() ip: string, @Res({ passthrough: true }) res: Response) {
+        const { accessToken, refreshToken, permissions } = await this.authServ.login(dto, ip);
         this.setRefreshTokenCookie(res, refreshToken);
         return { accessToken, permissions };
     }
@@ -58,5 +59,28 @@ export class AuthController {
         const tokens = await this.authServ.refreshTokens(refreshToken);
         this.setRefreshTokenCookie(res, tokens.refreshToken);
         return { accessToken: tokens.accessToken, permissions: tokens.permissions };
+    }
+
+    @Post('logout')
+    @UseGuards(JwtAuthGuard)
+    @ApiOperation({ summary: 'Đăng xuất tài khoản' })
+    @ResponseMessage('Đăng xuất thành công')
+    @ApiBearerAuth()
+    @ApiResponse({ status: 200, description: 'Đăng xuất thành công' })
+    async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+        const user = req.user as any; 
+        
+        // Gọi service để xóa refresh token và đưa access token (sid) vào blocklist
+        await this.authServ.logout(user.id, user.sid, user.exp);
+        
+        // Clear cookie ở frontend
+        res.clearCookie('refreshToken', {
+            path: '/api/v1/auth/refresh',
+            httpOnly: true,
+            secure: false, // true khi deploy HTTPS
+            sameSite: 'lax',
+        });
+        
+        return;
     }
 }
