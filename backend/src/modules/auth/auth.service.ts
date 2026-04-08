@@ -146,13 +146,11 @@ export class AuthService {
     }
 
     private async generateTokens(user_id: string, role: string, existingSid?: string) {
-        const jti = require('crypto').randomUUID(); 
         const sid = existingSid || require('crypto').randomUUID();
 
         const payload = {
             sub: user_id,
             role,
-            jti,
             sid
         };
         const accessToken = this.jwtServ.sign(payload, { expiresIn: '15m' });
