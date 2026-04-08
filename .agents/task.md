@@ -314,26 +314,26 @@
 
 - [x] **[NestJS]** Product controller: đã dùng `@RequirePermissions()` + `PoliciesGuard` ✅ *7 endpoints migrated*
 - [x] **[NestJS]** Upload controller: đã migrate sang `@RequirePermissions()` ⚠️ *DO NOW — 3 endpoints cần migrate*
-- [ ] **[NestJS]** Move ownership logic từ service → OwnershipGuard ⏳ *DEFER → làm kèm 3.3*
+- [x] **[NestJS]** Move ownership logic từ service → OwnershipGuard ✅ *Đã gỡ bỏ check cứng, uỷ quyền hoàn toàn cho Strategy*
 
 ### 3.5 AuthZ Module Structure
 
 - [x] **[NestJS]** `AuthzModule` tách riêng, `@Global()` ✅
     ```
     src/modules/authz/
-    ├── guards/          policies.guard.ts ✅ (ownership.guard.ts ❌)
-    ├── decorators/      check-policies.decorator.ts ✅ (check-ownership.decorator.ts ❌)
-    ├── strategies/      ❌ chưa có
+    ├── guards/          policies.guard.ts ✅, ownership.guard.ts ✅
+    ├── decorators/      check-policies.decorator.ts ✅, check-ownership.decorator.ts ✅
+    ├── strategies/      ownership.strategy.ts ✅, product-ownership.strategy.ts ✅
     ├── authz.service.ts ✅ enforcePermission(), getPermissionsForRole()
     └── authz.module.ts  ✅
     ```
 - [x] **[NestJS]** `AuthzService` expose: `enforcePermission()`, `getPermissionsForRole()` ✅
-- [ ] **[NestJS]** `AuthzService` thêm: `checkOwnership()` ⏳ *DEFER → làm kèm 3.3*
+- [x] **[NestJS]** `AuthzService` thêm: `checkOwnership()` ✅ *Đã tối ưu bằng Design Pattern: uỷ quyền cho OwnershipStrategy tiêm Prisma Service trực tiếp thay vì nhét chung vào AuthzService.*
 
 ### 3.6 Frontend Role-based UI
 
-- [ ] **[Next.js]** `<Can permission="product:create">` component ⏳ *DEFER → làm sau khi backend Phase 3 xong*
-- [ ] **[Next.js]** Sidebar khác nhau theo role ⏳ *DEFER → làm kèm trên*
+- [x] **[Next.js]** `<Can permission="product:create">` component ✅ *Đã làm qua Authorized.tsx*
+- [x] **[Next.js]** Sidebar khác nhau theo role ✅ *Đã làm DashboardSidebar.tsx*
 
 ---
 
