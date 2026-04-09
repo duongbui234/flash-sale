@@ -2,12 +2,7 @@ import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import { PrismaService } from '@core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
 import { Role } from 'src/generated/prisma/enums';
-import {
-    PERMISSION_DEFS,
-    ROLE_PERMISSIONS,
-    ROLE_HIERARCHY,
-    type AppPermission,
-} from '@flash-sale/shared-types';
+import { PERMISSION_DEFS, ROLE_PERMISSIONS, ROLE_HIERARCHY, type AppPermission } from '@flash-sale/shared-types';
 
 const CACHE_PREFIX = 'perms';
 const CACHE_TTL = 60 * 60; // 1 hour
@@ -23,7 +18,7 @@ export class AuthzService implements OnModuleInit {
 
     async onModuleInit(): Promise<void> {
         await this.syncPermissions();
-        await this.seedRolePermissions();
+        await this.syncAllRolePermissions();
         this.logger.log('Authorization initialized (DB + Redis)');
     }
 
@@ -33,16 +28,16 @@ export class AuthzService implements OnModuleInit {
      * Check: does this role have this permission?
      * O(1) Redis SISMEMBER — no DB query at enforce time
      */
-    async enforcePermission(subject: string, permission: AppPermission): Promise<boolean> {
+    async enforcePermission(role: string, permission: AppPermission): Promise<boolean> {
         const redis = this.redis.getClient();
-        const cacheKey = `${CACHE_PREFIX}:${subject}`;
+        const cacheKey = `${CACHE_PREFIX}:${role}`;
 
         // Check cache
         const exists = await redis.sismember(cacheKey, permission);
         if (exists === 1) return true;
 
         // Cache miss — load from DB, might be new assignment
-        await this.cacheRolePermissions(subject);
+        await this.cacheRolePermissions(role);
         return (await redis.sismember(cacheKey, permission)) === 1;
     }
 
@@ -78,7 +73,7 @@ export class AuthzService implements OnModuleInit {
         this.logger.log(`Cache invalidated for role: ${role}`);
     }
 
-    // ── Seeding (onModuleInit) ─────────────────────────────
+    // ── Sync (onModuleInit) ───────────────────────────────
 
     /**
      * Sync PERMISSION_DEFS → DB permissions table
@@ -99,39 +94,72 @@ export class AuthzService implements OnModuleInit {
     }
 
     /**
-     * Seed ROLE_PERMISSIONS → DB role_permissions table (only if empty)
-     * Then cache all roles to Redis
+     * Diff-Sync: ROLE_PERMISSIONS (code) vs role_permissions (DB)
+     *
+     * Terraform-style reconciliation:
+     *   Desired State (code) ←→ Current State (DB)
+     *   Missing in DB → INSERT
+     *
+     * WHY not "seed once + skip"?
+     *   - Khi dev thêm resource mới (VD: SELLER_APPLICATION), tất cả roles
+     *     cần được gán quyền mới mà không cần xóa DB seed lại.
+     *   - Khi thay đổi ROLE_PERMISSIONS (thêm quyền cho USER/SELLER),
+     *     DB tự sync mà không cần migration thủ công.
+     *
+     * TODO: [🚀 STAGE 2 - PRODUCTION HARDENING]
+     * Chỗ này KHẮC CỐT GHI TÂM phải wrap lại bằng Redis Lock (Distributed Lock) hoặc đẩy
+     * thành k8s initContainer / Prisma migration. Tới lúc chạy PM2 Cluster hoặc Multi-Pods
+     * 10 con instance boot lên cùng lúc đâm đầu vào hàm này là banh connection DB đấy!
      */
-    private async seedRolePermissions(): Promise<void> {
-        const existingCount = await this.prisma.rolePermission.count();
-        if (existingCount > 0) {
-            // Already seeded — just warm cache
-            await this.warmCache();
-            return;
-        }
+    private async syncAllRolePermissions(): Promise<void> {
+        // Build a lookup: permission key → permission ID
+        const allDbPerms = await this.prisma.permission.findMany();
+        const keyToId = new Map(allDbPerms.map((p: { key: string; id: string }) => [p.key, p.id]));
+
+        let totalInserted = 0;
 
         for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+            // Desired permission keys for this role
+            let desiredKeys: string[];
             if (permissions === '__ALL__') {
-                // ADMIN gets all permissions
-                const allPerms = await this.prisma.permission.findMany();
-                const data = allPerms.map((p: { id: string }) => ({
-                    role: role as Role,
-                    permissionId: p.id,
-                }));
-                await this.prisma.rolePermission.createMany({ data });
+                desiredKeys = allDbPerms.map((p: { key: string }) => p.key);
             } else {
-                const permRecords = await this.prisma.permission.findMany({
-                    where: { key: { in: [...permissions] } },
+                desiredKeys = [...permissions];
+            }
+
+            // Current permission IDs in DB for this role
+            const currentDbEntries = await this.prisma.rolePermission.findMany({
+                where: { role: role as Role },
+            });
+            const currentPermIds = new Set(currentDbEntries.map((rp: { permissionId: string }) => rp.permissionId));
+
+            // Diff: find missing
+            const toInsert = desiredKeys
+                .map((key) => keyToId.get(key))
+                .filter((id): id is string => id !== undefined && !currentPermIds.has(id));
+
+            if (toInsert.length > 0) {
+                await this.prisma.rolePermission.createMany({
+                    data: toInsert.map((permissionId) => ({
+                        role: role as Role,
+                        permissionId,
+                    })),
+                    skipDuplicates: true,
                 });
-                const data = permRecords.map((p: { id: string }) => ({
-                    role: role as Role,
-                    permissionId: p.id,
-                }));
-                await this.prisma.rolePermission.createMany({ data });
+                totalInserted += toInsert.length;
+
+                const insertedKeys = toInsert
+                    .map((id) => allDbPerms.find((p: { id: string; key: string }) => p.id === id))
+                    .filter((p): p is { id: string; key: string } => p !== undefined)
+                    .map((p) => p.key);
+                this.logger.warn(`[${role}] +${toInsert.length} permissions: ${insertedKeys.join(', ')}`);
             }
         }
 
-        this.logger.log('Role permissions seeded to DB');
+        if (totalInserted > 0) {
+            this.logger.warn(`Diff-sync complete: ${totalInserted} new role-permission(s) inserted`);
+        }
+
         await this.warmCache();
     }
 

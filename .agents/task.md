@@ -341,14 +341,14 @@
 
 ### 4.1 Seller Application
 
-- [ ] **[Prisma]** Model `SellerApplication` (PENDING / APPROVED / REJECTED)
-- [ ] **[NestJS]** `POST /seller/apply` + validation (chưa là SELLER, chưa có PENDING application)
+- [x] **[Prisma]** Model `SellerApplication` (PENDING / APPROVED / REJECTED)
+- [x] **[NestJS]** `POST /seller/apply` + validation (chưa là SELLER, chưa có PENDING application)
 
 ### 4.2 Approval Flow
 
-- [ ] **[Prisma — Transaction]** Approve: update application → tạo Shop → update role = SELLER (atomic)
-- [ ] **[NestJS]** Reject với `rejectReason`, cho phép nộp lại
-- [ ] **[AuditLog]** Log mọi approve/reject action với `reviewedBy`, `reviewedAt`
+- [x] **[Prisma — Transaction]** Approve: update application → tạo Shop → update role = SELLER (atomic)
+- [x] **[NestJS]** Reject với `rejectReason`, cho phép nộp lại
+- [x] **[AuditLog]** Log mọi approve/reject action với `reviewedBy`, `reviewedAt`
 
 ### 4.3 Shop Management
 
@@ -357,7 +357,7 @@
 
 ### 4.4 Frontend + Seed Update
 
-- [ ] **[Next.js]** Form đăng ký SELLER, Admin dashboard duyệt đơn
+- [x] **[Next.js]** Form đăng ký SELLER, Admin dashboard duyệt đơn
 - [ ] **[Prisma]** Seed: shop owners role = SELLER, thêm 10 SellerApplications
 
 ---
@@ -742,6 +742,12 @@
 - [ ] **[NestJS — OnModuleDestroy]** Drain connections: Redis, RabbitMQ, Prisma, BullMQ
 - [ ] **[NestJS]** Graceful: stop accepting new requests → drain in-flight → shutdown
 - [ ] **[PM2]** `pm2 reload` → zero-downtime rolling restart
+
+### 11.4 Startup Contention & Distributed Locks ⏱️
+- [ ] **[Redis — Redlock]** Bọc hàm `syncAllRolePermissions()` lại bằng Redis Lock.
+    - 💡 WHY: Ở Stage 2, chạy cluster mode / multi-pod, 10 instances cùng boot sẽ gây deadlock DB/trùng lặp insert.
+    - Logic: Con nào nắm `authz:seed-lock` mới được chạy diff-sync, các con tới sau (`lock.acquire` thất bại) thì nhảy xuống bước `warmCache()` cất luôn.
+    - Alternates (Stage 3): Tách seed ra thành Migration / Kubernetes Job riêng (không làm lúc runtime).
 
 ---
 

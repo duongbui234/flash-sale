@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { RegisterDto } from './dto/register.dto';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { JwtService } from '@nestjs/jwt';
@@ -86,7 +87,7 @@ export class AuthService {
 
     private async incrementLoginAttempts(emailKey: string, ipKey: string) {
         const redisClient = this.redisServ.getClient();
-        
+
         const emailCount = await redisClient.incr(emailKey);
         if (emailCount === 1) {
             await redisClient.expire(emailKey, 15 * 60); // 15 phút
@@ -100,7 +101,7 @@ export class AuthService {
 
     async logout(userId: string, sid: string, exp: number) {
         const redisClient = this.redisServ.getClient();
-        
+
         // Xóa refresh token gốc khỏi Redis để không thể refresh nữa (xoá theo sid)
         await redisClient.del(`refresh_token:${sid}`);
 
@@ -111,7 +112,7 @@ export class AuthService {
         // TTL bằng số giây còn lại của access token (exp - current)
         const currentTimestamp = Math.floor(Date.now() / 1000);
         const expiresIn = exp - currentTimestamp;
-        
+
         if (expiresIn > 0) {
             await redisClient.set(`blocklist:sid:${sid}`, '1', 'EX', expiresIn);
         }
@@ -120,7 +121,7 @@ export class AuthService {
     async refreshTokens(refresh_token: string) {
         const redisClient = this.redisServ.getClient();
 
-        const payload = await this.jwtServ.verifyAsync(refresh_token);
+        const payload = await this.jwtServ.verifyAsync<{ sub: string; sid: string }>(refresh_token);
         const user_id = payload.sub;
         const sid = payload.sid;
 
@@ -140,18 +141,18 @@ export class AuthService {
         if (!user) {
             throw new UnauthorizedException('User không tồn tại');
         }
-        
+
         // Return new tokens NHƯNG GIỮ NGUYÊN SID (cùng phiên thiết bị)
         return this.generateTokens(user.id, user.role, sid);
     }
 
     private async generateTokens(user_id: string, role: string, existingSid?: string) {
-        const sid = existingSid || require('crypto').randomUUID();
+        const sid = existingSid || randomUUID();
 
         const payload = {
             sub: user_id,
             role,
-            sid
+            sid,
         };
         const accessToken = this.jwtServ.sign(payload, { expiresIn: '15m' });
         const refreshToken = this.jwtServ.sign(payload, { expiresIn: '7d' });
