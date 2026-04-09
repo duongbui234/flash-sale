@@ -13,7 +13,7 @@ export interface AppConfig {
 export default (): AppConfig => ({
     nodeEnv: (process.env.NODE_ENV as AppConfig['nodeEnv']) || 'development',
     port: parseInt(process.env.PORT || '3000', 10),
-    frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3001',
+    frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
     database: { url: process.env.DATABASE_URL! },
     redis: {
         host: process.env.REDIS_HOST || 'localhost',

@@ -4,7 +4,7 @@ export const envValidationSchema = Joi.object({
     // App
     NODE_ENV: Joi.string().valid('development', 'production', 'test').default('development'),
     PORT: Joi.number().default(3000),
-    FRONTEND_URL: Joi.string().default('http://localhost:3001'),
+    FRONTEND_URL: Joi.string().default('http://localhost:3000'),
 
     // Database
     DATABASE_URL: Joi.string().required(),

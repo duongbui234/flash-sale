@@ -2,6 +2,7 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { WinstonModule } from 'nest-winston';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 
 // Core — Infrastructure modules
 import { RedisModule } from './core/cache/redis.module';
@@ -25,6 +26,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { ProductModule } from './modules/product/product.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { AuthzModule } from '@modules/authz/authz.module';
+import { SellerApplicationModule } from './modules/seller-application/seller-application.module';
 import appConfig from '@config/app.config';
 
 @Module({
@@ -36,6 +38,7 @@ import appConfig from '@config/app.config';
             envFilePath: '.env',
             load: [appConfig],
         }),
+        EventEmitterModule.forRoot(),
         RedisModule,
         AuthModule,
         AuthzModule,
@@ -45,6 +48,7 @@ import appConfig from '@config/app.config';
         MinioModule,
         UploadModule,
         AuditModule,
+        SellerApplicationModule,
     ],
     controllers: [],
     providers: [
