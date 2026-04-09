@@ -58,7 +58,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
                 label: 'Duyệt đơn Seller',
                 href: '/dashboard/seller-applications',
                 icon: HiOutlineDocumentText,
-                permission: 'shop:update',
+                permission: 'seller_application:read',
             },
             {
                 label: 'Quản lý Users',
