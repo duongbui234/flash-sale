@@ -1,0 +1,924 @@
+# Flash Sale E-Commerce — Enterprise Task & Workflow v2
+
+> **Thay doi so voi v1:**
+> - Restructured phases: logic flow tu Identity -> Catalog -> Trading -> Marketing
+> - Them Phase moi: Cart & Checkout (6), Payment (8), Flash Sale Campaign (9), Notifications (10), Search (11), Promotions (12)
+> - Tach ro: FK constraints + PostgreSQL schemas vao Phase 1
+> - Moi Phase co dependency map ro rang
+> - Checkboxes chia theo sub-task nho, de track
+
+---
+
+> **Legend:** `[ ]` chua lam | `[/]` dang lam | `[x]` xong
+> **Ky hieu:** `WHY` = ly do ky thuat/business | `DEP` = dependency | `ADR` = Architecture Decision Record
+
+---
+
+# STAGE 1: MODULAR MONOLITH
+
+---
+
+## Phase 0: Engineering Standards [DONE]
+
+> Thiet lap cac quy chuan ky thuat TRUOC KHI viet bat ky business code nao.
+
+### 0.1 Money Handling Policy
+- [x] Decimal(19,4) cho tat ca price fields (ProductSku, Order, OrderItem, CartItem, Coupon)
+- [x] Money value object: `src/shared/value-objects/money.ts`
+- [x] CurrencyCode enum: VND, USD
+- [x] currencyCode field trong ProductSku, Order
+
+### 0.2 Audit Log Infrastructure
+- [x] AuditLog model (append-only, no updatedAt/deletedAt)
+- [x] AuditService (fire-and-forget, auto-enrich tu RequestContext)
+- [x] AuditModule registered as @Global()
+- [ ] @Audit decorator + AuditInterceptor (auto capture oldValue/newValue) -> Phase 5
+- [ ] PII sanitization trong audit log -> Phase 16
+
+### 0.3 Correlation ID & Request Tracing
+- [x] CorrelationIdMiddleware: UUID v4, read X-Correlation-ID header
+- [x] RequestContext singleton (AsyncLocalStorage)
+- [x] Propagate correlationId vao Winston logs
+
+### 0.4 Environment & Config
+- [x] Joi schema validation cho env vars (DB, Redis, RabbitMQ, MinIO, JWT)
+- [ ] Tach .env.development, .env.test, .env.production -> Phase 17
+
+### 0.5 Structured Logging
+- [x] Winston + nest-winston, thay the default NestJS logger
+- [x] Structured JSON format: timestamp, level, message, service
+- [x] LoggingInterceptor (global, auto log request/response)
+- [x] File transport (error.log + combined.log) voi rotation
+
+---
+
+## Phase 1: Foundation & Infrastructure [PARTIALLY DONE]
+
+> DEP: Phase 0
+
+### 1.1 Docker & Containers
+- [x] Docker Compose: PostgreSQL 16, Redis 7, RabbitMQ 3, MinIO
+- [ ] **[NEW] Docker Compose: Elasticsearch 8 + Kibana 8** -> Phase 11
+- [ ] **[NEW] Docker Compose: PgBouncer** -> Phase 13
+- [ ] **[NEW] Docker Compose: Prometheus + Grafana** -> Phase 15
+- [x] All containers healthy
+
+### 1.2 Backend NestJS
+- [x] NestJS + TypeScript strict mode
+- [x] ESLint + Prettier + commitlint + husky
+- [x] Path aliases: @modules, @common, @config, @shared
+- [x] Clean Architecture folder structure
+
+### 1.3 ORM & Database
+- [x] Prisma multi-file schema (models/ directory)
+- [x] Bounded context models (user, shop, product, order, cart, discount, permission, file, audit, seller_application)
+- [x] Migrations (9 migrations so far)
+- [x] Seed data (orchestrator pattern, child processes)
+
+### 1.4 **[NEW] Database Architecture Upgrade**
+> WHY: Chuyen tu soft-link sang FK constraints + schema-per-context
+> ADR #13: FK constraints ON trong monolith, OFF khi tach microservice
+
+- [ ] **[Prisma] Bat lai FK constraints**: Xoa `relationMode = "prisma"` khoi schema.prisma
+  - WHY: Referential integrity o DB level ngan orphan data. Chi bo FK khi thuc su tach service
+  - Migration: `prisma migrate dev --name enable_fk_constraints`
+  - Verify: Tat ca relations co proper ON DELETE behavior (CASCADE vs SET NULL vs RESTRICT)
+  - Fix orphan data truoc khi enable FK (query kiem tra)
+- [ ] **[PostgreSQL] Tao schemas cho bounded contexts**:
+  - `CREATE SCHEMA iam` (users, permissions, role_permissions, seller_applications, user_addresses, user_sessions)
+  - `CREATE SCHEMA catalog` (shops, products, product_attributes, attribute_values, product_skus, inventories, categories, category_closures, product_reviews, product_detail_views)
+  - `CREATE SCHEMA trading` (carts, cart_items, orders, order_items, order_status_history, payments, payment_transactions, shipments, return_requests, outbox_events, idempotency_keys)
+  - `CREATE SCHEMA marketing` (campaigns, coupons, voucher_wallets, flash_sale_campaigns, flash_sale_items)
+  - `CREATE SCHEMA platform` (audit_logs, file_objects, file_references, notifications, seller_settlements)
+  - WHY: Namespace isolation, permission control, migration path to separate DBs
+  - Prisma: enable `multiSchema` preview feature, add `@@schema("iam")` per model
+- [ ] **[Prisma] Them ON DELETE rules cho tat ca relations**:
+  - User -> UserAddress: CASCADE (xoa user -> xoa addresses)
+  - User -> UserSession: CASCADE
+  - Shop -> Product: RESTRICT (khong cho xoa shop co products)
+  - Product -> ProductAttribute: CASCADE
+  - ProductAttribute -> AttributeValue: CASCADE
+  - Product -> ProductSku: CASCADE
+  - ProductSku -> Inventory: CASCADE
+  - Cart -> CartItem: CASCADE
+  - Order -> OrderItem: CASCADE
+  - Order -> OrderStatusHistory: CASCADE
+  - Campaign -> Coupon: CASCADE
+  - Payment -> PaymentTransaction: CASCADE
+- [ ] **[Prisma] Database constraint checks**:
+  - CHECK: price > 0, quantity >= 0, rating BETWEEN 1 AND 5
+  - UNIQUE: 1 active cart per user (partial unique index)
+  - UNIQUE: 1 seller application per user (da co)
+  - NOT NULL: tat ca required business fields
+
+### 1.5 Frontend Next.js
+- [x] Next.js + TypeScript + Tailwind + App Router
+- [x] Axios instance + JWT interceptors
+- [x] Zustand auth store
+- [x] shadcn/ui components
+- [ ] **[NEW] React Query integration** (thay the useEffect + useState manual fetching)
+  - WHY: Caching, dedup, background refetch, optimistic updates
+  - Da install @tanstack/react-query nhung chua su dung
+- [ ] **[NEW] Error Boundary** cho graceful degradation
+
+### 1.6 Monorepo & Shared Types
+- [x] packages/shared-types: permissions.ts
+- [ ] **[NEW] Them shared DTOs** (ResponseDto, PaginationDto, ErrorDto)
+- [ ] **[NEW] Them shared enums** (OrderStatus, PaymentStatus, etc.)
+
+---
+
+## Phase 2: API Standards & Authentication [DONE]
+
+> DEP: Phase 1
+
+### 2.1 Response Standards
+- [x] ResponseDto<T>: `{ success, data, msg }`
+- [x] TransformInterceptor: wrap response
+- [x] HttpExceptionFilter: error formatting
+- [x] ValidationPipe: whitelist, forbidNonWhitelisted, transform
+
+### 2.2 Swagger/OpenAPI
+- [x] Swagger setup trong main.ts
+- [x] Auto-generated documentation
+
+### 2.3 JWT Authentication
+- [x] Access token (15min) + Refresh token (7 days)
+- [x] SID-based session management (UUID per login)
+- [x] Token rotation on refresh
+- [x] Redis: refresh_token:{sid}, user_sessions:{userId} ZSET
+- [x] Max 5 concurrent sessions per user (oldest kicked)
+- [x] SID blocklist for logout/revocation
+- [x] Refresh token via httpOnly cookie
+- [x] Bcrypt password hashing (salt rounds: 10)
+
+### 2.4 Rate Limiting
+- [x] RateLimitGuard: Redis sliding window
+- [x] Global: 100 req/60s per IP
+- [ ] **[NEW] Per-endpoint rate limits**: login 5/min, flash-sale 10/s
+
+### 2.5 Login Security
+- [x] Brute-force protection: 5 attempts/email (15min), 20 attempts/IP (60min)
+
+---
+
+## Phase 3: Authorization & Access Control [DONE]
+
+> DEP: Phase 2
+
+### 3.1 Permission Schema
+- [x] Permission model (key: "product:create", etc.)
+- [x] RolePermission (role + permissionId, unique compound)
+- [x] Diff-sync: code permissions -> DB on startup
+
+### 3.2 Permission Guard (PEP + PDP)
+- [x] PermissionsGuard (PEP): read @RequirePermissions metadata
+- [x] AuthzService (PDP): check role permissions
+- [x] Redis caching: perms:{role} SET, 1h TTL
+- [x] Role hierarchy: ADMIN > SELLER > USER
+
+### 3.3 Ownership Guard
+- [x] OwnershipGuard: check @CheckOwnership metadata
+- [x] OwnershipStrategyRegistry: strategy pattern
+- [x] ProductOwnershipStrategy: product.shopId === user.shopId
+- [x] ADMIN bypass: skip ownership check
+- [ ] **[NEW] OrderOwnershipStrategy**: order.userId === user.id -> Phase 7
+- [ ] **[NEW] ShopOwnershipStrategy**: shop.ownerId === user.id -> Phase 4
+
+---
+
+## Phase 4: Seller Onboarding & Shop Management [DONE]
+
+> DEP: Phase 3
+
+### 4.1 Seller Application
+- [x] SellerApplication model (PENDING -> APPROVED/REJECTED)
+- [x] apply(): create/update application
+- [x] approve(): atomic $transaction (app + shop + role update)
+- [x] reject(): mark rejected with reason
+- [x] AuditLog integration
+- [x] Event emission: seller_application.approved, seller_application.rejected
+
+### 4.2 Shop Management
+- [x] Shop model (created on seller approval)
+- [ ] **[NEW] Shop CRUD**: update shop info, logo, description
+- [ ] **[NEW] ShopOwnershipStrategy** for ownership guard
+- [ ] **[NEW] Shop status management**: active/inactive/banned
+
+---
+
+## Phase 5: Product Catalog [PARTIALLY DONE]
+
+> DEP: Phase 4
+
+### 5.1 Product CRUD
+- [x] Product model with attributes + SKUs + inventory
+- [x] ProductService: create, findAll, findOne, update, softDelete, restore
+- [x] ProductRepository: Prisma data access layer
+- [x] Auto-resolve shopId for SELLER role
+- [x] Validation: SKU attributes must match declared attributes
+
+### 5.2 SKU & Inventory
+- [x] ProductSku: price, originalPrice, attributes JSON
+- [x] Inventory: totalStock, reservedStock (1:1 with SKU)
+- [x] addAttribute(), addSku(), updateSku()
+
+### 5.3 File Upload
+- [x] Presigned URL pattern (MinIO)
+- [x] Checksum dedup + reference counting
+- [x] confirmUpload() with statObject verification
+
+### 5.4 **[NEW] Category System**
+> WHY: San pham phai co phan loai de filter, search, navigation
+> ADR #11: Closure Table cho category tree
+
+- [ ] **[Prisma] Category + CategoryClosure models**
+  - Category: id, name, slug, iconUrl, level, position, parentId, isActive
+  - CategoryClosure: ancestorId, descendantId, depth
+  - Indexes: [parentId, position], [slug]
+- [ ] **[NestJS] CategoryService**:
+  - createCategory(parentId?, name, slug)
+  - getCategoryTree() -> recursive tree structure
+  - getCategoryWithDescendants(id) -> flat list via closure table
+  - getCategoryBreadcrumb(id) -> ancestors path
+  - moveCategory(id, newParentId) -> update closure records
+  - deleteCategory(id) -> check no products attached
+- [ ] **[NestJS] CategoryController**:
+  - POST /categories (ADMIN only)
+  - GET /categories/tree (public)
+  - GET /categories/:id/descendants (public)
+  - PATCH /categories/:id (ADMIN only)
+  - DELETE /categories/:id (ADMIN only)
+- [ ] **[Prisma] Them categoryId vao Product model**
+- [ ] **[NestJS] Seed categories**: Dien tu > Dien thoai > iPhone, Thoi trang > Ao > Ao thun, ...
+
+### 5.5 **[NEW] Product Reviews**
+> WHY: Reviews anh huong quyet dinh mua hang. Verified purchase = trust
+
+- [ ] **[Prisma] ProductReview model**
+  - id, productId, orderId, orderItemId (unique), userId
+  - rating (1-5), comment, images (JSON), sellerReply, sellerReplyAt
+  - status (PUBLISHED/HIDDEN/FLAGGED), isVerified
+- [ ] **[NestJS] ReviewService**:
+  - createReview(userId, orderId, orderItemId, rating, comment, images)
+    - Validate: order status = COMPLETED, user owns order, no existing review for orderItem
+  - getProductReviews(productId, pagination)
+  - sellerReply(reviewId, sellerId, reply)
+  - updateProductRatingAggregation(productId) -> avgRating, reviewCount
+- [ ] **[NestJS] ReviewController**:
+  - POST /products/:id/reviews (USER, verified purchase only)
+  - GET /products/:id/reviews (public)
+  - PATCH /reviews/:id/reply (SELLER, own product only)
+
+### 5.6 **[NEW] CQRS Read Model**
+> WHY: Product listing query 5+ tables JOIN. Denormalized view = 1 table, 10-100x faster
+> ADR #7: CQRS materialized table for read optimization
+
+- [ ] **[Prisma] ProductDetailView model** (denormalized)
+  - id (=product.id), shopId, shopName, categoryId, categoryPath
+  - name, description, minPrice, maxPrice, totalStock, soldCount
+  - avgRating, reviewCount, thumbnailUrl, skuCount
+  - isFlashSale, flashSalePrice, flashSaleStock
+  - status, deleted, createdAt, updatedAt
+- [ ] **[NestJS] ProductDetailViewService**:
+  - rebuild(productId) -> query normalized tables, upsert denormalized view
+  - rebuildAll() -> batch rebuild (startup, migration)
+- [ ] **[NestJS] Event listeners**: product.updated, inventory.changed, review.created -> rebuild
+- [ ] **[NestJS] Product listing queries** -> query ProductDetailView instead of normalized tables
+
+### 5.7 **[NEW] Cursor Pagination
+> WHY: Offset pagination O(n) cho deep pages. Cursor = O(1) consistent performance
+
+- [ ] **[NestJS] CursorPaginationDto**: cursor (base64 encoded), limit, sortBy, sortOrder
+- [ ] **[NestJS] CursorPaginationHelper**: encode/decode cursor, build Prisma where clause
+- [ ] **[NestJS] Apply to**: GET /products, GET /orders, GET /reviews, GET /notifications
+
+---
+
+## Phase 6: Cart & Checkout [NOT STARTED]
+
+> DEP: Phase 5
+> WHY: Core commerce flow. Schema da co (Cart, CartItem) nhung chua co service/controller
+
+### 6.1 Cart Service
+- [ ] **[NestJS] CartService**:
+  - getOrCreateCart(userId) -> find active cart or create new
+  - addItem(userId, skuId, quantity)
+    - Validate: SKU exists, active, in-stock
+    - If item exists: update quantity
+    - Snapshot: skuInfo, price, shopId, shopName, productImg at add time
+  - updateItemQuantity(userId, itemId, quantity)
+    - Re-validate stock availability
+  - removeItem(userId, itemId)
+  - toggleItemSelection(userId, itemId, isSelected)
+  - getCartSummary(userId) -> items grouped by shop, totals
+  - clearCart(userId) -> remove all items or mark CONVERTED
+- [ ] **[NestJS] CartController**:
+  - GET /cart (get current cart with items)
+  - POST /cart/items (add item)
+  - PATCH /cart/items/:id (update quantity)
+  - DELETE /cart/items/:id (remove item)
+  - PATCH /cart/items/:id/select (toggle selection)
+
+### 6.2 Cart Validation (before checkout)
+- [ ] **[NestJS] CartValidationService**:
+  - validateCart(userId) -> check all selected items:
+    - SKU still exists and active
+    - Product not deleted
+    - Shop still active
+    - Price hasn't changed (warn user if changed)
+    - Stock available (quantity <= available stock)
+  - Return: { valid: boolean, changes: PriceChange[], unavailable: SkuId[] }
+
+### 6.3 Guest Cart Merge
+> WHY: Guest add to cart -> login -> merge. Khong merge = mat conversion
+
+- [ ] **[NestJS] CartMergeService**:
+  - mergeGuestCart(sessionId, userId)
+    - Find guest cart by sessionId
+    - Find user cart (or create)
+    - Merge items (prefer user cart quantity if conflict)
+    - Delete guest cart
+  - Trigger: on login, if request has sessionId cookie
+
+### 6.4 Checkout Flow
+> WHY: Cart -> split by shop -> create N orders + 1 payment
+
+- [ ] **[NestJS] CheckoutService**:
+  - checkout(userId, addressId, couponCode?)
+    1. Validate cart (CartValidationService)
+    2. Apply coupon if provided (CouponService.validate + apply)
+    3. Group selected items by shopId
+    4. Generate groupId (UUID) for batch payment
+    5. Calculate per-shop: subTotal, shippingFee, discount, totalPrice
+    6. $transaction([
+         INSERT Order x N (1 per shop, same groupId),
+         INSERT OrderItems x N,
+         INSERT Payment (groupId, total amount, status: PENDING, expiredAt: +15min),
+         INSERT OutboxEvent (order.placed x N),
+         UPDATE Cart status = CHECKOUT
+       ])
+    7. Return { orders[], payment: { id, amount, redirectUrl? } }
+- [ ] **[NestJS] CheckoutController**:
+  - POST /checkout { addressId, couponCode? }
+- [ ] **[NestJS] Address validation**: recipientName, phone, provinceCode, districtCode, wardCode required
+
+---
+
+## Phase 7: Order Processing & Saga [NOT STARTED]
+
+> DEP: Phase 6
+> WHY: Order lifecycle management, state machine, compensation
+
+### 7.1 Order State Machine
+> ADR #3: Saga Choreography (event-driven, no single coordinator)
+
+- [ ] **[NestJS] OrderStateMachine**: define valid transitions
+  ```
+  PENDING -> PAID (payment confirmed)
+  PENDING -> CANCELLED (timeout, user cancel, stock unavailable)
+  PAID -> PROCESSING (seller confirms)
+  PROCESSING -> SHIPPED (seller ships)
+  SHIPPED -> DELIVERED (delivery confirmed)
+  DELIVERED -> COMPLETED (7 days no dispute)
+  Any -> REFUNDED (via return flow)
+  ```
+- [ ] **[NestJS] OrderService**:
+  - transition(orderId, toStatus, changedBy, reason?, metadata?)
+    - Validate: current status allows transition
+    - $transaction([
+        UPDATE Order status,
+        INSERT OrderStatusHistory,
+        INSERT OutboxEvent
+      ])
+  - getOrder(orderId) with items + statusHistory
+  - getOrders(userId, pagination) -> cursor-based
+  - getShopOrders(shopId, status?, pagination) -> seller view
+- [ ] **[NestJS] OrderController**:
+  - GET /orders (buyer's orders)
+  - GET /orders/:id (order detail + timeline)
+  - POST /orders/:id/cancel (buyer cancel, before SHIPPED)
+  - PATCH /orders/:id/confirm (seller confirms -> PROCESSING)
+  - PATCH /orders/:id/ship { trackingNumber, provider } (seller ships)
+
+### 7.2 OrderStatusHistory
+- [ ] **[Prisma] OrderStatusHistory model**: orderId, fromStatus, toStatus, reason, changedBy, metadata, createdAt
+- [ ] **[NestJS] Timeline API**: GET /orders/:id/timeline -> list of status changes
+
+### 7.3 Stock Reservation
+- [ ] **[NestJS] StockService**:
+  - reserveStock(skuId, quantity) -> UPDATE inventory SET reservedStock += qty WHERE (totalStock - reservedStock) >= qty
+  - releaseStock(skuId, quantity) -> UPDATE inventory SET reservedStock -= qty
+  - confirmSold(skuId, quantity) -> UPDATE inventory SET reservedStock -= qty, soldCount += qty, totalStock -= qty
+- [ ] **[NestJS] Event consumers**:
+  - order.placed -> reserveStock for each item
+  - order.cancelled -> releaseStock for each item
+  - order.completed -> confirmSold for each item
+
+### 7.4 Outbox Pattern
+> ADR #6: Outbox Pattern for atomic DB + event publish
+
+- [ ] **[Prisma] OutboxEvent model**: aggregateType, aggregateId, eventType, payload, status, retryCount, maxRetries, lastError, publishedAt
+- [ ] **[NestJS] OutboxPublisher**: BullMQ repeatable job (1s interval)
+  - Poll PENDING events, publish to RabbitMQ, mark PUBLISHED
+  - Retry logic with exponential backoff
+  - Alert on FAILED events (max retries exceeded)
+- [ ] **[NestJS] RabbitMQ setup**: exchanges, queues, bindings (see architecture-v2.md)
+- [ ] **[NestJS] Consumers**: stock-reservation, seller-notification, order-confirmation
+
+### 7.5 Idempotency
+- [ ] **[Prisma] IdempotencyKey model**: key (PK), userId, endpoint, statusCode, responseBody, expiresAt
+- [ ] **[NestJS] IdempotencyGuard**: check key before processing, cache response
+- [ ] **[NestJS] Cron job**: cleanup expired idempotency keys (24h)
+
+### 7.6 Multi-seller Order Splitting
+- [ ] Order.groupId links N orders for 1 checkout
+- [ ] Payment.groupId links to same group
+- [ ] Query: find all orders in group for payment status update
+
+### 7.7 Auto-cancel Expired Orders
+- [ ] **[NestJS] Cron job**: every 1 min, find PENDING orders where payment.expiredAt < now()
+  - Cancel order, release stock, notify user
+
+---
+
+## Phase 8: Payment Integration [NOT STARTED]
+
+> DEP: Phase 7
+> WHY: Revenue flow. Without payment, no business
+
+### 8.1 Payment Models
+- [ ] **[Prisma] Payment model**: groupId, userId, amount, provider, providerTxnId, status, paidAt, expiredAt, metadata
+- [ ] **[Prisma] PaymentTransaction model**: paymentId, type (CHARGE/REFUND/WEBHOOK), amount, providerRef, rawRequest, rawResponse, status
+
+### 8.2 Payment Provider Abstraction
+> WHY: Switch VNPay <-> MoMo <-> ZaloPay without changing business code
+
+- [ ] **[NestJS] IPaymentProvider interface**: createPayment(), verifyWebhook(), refund(), getStatus()
+- [ ] **[NestJS] VNPayProvider**: implement IPaymentProvider
+  - createPayment() -> generate VNPay redirect URL
+  - verifyWebhook() -> verify HMAC signature
+  - refund() -> call VNPay refund API
+- [ ] **[NestJS] MoMoProvider**: implement IPaymentProvider (optional, Phase 2)
+- [ ] **[NestJS] PaymentProviderFactory**: select provider by config/order
+
+### 8.3 Payment Service
+- [ ] **[NestJS] PaymentService**:
+  - createPayment(groupId, amount, provider) -> generate payment URL
+  - handleWebhook(provider, payload) -> verify + process
+    - Idempotent: check providerTxnId uniqueness
+    - INSERT PaymentTransaction
+    - UPDATE Payment status
+    - Emit payment.confirmed or payment.failed
+  - refund(paymentId, amount, reason) -> call provider refund API
+  - getPaymentStatus(paymentId)
+
+### 8.4 Webhook Controller
+- [ ] **[NestJS] WebhookController**:
+  - POST /webhooks/vnpay (VNPay IPN callback)
+  - POST /webhooks/momo (MoMo callback)
+  - Verify HMAC signature before processing
+  - Return proper response format per provider
+
+### 8.5 Payment Timeout
+- [ ] **[NestJS] Cron job**: find payments WHERE status = PENDING AND expiredAt < now()
+  - UPDATE Payment status = FAILED
+  - Trigger order cancellation cascade
+
+---
+
+## Phase 9: Flash Sale [NOT STARTED]
+
+> DEP: Phase 7, Phase 8
+> WHY: Core differentiator. 10k+ concurrent users competing for limited stock
+> ADR #1: Redis DECRBY + Lua for lock-free stock decrement
+> ADR #9: Redis DECRBY vs Redlock -> DECRBY for throughput
+
+### 9.1 Flash Sale Campaign Management
+- [ ] **[Prisma] FlashSaleCampaign model**: name, startTime, endTime, status, maxUserPerSku, queueBatchSize, queueIntervalMs
+- [ ] **[Prisma] FlashSaleItem model**: campaignId, skuId, flashSalePrice, allocatedStock, soldCount
+- [ ] **[NestJS] FlashSaleCampaignService**:
+  - createCampaign(data) -> ADMIN only
+  - addItems(campaignId, items[]) -> allocate stock per SKU
+  - scheduleCampaign(campaignId) -> set status SCHEDULED, schedule BullMQ pre-warm job
+  - getActiveCampaigns() -> public listing
+  - getCampaignDetail(campaignId) -> with items + remaining stock
+
+### 9.2 Pre-warming
+- [ ] **[NestJS] FlashSalePreWarmService**:
+  - BullMQ delayed job: triggers 5min before startTime
+  - Load flash_sale_items from DB
+  - SET flash:stock:{cId}:{skuId} for each item
+  - SET flash:campaign:{cId} metadata
+  - UPDATE campaign status: PRE_WARMING -> ACTIVE at startTime
+
+### 9.3 Virtual Queue
+> WHY: 10k users can't all checkout at once. Queue = controlled flow
+
+- [ ] **[NestJS] FlashSaleQueueService**:
+  - joinQueue(campaignId, userId) -> ZADD flash:queue:{cId} {timestamp} {userId}
+    - NX flag: 1 position per user
+    - Return { position, estimatedWaitTime }
+  - getQueuePosition(campaignId, userId) -> ZRANK
+  - processQueueBatch() -> BullMQ repeatable job (every queueIntervalMs)
+    - ZPOPMIN flash:queue:{cId} {batchSize}
+    - For each userId: SET flash:checkout:{cId}:{userId} EX 300
+    - Socket.IO push: "Den luot ban! 5 phut de thanh toan"
+
+### 9.4 Flash Sale Checkout
+- [ ] **[NestJS] FlashSaleOrderService**:
+  - placeFlashSaleOrder(userId, campaignId, skuId, quantity, idempotencyKey)
+    1. Verify: campaign ACTIVE
+    2. Verify: checkout token EXISTS flash:checkout:{cId}:{userId}
+    3. Lua script: atomic stock decrement + user limit check
+    4. $transaction([INSERT Order, INSERT OrderItem, INSERT OutboxEvent])
+    5. DEL flash:checkout:{cId}:{userId}
+    6. Return order confirmation
+- [ ] **[Redis] Lua script**: flash_purchase.lua (atomic DECRBY + INCR user limit)
+
+### 9.5 Stock Reconciliation
+- [ ] **[NestJS] FlashSaleReconcileService**:
+  - BullMQ job: triggers at endTime
+  - Compare Redis stock vs DB inventory
+  - Correct discrepancies
+  - UPDATE campaign status: ENDED
+  - Archive Redis keys
+
+### 9.6 Real-time Updates
+- [ ] **[NestJS] Socket.IO gateway**: FlashSaleGateway
+  - Namespace: /flash-sale
+  - Events: queue_position, checkout_ready, stock_update, campaign_ended
+  - Redis Adapter for multi-instance scaling
+
+### 9.7 Anti-bot Basic
+- [ ] Per-IP rate limit: 10 req/s for /flash-sale endpoints (Nginx + app level)
+- [ ] Per-userId rate limit: 5 req/s
+- [ ] Single queue position per user (ZADD NX)
+- [ ] Checkout token single-use (DEL after order)
+
+---
+
+## Phase 10: Notifications & Real-time [NOT STARTED]
+
+> DEP: Phase 7
+
+### 10.1 Notification Model
+- [ ] **[Prisma] Notification model**: userId, type, channel, title, body, metadata, isRead, readAt
+
+### 10.2 Notification Dispatcher
+- [ ] **[NestJS] NotificationService**:
+  - send(userId, type, channel, title, body, metadata?)
+  - markRead(userId, notificationId)
+  - markAllRead(userId)
+  - getUnread(userId, pagination)
+- [ ] **[NestJS] Multi-channel dispatchers**:
+  - InAppNotificationDispatcher: INSERT into notifications table
+  - EmailNotificationDispatcher: Nodemailer/SendGrid (via RabbitMQ queue)
+  - SocketNotificationDispatcher: Socket.IO push
+  - Future: SMSDispatcher, PushDispatcher
+
+### 10.3 Notification Templates
+- [ ] **[NestJS] Template engine**: Handlebars or simple string interpolation
+  - order.placed: "Don hang #{orderNumber} da dat thanh cong"
+  - order.shipped: "Don hang #{orderNumber} dang van chuyen. Ma theo doi: #{trackingNumber}"
+  - seller.approved: "Chuc mung! Shop #{shopName} da duoc phe duyet"
+  - flash_sale.reminder: "Flash sale bat dau sau 5 phut!"
+  - review.reminder: "Ban co hai long voi don hang #{orderNumber}? De lai danh gia!"
+
+### 10.4 Event -> Notification Mapping
+- [ ] **[NestJS] Event listeners**:
+  - order.placed -> IN_APP + EMAIL to buyer
+  - order.placed -> IN_APP to seller
+  - order.shipped -> IN_APP + EMAIL to buyer
+  - order.delivered -> IN_APP to buyer (prompt review)
+  - seller.approved -> IN_APP + EMAIL to seller
+  - payment.failed -> IN_APP + EMAIL to buyer
+  - flash_sale.checkout_ready -> SOCKET to user
+
+### 10.5 Socket.IO Infrastructure
+- [ ] **[NestJS] WebSocket Gateway**: notification namespace
+  - Authentication: JWT token on connection
+  - Rooms: user:{userId} for targeted push
+  - Redis Adapter for multi-instance
+
+---
+
+## Phase 11: Search & Discovery [NOT STARTED]
+
+> DEP: Phase 5.6 (CQRS read model)
+> WHY: Users can't buy what they can't find. Search = conversion
+
+### 11.1 Elasticsearch Setup
+- [ ] **[Docker Compose] Elasticsearch 8 + Kibana** (dev environment)
+- [ ] **[NestJS] ElasticsearchModule**: @nestjs/elasticsearch wrapper
+- [ ] **[Elasticsearch] Product index mapping**:
+  - text fields: name (vi analyzer), description
+  - keyword fields: categoryId, shopId, status
+  - numeric fields: minPrice, maxPrice, avgRating, soldCount
+  - nested: skuAttributes (for faceted search)
+
+### 11.2 Data Sync
+> ADR #6: Event-driven sync via domain events
+
+- [ ] **[NestJS] SearchSyncService**:
+  - indexProduct(productId) -> read from ProductDetailView, index to ES
+  - removeProduct(productId) -> delete from ES
+  - reindexAll() -> bulk index (startup, migration)
+- [ ] **[NestJS] Event listeners**: product.created, product.updated, product.deleted -> sync
+
+### 11.3 Search API
+- [ ] **[NestJS] SearchService**:
+  - search(query, filters, sort, pagination)
+    - Full-text search on name + description
+    - Filters: categoryId, priceRange, rating, shopId, isFlashSale
+    - Sort: relevance, price_asc, price_desc, popular, newest
+    - Cursor pagination
+  - suggest(query) -> autocomplete suggestions
+  - getPopularSearches() -> aggregation
+- [ ] **[NestJS] SearchController**:
+  - GET /search?q=iphone&category=dien-tu&minPrice=1000000&sort=popular
+  - GET /search/suggest?q=iph
+
+### 11.4 Faceted Search
+- [ ] **[Elasticsearch] Aggregations**:
+  - Category facets: count per category
+  - Price range facets: histogram
+  - Rating facets: 1-5 star distribution
+  - Brand/attribute facets (from SKU attributes)
+
+---
+
+## Phase 12: Promotions & Vouchers [NOT STARTED]
+
+> DEP: Phase 6 (Cart), Phase 7 (Order)
+
+### 12.1 Coupon Enhancements
+- [ ] **[NestJS] CouponService**:
+  - validate(couponCode, userId, cartItems) -> check eligibility
+    - Active campaign, within date range
+    - Usage limit not exceeded
+    - Min order value met
+    - User hasn't used this coupon before (VoucherWallet check)
+  - apply(couponCode, orderAmount) -> calculate discount
+    - PERCENTAGE: min(orderAmount * discountValue/100, maxDiscount)
+    - FIXED_AMOUNT: discountValue
+  - consume(couponCode, userId, orderId) -> increment usageCount, mark wallet used
+
+### 12.2 Voucher Wallet
+- [ ] **[Prisma] VoucherWallet model**: userId, couponId, usedAt, orderId, expiresAt
+- [ ] **[NestJS] VoucherService**:
+  - claimVoucher(userId, couponId) -> INSERT into wallet
+  - getMyVouchers(userId) -> unused, not expired
+  - applyBestVoucher(userId, cartItems) -> auto-select optimal coupon
+- [ ] **[NestJS] VoucherController**:
+  - POST /vouchers/claim { couponCode }
+  - GET /vouchers/my (my voucher wallet)
+
+### 12.3 Stacked Discount Rules
+> WHY: Shopee cho phep platform coupon + shop coupon + flash sale gia. Can priority rules
+
+- [ ] **[NestJS] DiscountCalculator**:
+  - Priority: Flash sale price > Shop coupon > Platform coupon > Shipping voucher
+  - Rule: Flash sale price is base, coupons apply on top (configurable)
+  - Rule: Max 1 platform coupon + 1 shop coupon per order
+
+---
+
+# STAGE 2: PRODUCTION HARDENING
+
+---
+
+## Phase 13: Error Handling & Resilience [NOT STARTED]
+
+> DEP: Stage 1 complete
+
+### 13.1 Circuit Breaker
+- [ ] **[NestJS] CircuitBreakerService**: for external calls (payment gateway, shipping API)
+  - States: CLOSED -> OPEN -> HALF_OPEN
+  - Config: failureThreshold (5), resetTimeout (30s)
+  - Fallback: graceful degradation (cached data, queue for retry)
+
+### 13.2 Retry + Jitter
+- [ ] **[NestJS] RetryService**: exponential backoff with jitter
+  - For: RabbitMQ publish, Elasticsearch sync, external API calls
+  - Config: maxRetries (3), baseDelay (1s), maxDelay (30s)
+
+### 13.3 Graceful Shutdown
+- [ ] **[NestJS] GracefulShutdownService**:
+  - onApplicationShutdown: drain HTTP connections, finish queue jobs
+  - Close Redis, Prisma, RabbitMQ connections
+  - PM2 signal handling (SIGTERM, SIGINT)
+
+### 13.4 PgBouncer Setup
+- [ ] **[Docker Compose] PgBouncer** container
+  - pool_mode = transaction
+  - max_client_conn = 1000
+  - default_pool_size = 20
+- [ ] **[Prisma] Update DATABASE_URL** to point to PgBouncer
+
+### 13.5 Health Checks
+- [ ] **[NestJS] HealthController**: GET /health
+  - Database connectivity
+  - Redis connectivity
+  - RabbitMQ connectivity
+  - Elasticsearch connectivity
+  - Disk space / memory usage
+
+---
+
+## Phase 14: Feature Flags & Zero-downtime Deploy [NOT STARTED]
+
+### 14.1 Feature Flags
+- [ ] **[Redis] Feature flag storage**: feature:{flagName} = JSON { enabled, percentage, roles }
+- [ ] **[NestJS] FeatureFlagService**: isEnabled(flagName, userId?)
+- [ ] **[NestJS] @FeatureFlag decorator + FeatureFlagGuard**
+- [ ] **[NestJS] Admin API**: toggle flags at runtime
+
+### 14.2 Zero-downtime Deploy
+- [ ] **[PM2] Cluster mode**: ecosystem.config.js with >=2 instances
+- [ ] **[Nginx] Upstream health checks**: remove unhealthy instances
+- [ ] **[Database] Expand-Contract migration pattern**: no breaking schema changes
+
+---
+
+## Phase 15: Observability [NOT STARTED]
+
+### 15.1 Log Aggregation (ELK)
+- [ ] **[Docker Compose] Elasticsearch + Logstash + Kibana**
+- [ ] **[Winston] Logstash transport**: send logs to Logstash
+- [ ] **[Kibana] Dashboards**: error rate, slow requests, auth failures
+
+### 15.2 Metrics (Prometheus + Grafana)
+- [ ] **[Docker Compose] Prometheus + Grafana**
+- [ ] **[NestJS] Prometheus metrics endpoint**: /metrics
+  - http_request_duration_seconds (histogram)
+  - http_requests_total (counter)
+  - active_connections (gauge)
+  - queue_depth (gauge)
+  - cache_hit_rate (gauge)
+  - flash_sale_stock_remaining (gauge)
+- [ ] **[Grafana] Dashboards**: request latency, error rate, cache hit rate, queue depth
+
+### 15.3 Alerting
+- [ ] **[Grafana] Alert rules**:
+  - Error rate > 5% for 5 minutes
+  - P99 latency > 2s for 5 minutes
+  - Queue depth > 1000 for 10 minutes
+  - Flash sale stock discrepancy detected
+
+---
+
+## Phase 16: Security Hardening [NOT STARTED]
+
+### 16.1 Security Headers
+- [ ] **[NestJS] Helmet middleware**: X-Content-Type-Options, X-Frame-Options, Strict-Transport-Security, Content-Security-Policy
+- [ ] **[Nginx] Additional headers**: Referrer-Policy, Permissions-Policy
+
+### 16.2 CSRF Protection
+- [ ] **[NestJS] CSRF token**: for cookie-based auth (refresh token)
+- [ ] **[Frontend] Include CSRF token** in requests
+
+### 16.3 Input Sanitization
+- [ ] **[NestJS] HTML sanitization**: for user-generated content (reviews, product description)
+- [ ] **[NestJS] SQL injection audit**: review raw queries (if any)
+
+### 16.4 PII Handling
+- [ ] **[NestJS] PII sanitization** in logs (email, phone, address)
+- [ ] **[Prisma] User anonymization** on account deletion
+- [ ] **[AuditLog] PII masking** in audit records
+
+### 16.5 SAST in CI
+- [ ] **[GitHub Actions] Security scanning**: npm audit, Snyk, or similar
+- [ ] **[GitHub Actions] Secret scanning**: detect committed secrets
+
+### 16.6 IDOR Audit
+- [ ] Review all endpoints for Insecure Direct Object Reference
+- [ ] Ensure OwnershipGuard on all resource-mutation endpoints
+
+---
+
+## Phase 17: Testing & Load Test [NOT STARTED]
+
+### 17.1 Unit Tests
+- [ ] **[Jest] Service layer tests**: AuthService, ProductService, OrderService, CartService
+- [ ] **[Jest] Value object tests**: Money, CurrencyCode
+- [ ] **[Jest] Guard tests**: JwtAuthGuard, PermissionsGuard, OwnershipGuard, RateLimitGuard
+- [ ] **[Jest] Coverage target**: 80%+ for business logic, 100% for payment/order
+
+### 17.2 Integration Tests
+- [ ] **[Supertest] API tests**: auth flow, product CRUD, cart+checkout, order lifecycle
+- [ ] **[Prisma] Test database**: separate test DB with migrations
+- [ ] **[Redis] Test instance**: separate Redis for tests
+
+### 17.3 E2E Tests
+- [ ] **[Supertest] Critical flows**:
+  - Register -> Login -> Browse -> Add to Cart -> Checkout -> Pay -> Receive
+  - Seller: Apply -> Approve -> Create Product -> Receive Order -> Ship
+  - Flash Sale: Pre-warm -> Join Queue -> Checkout -> Pay
+
+### 17.4 Load Test
+- [ ] **[k6] Flash sale simulation**: 10k concurrent users, virtual queue, checkout
+- [ ] **[k6] Normal order flow**: 1k concurrent checkouts
+- [ ] **[k6] Product listing**: 5k concurrent reads
+- [ ] **[k6] Performance baseline**: P50, P95, P99 latency targets
+
+### 17.5 CI/CD Pipeline
+- [ ] **[GitHub Actions] Pipeline**:
+  - PR: Lint -> Unit Test -> Integration Test -> Build
+  - Main: + Security Scan -> Deploy Staging -> E2E Test -> Deploy Production
+- [ ] **[Docker] Dockerfiles**: backend (multi-stage), frontend (multi-stage)
+- [ ] **[Docker Compose] Production**: docker-compose.prod.yml
+
+---
+
+# STAGE 3: MICROSERVICES EVOLUTION
+
+---
+
+## Phase 18: Extract IAM Service [NOT STARTED]
+
+> DEP: Stage 2 complete, all tests passing
+> WHY: IAM is the most independent context, easiest to extract first
+> ADR: Strangler Fig pattern for gradual extraction
+
+### 18.1 Service Setup
+- [ ] **[NestJS] New project**: iam-service
+- [ ] **[PostgreSQL] Separate database**: iam_db
+- [ ] **[Prisma] IAM schema only**: users, permissions, role_permissions, seller_applications, user_sessions
+
+### 18.2 JWT RS256
+> ADR #13 (v1): JWT RS256 asymmetric. Auth service holds private key, others verify with public key
+
+- [ ] **[NestJS] RS256 key pair**: generate RSA keys
+- [ ] **[IAM Service] Sign tokens** with private key
+- [ ] **[Main Service] Verify tokens** with public key (no shared secret)
+
+### 18.3 gRPC Interface
+- [ ] **[Protobuf] IAM service definition**:
+  - ValidateToken(token) -> { valid, userId, role, permissions }
+  - CheckPermission(role, permission) -> { allowed }
+  - CheckOwnership(userId, resourceType, resourceId) -> { isOwner }
+  - GetUser(userId) -> { user }
+- [ ] **[NestJS] gRPC server** (IAM) + client (Main)
+
+### 18.4 Event Communication
+- [ ] **[RabbitMQ -> Kafka]** migration for event streaming
+- [ ] **[Events]**: seller.approved, user.banned, role.changed -> consumed by Main service
+
+### 18.5 Contract Testing
+- [ ] **[Pact] Consumer-driven contracts**: Main (consumer) defines expectations, IAM (provider) verifies
+
+---
+
+## Phase 19: API Gateway & Service Discovery [NOT STARTED]
+
+### 19.1 API Gateway
+- [ ] **[Kong/Nginx] Gateway setup**: route /api/auth -> IAM, /api/* -> Main, /api/search -> Search
+- [ ] **[Gateway] Cross-cutting**: rate limiting, JWT pre-validation, request logging, CORS
+
+### 19.2 Distributed Tracing
+- [ ] **[OpenTelemetry] Instrumentation**: auto-instrument NestJS, Prisma, Redis, RabbitMQ
+- [ ] **[Jaeger] Trace visualization**: full request path across services
+
+### 19.3 Service Health & Discovery
+- [ ] **[Kubernetes] Deployment manifests**: IAM, Main, Search services
+- [ ] **[Kubernetes] Service discovery**: ClusterIP services
+- [ ] **[Kubernetes] Health probes**: liveness, readiness
+- [ ] **[Kubernetes] HPA**: auto-scaling based on CPU/memory/custom metrics
+
+---
+
+# BONUS & FUTURE
+
+## B.1 Advanced Features (post-Stage 3)
+- [ ] GraphQL BFF layer (mobile vs web optimization)
+- [ ] Redis Cluster (horizontal scaling)
+- [ ] PostgreSQL Read Replicas
+- [ ] Database sharding (by userId/shopId)
+- [ ] ClickHouse for analytics (OLAP)
+- [ ] Machine Learning: recommendation engine, fraud detection
+- [ ] Multi-language support (i18n)
+- [ ] Multi-currency support (VND, USD, ...)
+- [ ] Mobile app (React Native)
+- [ ] Affiliate/Referral program
+- [ ] Live streaming commerce
+- [ ] Chat system (buyer <-> seller)
+
+## B.2 ADR Index
+| # | Topic | Decision | Phase |
+|---|-------|----------|-------|
+| 1 | Flash Sale concurrency | Redis DECRBY + Lua | 9 |
+| 2 | Message queue | RabbitMQ (monolith) -> Kafka (micro) | 7, 18 |
+| 3 | Distributed transaction | Saga Choreography | 7 |
+| 4 | Auth token management | JWT + Redis Blocklist | 2 |
+| 5 | Caching strategy | Cache Aside + Multi-level | 5, 9 |
+| 6 | Event publishing | Outbox Pattern | 7 |
+| 7 | Read optimization | CQRS materialized table | 5 |
+| 8 | Connection pooling | PgBouncer transaction mode | 13 |
+| 9 | Stock decrement | Redis DECRBY vs Redlock | 9 |
+| 10 | Pagination | Cursor-based (keyset) | 5 |
+| 11 | Category tree | Closure Table | 5 |
+| 12 | DB schema isolation | PostgreSQL schemas per context | 1 |
+| 13 | FK constraints | ON in monolith, OFF in microservices | 1 |
+| 14 | File dedup | Checksum + Reference counting | 5 |
+| 15 | Notification | Multi-channel dispatcher | 10 |
