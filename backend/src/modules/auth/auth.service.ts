@@ -125,15 +125,14 @@ export class AuthService {
         const user_id = payload.sub;
         const sid = payload.sid;
 
-        const storedToken = await redisClient.get(`refresh_token:${sid}`);
+        // GETDEL: atomic GET + DELETE — tránh race condition khi 2 request đồng thời refresh
+        // Request đầu tiên nhận token và xóa nó; request thứ hai nhận null → bị reject
+        const storedToken = await redisClient.getdel(`refresh_token:${sid}`);
         if (!storedToken || storedToken !== refresh_token) {
-            await redisClient.del(`refresh_token:${sid}`);
             await redisClient.zrem(`user_sessions:${user_id}`, sid);
             throw new UnauthorizedException('Refresh token không hợp lệ');
         }
-
-        // Xoá refresh token hiện tại để đẻ ra cái mới (Rotation)
-        await redisClient.del(`refresh_token:${sid}`);
+        // Không cần DEL riêng — GETDEL đã xóa token atomically ở trên
 
         const user = await this.prismaServ.user.findUnique({
             where: { id: user_id },

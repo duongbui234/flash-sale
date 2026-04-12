@@ -10,7 +10,7 @@ import { Role } from 'src/shared/constants/role.constant';
 export class ProductService {
     constructor(
         private readonly productRepository: ProductRepository,
-        private readonly prisma: PrismaService
+        private readonly prisma: PrismaService,
     ) {}
 
     async create(data: CreateProductDto, user: { id: string; role: string }) {
@@ -106,6 +106,14 @@ export class ProductService {
     async addSku(productId: string, data: CreateSkuDto) {
         const product = await this.productRepository.findOne(productId);
         if (!product) throw new NotFoundException('Không tìm thấy sản phẩm');
+
+        // Validate: SKU attributes phải khớp với schema attributes của product
+        const declaredAttrNames = product.attributes.map((a) => a.name).sort();
+        const skuAttrNames = Object.keys(data.attributes).sort();
+        if (JSON.stringify(skuAttrNames) !== JSON.stringify(declaredAttrNames)) {
+            throw new BadRequestException(`SKU "${data.sku}" phải có đủ attributes: [${declaredAttrNames.join(', ')}]`);
+        }
+
         return this.productRepository.addSku(productId, data);
     }
 }
