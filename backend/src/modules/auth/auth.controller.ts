@@ -4,6 +4,7 @@ import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
+import { Public } from 'src/common/decorators/public.decorator';
 import type { Request, Response } from 'express';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 
@@ -30,6 +31,7 @@ export class AuthController {
     }
 
     @Post('register')
+    @Public()
     @ApiOperation({ summary: 'Đăng ký tài khoản' })
     @ResponseMessage('Đăng ký thành công')
     @ApiResponse({ status: 201, description: 'Đăng ký thành công' })
@@ -41,6 +43,7 @@ export class AuthController {
     }
 
     @Post('login')
+    @Public()
     @ApiOperation({ summary: 'Đăng nhập tài khoản' })
     @ResponseMessage('Đăng nhập thành công')
     @ApiResponse({ status: 200, description: 'Đăng nhập thành công' })
@@ -52,6 +55,7 @@ export class AuthController {
     }
 
     @Post('refresh')
+    @Public()
     @ApiOperation({ summary: 'Làm mới token' })
     @ResponseMessage('Làm mới token thành công')
     @ApiBearerAuth()
