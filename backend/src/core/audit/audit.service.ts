@@ -23,6 +23,12 @@ export class AuditService {
      * Tự động lấy correlationId, IP, userAgent từ RequestContext.
      */
     log(entry: AuditEntry): void {
+        // Capture ĐỒNG BỘ ngay khi được gọi — tránh mất AsyncLocalStorage context
+        // nếu caller đã qua một await boundary trước đó
+        const correlationId = RequestContext.getCorrelationId();
+        const ipAddress = RequestContext.getIp();
+        const userAgent = RequestContext.getUserAgent();
+
         this.prisma.auditLog
             .create({
                 data: {
@@ -32,9 +38,9 @@ export class AuditService {
                     entityId: entry.entityId,
                     oldValue: entry.oldValue ?? undefined,
                     newValue: entry.newValue ?? undefined,
-                    correlationId: RequestContext.getCorrelationId(),
-                    ipAddress: RequestContext.getIp(),
-                    userAgent: RequestContext.getUserAgent(),
+                    correlationId,
+                    ipAddress,
+                    userAgent,
                 },
             })
             .catch((err: Error) => {

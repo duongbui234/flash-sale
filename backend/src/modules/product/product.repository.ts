@@ -1,5 +1,3 @@
-
-
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
@@ -80,12 +78,12 @@ export class ProductRepository {
     }
 
     async findOne(id: string, options?: FindOneOptions) {
-        const where: any = { id };
-        if (!options?.includeDeleted) {
-            where.deleted = 0;
-        }
-        return this.prisma.product.findUnique({
-            where,
+        // findFirst thay vì findUnique để cho phép filter thêm cột deleted (không phải unique field)
+        return this.prisma.product.findFirst({
+            where: {
+                id,
+                ...(options?.includeDeleted ? {} : { deleted: 0 }),
+            },
             include: {
                 attributes: {
                     orderBy: { position: 'asc' },
@@ -122,7 +120,18 @@ export class ProductRepository {
     }
 
     async restore(id: string) {
-        return this.prisma.product.update({ where: { id }, data: { deleted: 0 } });
+        return this.prisma.$transaction([
+            // 1. Restore tất cả SKUs (softDelete đã set status: 0 cho chúng)
+            this.prisma.productSku.updateMany({
+                where: { productId: id },
+                data: { status: 1 },
+            }),
+            // 2. Restore product
+            this.prisma.product.update({
+                where: { id },
+                data: { deleted: 0, deletedAt: null },
+            }),
+        ]);
     }
 
     async findSkuByIdAndProduct(skuId: string, productId: string) {

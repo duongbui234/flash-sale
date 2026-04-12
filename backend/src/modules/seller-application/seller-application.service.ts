@@ -45,24 +45,28 @@ export class SellerApplicationService {
     }
 
     async approve(applicationId: string, adminId: string) {
+        // Lấy app NGOÀI transaction để phân biệt NOT_FOUND vs CONFLICT rõ ràng
         const app = await this.prisma.sellerApplication.findUnique({
             where: { id: applicationId },
         });
-
         if (!app) throw new NotFoundException('Không tìm thấy đơn đăng ký');
-        if (app.status === 'APPROVED') throw new ConflictException('Đơn này đã được duyệt rồi');
 
-        // SỨC MẠNH CỦA PRISMA TRANSACTION: Atomic 100%
+        // ATOMIC: updateMany với WHERE status = 'PENDING' — SQL UPDATE row-level lock
+        // Nếu 2 admin approve đồng thời: chỉ 1 request thắng (count=1), request còn lại count=0
         const result = await this.prisma.$transaction(async (tx) => {
-            // 1. Cập nhật status đơn thành APPROVED
-            const updatedApp = await tx.sellerApplication.update({
-                where: { id: applicationId },
+            const { count } = await tx.sellerApplication.updateMany({
+                where: { id: applicationId, status: 'PENDING' },
                 data: {
                     status: 'APPROVED',
                     reviewedBy: adminId,
                     reviewedAt: new Date(),
                 },
             });
+
+            if (count === 0) {
+                // Đơn không còn ở trạng thái PENDING — đã được xử lý bởi admin khác
+                throw new ConflictException('Đơn này đã được xử lý rồi');
+            }
 
             // 2. Tạo Shop
             const newShop = await tx.shop.create({
@@ -73,13 +77,13 @@ export class SellerApplicationService {
                 },
             });
 
-            // 3. Nâng function cho Lão Nam từ USER -> SELLER
+            // 3. Nâng role từ USER → SELLER
             await tx.user.update({
                 where: { id: app.userId },
                 data: { role: 'SELLER' },
             });
 
-            return { updatedApp, newShop };
+            return { newShop };
         });
 
         this.logger.log(`Approved seller application ${applicationId} for user ${app.userId}`);
@@ -99,7 +103,7 @@ export class SellerApplicationService {
             shopName: result.newShop.name,
         });
 
-        return result.updatedApp;
+        return { applicationId, status: 'APPROVED', shopId: result.newShop.id };
     }
 
     async reject(applicationId: string, adminId: string, dto: RejectSellerDto) {
