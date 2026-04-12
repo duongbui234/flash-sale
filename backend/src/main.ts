@@ -1,16 +1,17 @@
 import 'dotenv/config'; // ← Dòng này PHẢI ĐỨNG ĐẦU TIÊN
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
-import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
 import { winstonConfig } from './core/logger/winston.config';
 import { WinstonModule } from 'nest-winston';
 
 async function bootstrap() {
-    const app = await NestFactory.create(AppModule, {
+    const app = await NestFactory.create<NestExpressApplication>(AppModule, {
         logger: WinstonModule.createLogger(winstonConfig),
     });
 
@@ -36,8 +37,14 @@ async function bootstrap() {
     const document = SwaggerModule.createDocument(app, config);
     SwaggerModule.setup('api/docs', app, document);
 
+    // H-15: trust proxy — req.ip trả về IP thật của client đằng sau Nginx/ALB
+    app.set('trust proxy', 1);
+
+    // H-14: Helmet — thêm security headers (X-Frame-Options, HSTS, CSP, ...)
+    app.use(helmet());
     app.use(cookieParser());
-    app.useGlobalFilters(new HttpExceptionFilter());
+
+    // HttpExceptionFilter được đăng ký qua APP_FILTER trong AppModule để có DI (Winston logger)
     app.useGlobalPipes(
         new ValidationPipe({
             whitelist: true, // Hành động tự động chặt đứt các key rác rưởi người dùng cố tình nhét thêm vào Postman hòng phá API
@@ -60,4 +67,4 @@ async function bootstrap() {
     await app.listen(configService.getOrThrow<number>('PORT'));
     logger.log(`Application is running on: ${await app.getUrl()}`);
 }
-bootstrap();
+void bootstrap();

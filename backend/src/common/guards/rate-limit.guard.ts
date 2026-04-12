@@ -1,80 +1,52 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Request } from 'express';
 import { RedisService } from 'src/core/cache/redis.service';
+
+interface JwtUser {
+    id?: string;
+}
 
 @Injectable()
 export class RateLimitGuard implements CanActivate {
-    private readonly maxRequests = 100;
-    private readonly windowSeconds = 60;
-    private readonly luaScript = `
-        local count = redis.call('incr', KEYS[1])
-        if count == 1 then
-            redis.call('expire', KEYS[1], ARGV[1])
-        end
-        return count
-    `;
+    constructor(
+        private readonly redisService: RedisService,
+        private readonly configService: ConfigService,
+    ) {}
 
-    constructor(private readonly redisService: RedisService) {}
-
-    // dùng luascript - chuẩn production
     async canActivate(context: ExecutionContext): Promise<boolean> {
-        const request = context.switchToHttp().getRequest();
-        const ip = request.ip;
-        const redisClient = this.redisService.getClient();
+        const request = context.switchToHttp().getRequest<Request>();
+        const userId = (request.user as JwtUser | undefined)?.id;
+        const ip = request.ip ?? 'unknown';
+        const path = request.path;
 
-        const key = `rate_limit:${ip}`;
+        const limit = this.configService.get<number>('RATE_LIMIT_MAX') ?? 100;
+        const windowMs = this.configService.get<number>('RATE_LIMIT_WINDOW_MS') ?? 60_000;
+        const windowSec = Math.ceil(windowMs / 1000);
 
-        // Tăng bộ đếm lên 1
-        const curCount = (await redisClient.eval(this.luaScript, 1, key, this.windowSeconds)) as number;
+        // H-01: Key per-user (hoặc per-IP nếu chưa đăng nhập) + per-path
+        const key = `rate_limit:${userId ?? ip}:${path}`;
+        const now = Date.now();
+        const windowStart = now - windowMs;
+        // Member phải unique trong mỗi request để tránh ZADD ghi đè
+        const member = `${now}-${Math.random().toString(36).slice(2, 8)}`;
 
-        // Nếu vượt quá số request cho phép thì block
-        if (curCount > this.maxRequests) {
-            throw new HttpException('Too many requests', HttpStatus.TOO_MANY_REQUESTS);
-        }
+        // H-02: Sliding window bằng Redis Sorted Set — atomic qua pipeline
+        const pipeline = this.redisService.getClient().pipeline();
+        pipeline.zremrangebyscore(key, 0, windowStart); // xóa entries cũ ngoài window
+        pipeline.zcard(key); // đếm số request trong window
+        pipeline.zadd(key, now, member); // thêm request hiện tại
+        pipeline.expire(key, windowSec + 1); // TTL cleanup
 
-        return true;
-    }
+        const results = await pipeline.exec();
+        // results[1] = [error, count] của ZCARD (trước khi add request này)
+        const currentCount = (results?.[1]?.[1] as number) ?? 0;
 
-    // cách 2 pipeline - performance cao
-    async canActivatePipeline(context: ExecutionContext): Promise<boolean> {
-        const request = context.switchToHttp().getRequest();
-        const ip = request.ip;
-        const redisClient = this.redisService.getClient();
-
-        const key = `rate_limit:${ip}`;
-
-        const pipeline = redisClient.pipeline();
-        pipeline.incr(key);
-        pipeline.expire(key, this.windowSeconds);
-        const result = await pipeline.exec();
-        // result = [[null, 1], [null, 60]]
-        // results[0] = [error, value] của lệnh incr
-        // results[1] = [error, value] của lệnh expire
-
-        const curCount = result?.[0]?.[1] as number;
-
-        if (curCount > this.maxRequests) {
-            throw new HttpException('Too many requests', HttpStatus.TOO_MANY_REQUESTS);
-        }
-
-        return true;
-    }
-
-    // cách 3: đơn giản
-    private async canActivateCommon(context: ExecutionContext): Promise<boolean> {
-        const redisClient = this.redisService.getClient();
-        const request = context.switchToHttp().getRequest();
-        const ip = request.ip;
-        const key = `rate_limit:${ip}`;
-
-        // Tăng bộ đếm lên 1
-        const curCount = await redisClient.incr(key);
-        if (curCount === 1) {
-            await redisClient.expire(key, this.windowSeconds);
-        }
-
-        // Nếu vượt quá số request cho phép thì block
-        if (curCount > this.maxRequests) {
-            throw new HttpException('Too many requests', HttpStatus.TOO_MANY_REQUESTS);
+        if (currentCount >= limit) {
+            throw new HttpException(
+                `Quá nhiều request. Vui lòng thử lại sau ${windowSec} giây.`,
+                HttpStatus.TOO_MANY_REQUESTS,
+            );
         }
 
         return true;

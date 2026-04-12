@@ -107,6 +107,12 @@ export class SellerApplicationService {
     }
 
     async reject(applicationId: string, adminId: string, dto: RejectSellerDto) {
+        // H-09: fetch TRƯỚC update để capture oldValue đúng (sau update app.status đã là 'REJECTED')
+        const existing = await this.prisma.sellerApplication.findUnique({
+            where: { id: applicationId },
+        });
+        if (!existing) throw new NotFoundException('Không tìm thấy đơn đăng ký');
+
         const app = await this.prisma.sellerApplication.update({
             where: { id: applicationId },
             data: {
@@ -123,7 +129,7 @@ export class SellerApplicationService {
             action: 'seller_application.rejected',
             entityType: 'SellerApplication',
             entityId: applicationId,
-            oldValue: { status: app.status },
+            oldValue: { status: existing.status },
             newValue: { status: 'REJECTED', rejectReason: dto.reason },
         });
 

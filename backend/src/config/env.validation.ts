@@ -35,4 +35,7 @@ export const envValidationSchema = Joi.object({
     // Rate Limit
     RATE_LIMIT_MAX: Joi.number().default(100),
     RATE_LIMIT_WINDOW_MS: Joi.number().default(60000),
+
+    // Security
+    BCRYPT_ROUNDS: Joi.number().min(10).max(14).default(12),
 });

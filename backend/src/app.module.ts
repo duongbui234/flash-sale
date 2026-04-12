@@ -1,8 +1,9 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
+import { APP_INTERCEPTOR, APP_GUARD, APP_FILTER } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { WinstonModule } from 'nest-winston';
 import { EventEmitterModule } from '@nestjs/event-emitter';
+import { TerminusModule } from '@nestjs/terminus';
 
 // Core — Infrastructure modules
 import { RedisModule } from './core/cache/redis.module';
@@ -15,8 +16,10 @@ import { winstonConfig } from './core/logger/winston.config';
 // Common — NestJS pipeline
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
 import { RateLimitGuard } from './common/guards/rate-limit.guard';
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 
 // Config
 import { envValidationSchema } from './config/env.validation';
@@ -27,6 +30,7 @@ import { ProductModule } from './modules/product/product.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { AuthzModule } from '@modules/authz/authz.module';
 import { SellerApplicationModule } from './modules/seller-application/seller-application.module';
+import { HealthModule } from './health/health.module';
 import appConfig from '@config/app.config';
 
 @Module({
@@ -39,6 +43,7 @@ import appConfig from '@config/app.config';
             load: [appConfig],
         }),
         EventEmitterModule.forRoot(),
+        TerminusModule,
         RedisModule,
         AuthModule,
         AuthzModule,
@@ -49,11 +54,16 @@ import appConfig from '@config/app.config';
         UploadModule,
         AuditModule,
         SellerApplicationModule,
+        HealthModule,
     ],
     controllers: [],
     providers: [
+        // H-13: HttpExceptionFilter qua APP_FILTER để có DI (Winston logger được inject đúng cách)
+        { provide: APP_FILTER, useClass: HttpExceptionFilter },
         { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
         { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
+        // H-13: JwtAuthGuard global — dùng @Public() để opt-out cho public endpoints
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: RateLimitGuard },
     ],
 })
