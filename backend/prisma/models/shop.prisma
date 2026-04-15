@@ -1,6 +1,6 @@
 model Shop {
   id          String   @id @default(uuid())
-  ownerId     String   @map("owner_id") // Soft-link về User (Chủ cửa hàng)
+  ownerId     String   @map("owner_id") // FK về User (Chủ cửa hàng)
   name        String
   description String?
   logoUrl     String?  @map("logo_url")
@@ -9,7 +9,9 @@ model Shop {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
+  owner    User      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   products Product[]
+  orders   Order[]
 
   @@map("shops")
   @@index([ownerId])

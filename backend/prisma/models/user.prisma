@@ -11,6 +11,12 @@ model User {
     createdAt  DateTime @default(now()) @map("created_at")
     updatedAt  DateTime @updatedAt @map("updated_at")
 
+    // Reverse relations (bắt buộc khi bật FK constraints)
+    shops              Shop[]
+    orders             Order[]
+    carts              Cart[]
+    sellerApplication  SellerApplication?
+
     @@map("users")
 }
 

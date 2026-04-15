@@ -61,7 +61,7 @@ model FileReference {
     deletedAt   DateTime?   @map("deleted_at")
 
     // Relations
-    fileObject  FileObject  @relation(fields: [fileId], references: [id])
+    fileObject  FileObject  @relation(fields: [fileId], references: [id], onDelete: Cascade)
 
     @@map("file_references")
     @@index([fileId])

@@ -13,6 +13,8 @@ model SellerApplication {
     createdAt DateTime @default(now()) @map("created_at")
     updatedAt DateTime @updatedAt @map("updated_at")
 
+    user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
     @@map("seller_applications")
 }
 
