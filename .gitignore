@@ -113,3 +113,11 @@ backend/prisma.config.js.map
 backend/prisma/**/*.js
 backend/prisma/**/*.d.ts
 backend/prisma/**/*.js.map
+
+# Claude Code runtime (local-only)
+.claude/scheduled_tasks.lock
+.claude/projects/
+.claude/worktrees/
+.claude/settings.local.json
+.claude/logs/
+.claude/*.log

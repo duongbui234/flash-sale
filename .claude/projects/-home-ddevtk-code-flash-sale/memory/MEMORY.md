@@ -1,1 +1,0 @@
-- [Luôn viết tiếng Việt có dấu](feedback_vietnamese_diacritics.md) — Mọi output tiếng Việt phải có dấu đầy đủ, không viết không dấu
