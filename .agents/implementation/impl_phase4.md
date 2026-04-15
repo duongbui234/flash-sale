@@ -1,1810 +1,857 @@
-# Phase 4: Seller Onboarding & Approval Flow
+# Phase 4: Seller Onboarding & Shop Management — Phần còn lại
 
-## Tại sao Phase này quan trọng?
-
-Seller Onboarding là **cửa ngõ kinh doanh** của platform. Làm sai ở đây ảnh hưởng trực tiếp đến doanh thu:
-
-**Business consequences nếu implement sai:**
-- Không có approval flow → bot/scammer tự đăng ký bán hàng → platform mất uy tín
-- Không atomic → seller profile tạo xong nhưng role chưa được cấp → seller không login được → support ticket tăng
-- Không idempotent → submit form 2 lần → 2 seller profile → data conflict
-- Không có state machine → seller nhảy thẳng từ PENDING sang ACTIVE mà không qua review → bypass compliance
-
-**Thực tế từ các platform lớn:**
-- Shopee/Lazada: Seller onboarding average 3-5 ngày review (KYC + document verification)
-- Amazon: Seller account có thể bị suspend bất cứ lúc nào nếu vi phạm policy → cần clear state machine
-- Stripe Connect: Custom account onboarding dùng multi-step flow với webhook để notify khi complete
-
-**Kỹ thuật core cần master:**
-1. **State Machine** — Seller application đi qua các trạng thái rõ ràng, không nhảy lung tung
-2. **Atomic Transaction** — Profile tạo + Role assign phải xảy ra cùng nhau hoặc không xảy ra
-3. **Approval Workflow** — Admin review với reason, audit trail đầy đủ
-4. **Event-driven state change** — Khi approved, trigger downstream actions (send email, create shop, etc.)
-
-Phase này cover 4 chủ đề:
-1. **Seller Application State Machine** — FSM với valid transitions
-2. **Atomic Profile Creation** — Prisma transaction đảm bảo consistency
-3. **Admin Approval Flow** — Review workflow với audit
-4. **Post-approval Side Effects** — Event-driven downstream actions
+> **DEP:** Phase 3 (Authorization — DONE), Phase 4.1 (Seller Application — DONE)
+> **Stack:** NestJS, Prisma, Redis (cache)
+> **Patterns:** Ownership Strategy, CRUD Repository, AuditService fire-and-forget
 
 ---
 
-## 1. Seller Application State Machine
+## Tại sao Phase này quan trọng
 
-### WHY — Tại sao cần State Machine?
+Phase 4.1 (Seller Application) đã hoàn thành: seller nộp đơn, admin duyệt/từ chối, khi duyệt
+thì tạo Shop + nâng role `USER → SELLER` trong một transaction nguyên tử. Phần còn lại là
+**Shop Management** — cho phép seller quản lý shop của mình (cập nhật tên, mô tả, logo), và
+admin quản lý trạng thái shop (active/inactive/banned).
 
-**Không có State Machine:**
-```typescript
-// ❌ Chaos — bất kỳ đâu cũng có thể update status
-sellerService.approve(id);    // ProductController gọi được
-adminService.approve(id);     // OK
-someOtherService.approve(id); // Cũng OK??? Bug!
-
-// Seller REJECTED lại được APPROVED mà không qua review lại
-// Seller ACTIVE bị set về PENDING (downgrade không có reason)
-// Race condition: 2 admin approve cùng lúc → double-fire side effects
-```
-
-**Với State Machine:**
-```
-Transitions được định nghĩa rõ ràng:
-PENDING_REVIEW → UNDER_REVIEW   (admin bắt đầu review)
-UNDER_REVIEW   → APPROVED       (admin approve)
-UNDER_REVIEW   → REJECTED       (admin reject, cần reason)
-REJECTED       → PENDING_REVIEW (seller resubmit với info mới)
-APPROVED       → SUSPENDED      (vi phạm policy)
-SUSPENDED      → APPROVED       (appeal thành công)
-
-Invalid transition → throw exception ngay:
-PENDING_REVIEW → APPROVED       → ❌ InvalidTransitionException
-APPROVED       → PENDING_REVIEW → ❌ InvalidTransitionException
-```
-
-**FSM (Finite State Machine) pattern:**
-- Mỗi state có set transitions hợp lệ
-- Transition có thể có guard condition (chỉ admin mới trigger được APPROVED)
-- Transition có thể có side effects (send email khi APPROVED)
-
-### HOW — Implement State Machine
-
-**Bước 1: Define States và Transitions**
-
-```typescript
-// src/modules/seller/seller-application.states.ts
-
-export enum SellerApplicationStatus {
-  /** Mới submit, chờ admin bắt đầu review */
-  PENDING_REVIEW = 'PENDING_REVIEW',
-
-  /** Admin đang review */
-  UNDER_REVIEW = 'UNDER_REVIEW',
-
-  /** Approved — seller có thể bán hàng */
-  APPROVED = 'APPROVED',
-
-  /** Rejected — seller cần resubmit */
-  REJECTED = 'REJECTED',
-
-  /** Suspended — vi phạm policy, tạm dừng hoạt động */
-  SUSPENDED = 'SUSPENDED',
-}
-
-export enum SellerApplicationEvent {
-  /** Admin bắt đầu review application */
-  START_REVIEW = 'START_REVIEW',
-
-  /** Admin approve */
-  APPROVE = 'APPROVE',
-
-  /** Admin reject (require reason) */
-  REJECT = 'REJECT',
-
-  /** Seller resubmit sau khi bị reject */
-  RESUBMIT = 'RESUBMIT',
-
-  /** Admin suspend seller */
-  SUSPEND = 'SUSPEND',
-
-  /** Admin unsuspend seller (appeal success) */
-  UNSUSPEND = 'UNSUSPEND',
-}
-
-export interface TransitionConfig {
-  from: SellerApplicationStatus;
-  event: SellerApplicationEvent;
-  to: SellerApplicationStatus;
-
-  /** Guard: điều kiện để transition được phép */
-  guard?: (context: TransitionContext) => boolean;
-
-  /** Side effect sau khi transition thành công */
-  onSuccess?: string[]; // Event names để emit
-}
-
-export interface TransitionContext {
-  actorRole: string;
-  reason?: string;
-}
-
-/**
- * Transition table — source of truth cho FSM
- * Thêm transition mới chỉ cần thêm vào đây
- */
-export const SELLER_APPLICATION_TRANSITIONS: TransitionConfig[] = [
-  {
-    from: SellerApplicationStatus.PENDING_REVIEW,
-    event: SellerApplicationEvent.START_REVIEW,
-    to: SellerApplicationStatus.UNDER_REVIEW,
-    guard: (ctx) => ['ADMIN', 'MODERATOR'].includes(ctx.actorRole),
-    onSuccess: ['seller.review.started'],
-  },
-  {
-    from: SellerApplicationStatus.UNDER_REVIEW,
-    event: SellerApplicationEvent.APPROVE,
-    to: SellerApplicationStatus.APPROVED,
-    guard: (ctx) => ctx.actorRole === 'ADMIN',
-    onSuccess: ['seller.approved'], // Trigger email + role upgrade
-  },
-  {
-    from: SellerApplicationStatus.UNDER_REVIEW,
-    event: SellerApplicationEvent.REJECT,
-    to: SellerApplicationStatus.REJECTED,
-    guard: (ctx) => ['ADMIN', 'MODERATOR'].includes(ctx.actorRole) && !!ctx.reason,
-    onSuccess: ['seller.rejected'],
-  },
-  {
-    from: SellerApplicationStatus.REJECTED,
-    event: SellerApplicationEvent.RESUBMIT,
-    to: SellerApplicationStatus.PENDING_REVIEW,
-    guard: (ctx) => ctx.actorRole === 'SELLER' || ctx.actorRole === 'BUYER',
-    onSuccess: ['seller.resubmitted'],
-  },
-  {
-    from: SellerApplicationStatus.APPROVED,
-    event: SellerApplicationEvent.SUSPEND,
-    to: SellerApplicationStatus.SUSPENDED,
-    guard: (ctx) => ctx.actorRole === 'ADMIN' && !!ctx.reason,
-    onSuccess: ['seller.suspended'],
-  },
-  {
-    from: SellerApplicationStatus.SUSPENDED,
-    event: SellerApplicationEvent.UNSUSPEND,
-    to: SellerApplicationStatus.APPROVED,
-    guard: (ctx) => ctx.actorRole === 'ADMIN',
-    onSuccess: ['seller.unsuspended'],
-  },
-];
-```
-
-**Bước 2: State Machine Service**
-
-```typescript
-// src/modules/seller/seller-application.fsm.ts
-import { Injectable } from '@nestjs/common';
-import {
-  SellerApplicationStatus,
-  SellerApplicationEvent,
-  TransitionContext,
-  SELLER_APPLICATION_TRANSITIONS,
-  TransitionConfig,
-} from './seller-application.states';
-
-export class InvalidTransitionException extends Error {
-  constructor(
-    from: SellerApplicationStatus,
-    event: SellerApplicationEvent,
-    reason?: string,
-  ) {
-    super(
-      `Invalid transition: cannot apply event '${event}' to status '${from}'` +
-      (reason ? `. Reason: ${reason}` : ''),
-    );
-    this.name = 'InvalidTransitionException';
-  }
-}
-
-export interface TransitionResult {
-  previousStatus: SellerApplicationStatus;
-  newStatus: SellerApplicationStatus;
-  eventsToEmit: string[];
-}
-
-@Injectable()
-export class SellerApplicationFSM {
-  /**
-   * Attempt transition và return result
-   * Không có side effects — caller chịu trách nhiệm emit events
-   *
-   * @throws InvalidTransitionException nếu transition không hợp lệ
-   * @throws Error nếu guard condition fail
-   */
-  transition(
-    currentStatus: SellerApplicationStatus,
-    event: SellerApplicationEvent,
-    context: TransitionContext,
-  ): TransitionResult {
-    // Tìm transition config khớp với from + event
-    const config = SELLER_APPLICATION_TRANSITIONS.find(
-      (t) => t.from === currentStatus && t.event === event,
-    );
-
-    // Không có transition nào match → invalid
-    if (!config) {
-      throw new InvalidTransitionException(currentStatus, event);
-    }
-
-    // Evaluate guard condition
-    if (config.guard && !config.guard(context)) {
-      throw new InvalidTransitionException(
-        currentStatus,
-        event,
-        `Guard condition failed. Actor role: ${context.actorRole}`,
-      );
-    }
-
-    return {
-      previousStatus: currentStatus,
-      newStatus: config.to,
-      eventsToEmit: config.onSuccess ?? [],
-    };
-  }
-
-  /**
-   * Check xem transition có valid không (không throw)
-   */
-  canTransition(
-    currentStatus: SellerApplicationStatus,
-    event: SellerApplicationEvent,
-    context: TransitionContext,
-  ): boolean {
-    try {
-      this.transition(currentStatus, event, context);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * Lấy tất cả transitions có thể từ status hiện tại
-   */
-  getAvailableTransitions(
-    currentStatus: SellerApplicationStatus,
-  ): TransitionConfig[] {
-    return SELLER_APPLICATION_TRANSITIONS.filter(
-      (t) => t.from === currentStatus,
-    );
-  }
-}
-```
-
-### ⚠️ PITFALLS — State Machine
-
-**PITFALL 1: Update status trực tiếp mà không qua FSM**
-
-```typescript
-// ❌ WRONG — bypass state machine
-await this.prisma.sellerApplication.update({
-  where: { id },
-  data: { status: 'APPROVED' }, // Không check transition hợp lệ!
-});
-
-// Tại sao sai:
-// Status có thể nhảy từ PENDING_REVIEW → APPROVED (bỏ qua UNDER_REVIEW)
-// Guard condition không được check → không cần admin role để approve
-
-// ✅ CORRECT — luôn dùng FSM
-const result = this.fsm.transition(
-  currentApplication.status,
-  SellerApplicationEvent.APPROVE,
-  { actorRole: user.role },
-);
-// Nếu transition invalid → throw exception trước khi chạm DB
-await this.prisma.sellerApplication.update({
-  where: { id },
-  data: { status: result.newStatus },
-});
-```
-
-**PITFALL 2: Race condition khi 2 admin review cùng lúc**
-
-```typescript
-// ❌ WRONG — read-modify-write không atomic
-const app = await this.prisma.sellerApplication.findUnique({ where: { id } });
-// Admin A đọc: UNDER_REVIEW
-// Admin B đọc: UNDER_REVIEW
-const result = this.fsm.transition(app.status, APPROVE, context);
-// Admin A update → APPROVED, emit seller.approved
-// Admin B update → APPROVED lại, emit seller.approved LẦN 2 → double email!
-
-// ✅ CORRECT — dùng optimistic locking hoặc DB-level check
-await this.prisma.sellerApplication.updateMany({
-  where: {
-    id,
-    status: SellerApplicationStatus.UNDER_REVIEW, // Chỉ update nếu vẫn UNDER_REVIEW
-  },
-  data: { status: SellerApplicationStatus.APPROVED },
-});
-// Nếu affected rows = 0 → đã bị update bởi admin khác → throw ConflictException
-```
+Đây là **tiền đề bắt buộc** cho:
+- **Phase 5 (Product):** Product thuộc về Shop, cần Shop active để tạo product
+- **Phase 6 (Cart):** Cart items nhóm theo `shopId` — cần Shop info để hiển thị
+- **Phase 7 (Order):** Order gắn với Shop, cần verify shop status trước khi đặt hàng
 
 ---
 
-## 2. Prisma Schema cho Seller Onboarding
+## Trạng thái hiện tại
 
-**Bước 1: Schema Definition**
+| Item | Status | Ghi chú |
+|------|--------|---------|
+| 4.1 Seller Application | DONE | `backend/src/modules/seller-application/` |
+| 4.2 Shop CRUD | NOT STARTED | Cần tạo module mới |
+| ShopOwnershipStrategy | NOT STARTED | Cần thêm vào `authz/strategies/ownership/` |
+| Shop status management | NOT STARTED | Admin endpoint riêng |
+
+---
+
+## Prisma Schema hiện tại
+
+Shop model **đã tồn tại** trong `backend/prisma/models/shop.prisma`:
 
 ```prisma
-// prisma/models/seller.prisma
-
-model SellerApplication {
+model Shop {
   id          String   @id @default(uuid())
-  userId      String   @unique // 1 user chỉ có 1 application (unique constraint)
-  status      String   @default("PENDING_REVIEW")
-
-  // Business info
-  businessName    String
-  businessType    String   // INDIVIDUAL | COMPANY | ENTERPRISE
-  taxId           String?  // Mã số thuế (nullable cho INDIVIDUAL)
-  businessAddress String
-
-  // Contact
-  contactPhone    String
-  contactEmail    String
-
-  // Documents (MinIO object keys — Phase 5)
-  identityDocUrl  String?  // CCCD/CMND
-  businessDocUrl  String?  // Giấy phép kinh doanh
-
-  // Review info
-  reviewerId      String?  // Admin đang review
-  reviewNote      String?  // Lý do reject/approve
-  reviewedAt      DateTime?
-
-  // Resubmission tracking
-  submissionCount Int      @default(1)
-  lastResubmitAt  DateTime?
-
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  // Relations
-  user              User              @relation(fields: [userId], references: [id])
-  reviewer          User?             @relation("ReviewerApplications", fields: [reviewerId], references: [id])
-  statusHistories   ApplicationStatusHistory[]
-
-  @@index([status])        // Admin query by status
-  @@index([reviewerId])    // Reviewer query own applications
-  @@index([createdAt])     // Sort by date
-}
-
-/**
- * Audit trail cho mọi status change
- * Immutable — không update, chỉ insert
- */
-model ApplicationStatusHistory {
-  id            String   @id @default(uuid())
-  applicationId String
-  fromStatus    String
-  toStatus      String
-  event         String   // SellerApplicationEvent
-  actorId       String   // Ai trigger transition
-  actorRole     String
-  reason        String?  // Lý do reject/suspend
-  metadata      Json?    // Extra context
-
-  createdAt     DateTime @default(now())
-
-  application   SellerApplication @relation(fields: [applicationId], references: [id])
-
-  @@index([applicationId])
-  @@index([actorId])
-}
-
-model SellerProfile {
-  id          String   @id @default(uuid())
-  userId      String   @unique
-  shopName    String   @unique
-  shopSlug    String   @unique  // URL-friendly: "my-shop-123"
+  ownerId     String   @map("owner_id")
+  name        String
   description String?
-  logoUrl     String?
-  bannerUrl   String?
+  logoUrl     String?  @map("logo_url")
+  status      Int      @default(1) // 1: Active, 0: Inactive, -1: Banned
+  deleted     Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
-  // Rating (denormalized từ reviews, update qua background job)
-  ratingAvg   Decimal  @default(0) @db.Decimal(3, 2)
-  ratingCount Int      @default(0)
-  totalSales  Int      @default(0)
+  products Product[]
 
-  // Financial (integer cents/đồng — Phase 0)
-  totalRevenue      BigInt @default(0)
-  pendingPayout     BigInt @default(0)
-
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  user        User     @relation(fields: [userId], references: [id])
-  products    Product[]
-
-  @@index([shopSlug])
-  @@index([isActive, ratingAvg]) // Browse sellers by rating
+  @@map("shops")
+  @@index([ownerId])
 }
 ```
+
+**Không cần migration.** Schema đã đủ cho Shop CRUD. Quy ước status dùng integer:
+- `1` = Active (mặc định khi tạo shop từ seller application approval)
+- `0` = Inactive (seller tự tạm ngừng, hoặc admin vô hiệu hóa)
+- `-1` = Banned (admin ban shop vi phạm — không thể tự mở lại)
 
 ---
 
-## 3. Atomic Profile Creation
+## 4.2: Shop Management
 
-### WHY — Tại sao cần Atomic Transaction?
+### WHY
 
-**Scenario không có transaction:**
+Seller cần cập nhật thông tin shop sau khi được duyệt: đổi tên, viết mô tả, upload logo.
+Admin cần quản lý trạng thái shop: vô hiệu hóa shop vi phạm chính sách, hoặc ban vĩnh viễn.
+Người dùng (buyer) cần xem thông tin shop khi mua hàng.
 
-```
-Step 1: Create SellerProfile ✅
-Step 2: Update User.role = 'SELLER' ❌ (DB crash, timeout)
+### Danh sách file cần tạo/sửa
 
-Result:
-- SellerProfile tồn tại
-- User vẫn là BUYER
-- Seller không login được với role SELLER
-- Inconsistent state → manual fix cần thiết
-- Support ticket: "Tôi đã đăng ký seller nhưng không đăng nhập được"
-```
+| File | Hành động | Mục đích |
+|------|-----------|----------|
+| `backend/src/modules/shop/shop.module.ts` | TẠO MỚI | Khai báo module |
+| `backend/src/modules/shop/shop.controller.ts` | TẠO MỚI | REST endpoints |
+| `backend/src/modules/shop/shop.service.ts` | TẠO MỚI | Business logic |
+| `backend/src/modules/shop/shop.repository.ts` | TẠO MỚI | Data access layer |
+| `backend/src/modules/shop/dto/update-shop.dto.ts` | TẠO MỚI | Validation DTO |
+| `backend/src/modules/shop/dto/update-shop-status.dto.ts` | TẠO MỚI | Admin status DTO |
+| `backend/src/modules/authz/strategies/ownership/shop-ownership.strategy.ts` | TẠO MỚI | Ownership check |
+| `backend/src/modules/authz/guards/ownership.guard.ts` | SỬA | Thêm case 'shop' |
+| `backend/src/modules/authz/authz.module.ts` | SỬA | Register strategy |
+| `backend/src/app.module.ts` | SỬA | Import ShopModule |
 
-**Với Prisma Transaction:**
-```
-prisma.$transaction([
-  prisma.sellerProfile.create(...),
-  prisma.user.update({ role: 'SELLER' }),
-  prisma.applicationStatusHistory.create(...),
-])
+---
 
-→ Tất cả succeed hoặc tất cả rollback
-→ Không có partial state
-```
+### A. UpdateShopDto — Validation
 
-**Hai loại Prisma Transaction:**
+**File:** `backend/src/modules/shop/dto/update-shop.dto.ts`
 
-| Type | Dùng khi | Timeout |
-|---|---|---|
-| Sequential (array) | Các operations độc lập, không cần kết quả của nhau | 5s default |
-| Interactive ($transaction callback) | Operation sau cần data từ operation trước | Custom |
-
-### HOW — Implement Seller Onboarding Flow
-
-**Bước 1: DTOs**
+Seller chỉ được cập nhật: `name`, `description`, `logoUrl`. Không được tự đổi `status`,
+`ownerId`, hay bất kỳ field nhạy cảm nào.
 
 ```typescript
-// src/modules/seller/dto/submit-application.dto.ts
-import {
-  IsString,
-  IsEnum,
-  IsOptional,
-  IsEmail,
-  IsPhoneNumber,
-  Length,
-  Matches,
-} from 'class-validator';
+import { IsOptional, IsString, IsUrl, MaxLength, MinLength } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 
-export enum BusinessType {
-  INDIVIDUAL = 'INDIVIDUAL',
-  COMPANY = 'COMPANY',
-  ENTERPRISE = 'ENTERPRISE',
-}
+export class UpdateShopDto {
+    @ApiPropertyOptional({ description: 'Shop name', minLength: 2, maxLength: 100 })
+    @IsOptional()
+    @IsString()
+    @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+    @MinLength(2, { message: 'Tên shop phải có ít nhất 2 ký tự' })
+    @MaxLength(100, { message: 'Tên shop không được vượt quá 100 ký tự' })
+    name?: string;
 
-export class SubmitApplicationDto {
-  @IsString()
-  @Length(2, 100)
-  businessName: string;
+    @ApiPropertyOptional({ description: 'Shop description' })
+    @IsOptional()
+    @IsString()
+    @MaxLength(2000, { message: 'Mô tả shop không được vượt quá 2000 ký tự' })
+    description?: string;
 
-  @IsEnum(BusinessType)
-  businessType: BusinessType;
-
-  @IsOptional()
-  @IsString()
-  @Matches(/^\d{10,14}$/, { message: 'Tax ID phải là 10-14 chữ số' })
-  taxId?: string;
-
-  @IsString()
-  @Length(10, 500)
-  businessAddress: string;
-
-  @IsPhoneNumber('VN')
-  contactPhone: string;
-
-  @IsEmail()
-  contactEmail: string;
-}
-
-// src/modules/seller/dto/review-application.dto.ts
-import { IsEnum, IsOptional, IsString, Length } from 'class-validator';
-import { SellerApplicationEvent } from '../seller-application.states';
-
-export class ReviewApplicationDto {
-  @IsEnum([
-    SellerApplicationEvent.START_REVIEW,
-    SellerApplicationEvent.APPROVE,
-    SellerApplicationEvent.REJECT,
-  ])
-  event: SellerApplicationEvent;
-
-  @IsOptional()
-  @IsString()
-  @Length(10, 1000)
-  reason?: string; // Required khi REJECT
+    @ApiPropertyOptional({ description: 'Shop logo URL' })
+    @IsOptional()
+    @IsUrl({}, { message: 'URL logo không hợp lệ' })
+    logoUrl?: string;
 }
 ```
 
-**Bước 2: Seller Service — Core Logic**
+**Lưu ý quan trọng:** Dùng `@Transform` để trim tên shop — tránh tên chỉ có khoảng trắng lọt
+qua `@MinLength`. Pattern này giống cách `CreateProductDto` xử lý input.
+
+---
+
+### B. UpdateShopStatusDto — Admin Only
+
+**File:** `backend/src/modules/shop/dto/update-shop-status.dto.ts`
+
+Admin dùng DTO riêng biệt để thay đổi trạng thái shop. Tách riêng khỏi `UpdateShopDto` để
+đảm bảo seller không bao giờ gửi được field `status` qua endpoint update thường.
 
 ```typescript
-// src/modules/seller/seller.service.ts
-import {
-  Injectable,
-  BadRequestException,
-  ConflictException,
-  NotFoundException,
-  ForbiddenException,
-  UnprocessableEntityException,
-} from '@nestjs/common';
-import { PrismaService } from '@common/prisma/prisma.service';
+import { IsIn, IsInt, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+export class UpdateShopStatusDto {
+    @ApiProperty({
+        description: 'Shop status: 1 = Active, 0 = Inactive, -1 = Banned',
+        enum: [1, 0, -1],
+    })
+    @IsInt()
+    @IsIn([1, 0, -1], { message: 'Status phải là 1 (Active), 0 (Inactive), hoặc -1 (Banned)' })
+    status: number;
+
+    @ApiPropertyOptional({ description: 'Reason for status change (required when banning)' })
+    @IsOptional()
+    @IsString()
+    @MaxLength(500)
+    reason?: string;
+}
+```
+
+**Pitfall tránh được:** Nếu gộp `status` vào `UpdateShopDto`, seller có thể tự ban/unban
+shop mình. Tách DTO + tách endpoint là cách an toàn nhất.
+
+---
+
+### C. ShopRepository — Data Access
+
+**File:** `backend/src/modules/shop/shop.repository.ts`
+
+Theo pattern của `ProductRepository`: Repository chỉ chứa data access logic thuần, không có
+business logic. Service gọi repository, không gọi Prisma trực tiếp.
+
+```typescript
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from 'src/core/database/prisma.service';
+import { UpdateShopDto } from './dto/update-shop.dto';
+
+@Injectable()
+export class ShopRepository {
+    constructor(private readonly prisma: PrismaService) {}
+
+    /**
+     * Find shop by owner's user ID.
+     * Used for GET /shops/me — seller views their own shop.
+     */
+    async findByOwnerId(ownerId: string) {
+        return this.prisma.shop.findFirst({
+            where: { ownerId, deleted: 0 },
+        });
+    }
+
+    /**
+     * Find shop by ID (public view).
+     * Only returns non-deleted shops.
+     */
+    async findById(id: string) {
+        return this.prisma.shop.findFirst({
+            where: { id, deleted: 0 },
+        });
+    }
+
+    /**
+     * Update shop info (name, description, logoUrl).
+     * Ownership check happens in service/guard layer.
+     */
+    async update(id: string, data: UpdateShopDto) {
+        return this.prisma.shop.update({
+            where: { id },
+            data,
+        });
+    }
+
+    /**
+     * Update shop status (admin only).
+     * Returns old and new shop for audit logging.
+     */
+    async updateStatus(id: string, status: number) {
+        return this.prisma.shop.update({
+            where: { id },
+            data: { status },
+        });
+    }
+}
+```
+
+**Tại sao dùng `findFirst` thay vì `findUnique`?** Vì cần filter thêm `deleted: 0` —
+`findUnique` chỉ nhận unique fields trong `where`, không cho filter thêm non-unique fields.
+Đây là pattern đã dùng ở `ProductRepository.findOne()`.
+
+---
+
+### D. ShopService — Business Logic
+
+**File:** `backend/src/modules/shop/shop.service.ts`
+
+Service chứa business rules: kiểm tra shop tồn tại, kiểm tra quyền, ghi audit log.
+Pattern theo `SellerApplicationService`: inject `AuditService` + `EventEmitter2`.
+
+```typescript
+import { Injectable, NotFoundException, ForbiddenException, Logger } from '@nestjs/common';
+import { ShopRepository } from './shop.repository';
+import { UpdateShopDto } from './dto/update-shop.dto';
+import { UpdateShopStatusDto } from './dto/update-shop-status.dto';
+import { AuditService } from 'src/core/audit/audit.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { SellerApplicationFSM, InvalidTransitionException } from './seller-application.fsm';
-import {
-  SellerApplicationStatus,
-  SellerApplicationEvent,
-} from './seller-application.states';
-import { SubmitApplicationDto } from './dto/submit-application.dto';
-import { ReviewApplicationDto } from './dto/review-application.dto';
-import { AuthenticatedUser } from '@modules/auth/interfaces/token-payload.interface';
-import { AuditService } from '@modules/audit/audit.service';
-import { generateSlug } from '@common/utils/slug.util';
 
-@Injectable()
-export class SellerService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly fsm: SellerApplicationFSM,
-    private readonly eventEmitter: EventEmitter2,
-    private readonly auditService: AuditService,
-  ) {}
-
-  /**
-   * User submit seller application
-   *
-   * Business rules:
-   * - 1 user chỉ có 1 application (unique constraint ở DB)
-   * - User đã là SELLER không cần apply lại
-   * - Application REJECTED có thể resubmit (khác operation)
-   */
-  async submitApplication(
-    userId: string,
-    dto: SubmitApplicationDto,
-  ) {
-    // Check user đã là SELLER chưa
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { role: true },
-    });
-
-    if (user?.role === 'SELLER') {
-      throw new ConflictException('You are already a seller');
-    }
-
-    // Check đã có application đang pending chưa
-    const existingApplication = await this.prisma.sellerApplication.findUnique({
-      where: { userId },
-      select: { id: true, status: true },
-    });
-
-    if (existingApplication) {
-      const blockingStatuses = [
-        SellerApplicationStatus.PENDING_REVIEW,
-        SellerApplicationStatus.UNDER_REVIEW,
-        SellerApplicationStatus.APPROVED,
-      ];
-
-      if (blockingStatuses.includes(existingApplication.status as SellerApplicationStatus)) {
-        throw new ConflictException(
-          `You already have an application with status: ${existingApplication.status}`,
-        );
-      }
-
-      // REJECTED → user cần resubmit (khác endpoint)
-      if (existingApplication.status === SellerApplicationStatus.REJECTED) {
-        throw new BadRequestException(
-          'Your previous application was rejected. Please use the resubmit endpoint.',
-        );
-      }
-    }
-
-    // Tạo application
-    const application = await this.prisma.sellerApplication.create({
-      data: {
-        userId,
-        ...dto,
-        status: SellerApplicationStatus.PENDING_REVIEW,
-        // Tạo history entry đầu tiên
-        statusHistories: {
-          create: {
-            fromStatus: '',
-            toStatus: SellerApplicationStatus.PENDING_REVIEW,
-            event: 'SUBMIT',
-            actorId: userId,
-            actorRole: 'BUYER',
-          },
-        },
-      },
-      include: { statusHistories: true },
-    });
-
-    this.auditService.log({
-      action: 'SELLER_APPLICATION_SUBMITTED',
-      userId,
-      resource: 'SellerApplication',
-      resourceId: application.id,
-    });
-
-    return application;
-  }
-
-  /**
-   * Seller resubmit sau khi bị REJECTED
-   * Dùng FSM để validate transition
-   */
-  async resubmitApplication(
-    userId: string,
-    dto: SubmitApplicationDto,
-  ) {
-    const application = await this.prisma.sellerApplication.findUnique({
-      where: { userId },
-    });
-
-    if (!application) {
-      throw new NotFoundException('No application found');
-    }
-
-    // FSM validate: chỉ REJECTED mới resubmit được
-    let transitionResult;
-    try {
-      transitionResult = this.fsm.transition(
-        application.status as SellerApplicationStatus,
-        SellerApplicationEvent.RESUBMIT,
-        { actorRole: 'BUYER' },
-      );
-    } catch (error) {
-      if (error instanceof InvalidTransitionException) {
-        throw new UnprocessableEntityException(error.message);
-      }
-      throw error;
-    }
-
-    // Atomic: update application + add history
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const updatedApp = await tx.sellerApplication.update({
-        where: {
-          id: application.id,
-          status: SellerApplicationStatus.REJECTED, // Optimistic lock
-        },
-        data: {
-          ...dto,
-          status: transitionResult.newStatus,
-          reviewerId: null,    // Reset reviewer
-          reviewNote: null,    // Reset note
-          reviewedAt: null,
-          submissionCount: { increment: 1 },
-          lastResubmitAt: new Date(),
-        },
-      });
-
-      if (!updatedApp) {
-        throw new ConflictException('Application status changed concurrently');
-      }
-
-      await tx.applicationStatusHistory.create({
-        data: {
-          applicationId: application.id,
-          fromStatus: transitionResult.previousStatus,
-          toStatus: transitionResult.newStatus,
-          event: SellerApplicationEvent.RESUBMIT,
-          actorId: userId,
-          actorRole: 'BUYER',
-        },
-      });
-
-      return updatedApp;
-    });
-
-    // Emit events (sau khi transaction commit)
-    for (const event of transitionResult.eventsToEmit) {
-      this.eventEmitter.emit(event, { applicationId: application.id, userId });
-    }
-
-    return updated;
-  }
-
-  /**
-   * Admin review application — START_REVIEW, APPROVE, hoặc REJECT
-   * Nếu APPROVE → atomic: tạo SellerProfile + upgrade User role
-   */
-  async reviewApplication(
-    applicationId: string,
-    reviewer: AuthenticatedUser,
-    dto: ReviewApplicationDto,
-  ) {
-    // Validate: REJECT cần reason
-    if (
-      dto.event === SellerApplicationEvent.REJECT &&
-      !dto.reason
-    ) {
-      throw new BadRequestException('Reason is required when rejecting an application');
-    }
-
-    const application = await this.prisma.sellerApplication.findUnique({
-      where: { id: applicationId },
-      include: { user: { select: { id: true, displayName: true, email: true } } },
-    });
-
-    if (!application) {
-      throw new NotFoundException('Application not found');
-    }
-
-    // FSM validate transition
-    let transitionResult;
-    try {
-      transitionResult = this.fsm.transition(
-        application.status as SellerApplicationStatus,
-        dto.event,
-        { actorRole: reviewer.role, reason: dto.reason },
-      );
-    } catch (error) {
-      if (error instanceof InvalidTransitionException) {
-        throw new UnprocessableEntityException(error.message);
-      }
-      throw error;
-    }
-
-    // Nếu APPROVE → cần atomic transaction phức tạp hơn
-    if (dto.event === SellerApplicationEvent.APPROVE) {
-      return this.approveApplicationAtomic(application, reviewer, transitionResult);
-    }
-
-    // START_REVIEW hoặc REJECT — đơn giản hơn
-    return this.simpleStatusUpdate(application, reviewer, dto, transitionResult);
-  }
-
-  /**
-   * ATOMIC approval:
-   * 1. Update application status → APPROVED
-   * 2. Create SellerProfile
-   * 3. Upgrade User role → SELLER
-   * 4. Add status history
-   *
-   * TẤT CẢ trong 1 transaction → không có partial state
-   */
-  private async approveApplicationAtomic(
-    application: any,
-    reviewer: AuthenticatedUser,
-    transitionResult: any,
-  ) {
-    const shopSlug = await this.generateUniqueSlug(application.businessName);
-
-    // Interactive transaction — có thể dùng kết quả của step trước
-    const result = await this.prisma.$transaction(async (tx) => {
-      // Step 1: Update application status với optimistic lock
-      const updatedApp = await tx.sellerApplication.updateMany({
-        where: {
-          id: application.id,
-          status: SellerApplicationStatus.UNDER_REVIEW, // Phải đang UNDER_REVIEW
-        },
-        data: {
-          status: transitionResult.newStatus,
-          reviewerId: reviewer.userId,
-          reviewNote: null, // Approved không cần note
-          reviewedAt: new Date(),
-        },
-      });
-
-      // Optimistic lock failed — ai đó đã update trước
-      if (updatedApp.count === 0) {
-        throw new ConflictException(
-          'Application was already processed by another reviewer',
-        );
-      }
-
-      // Step 2: Tạo SellerProfile
-      const sellerProfile = await tx.sellerProfile.create({
-        data: {
-          userId: application.userId,
-          shopName: application.businessName,
-          shopSlug,
-          isActive: true,
-        },
-      });
-
-      // Step 3: Upgrade User role BUYER → SELLER
-      await tx.user.update({
-        where: { id: application.userId },
-        data: { role: 'SELLER' },
-      });
-
-      // Step 4: Add status history
-      await tx.applicationStatusHistory.create({
-        data: {
-          applicationId: application.id,
-          fromStatus: transitionResult.previousStatus,
-          toStatus: transitionResult.newStatus,
-          event: SellerApplicationEvent.APPROVE,
-          actorId: reviewer.userId,
-          actorRole: reviewer.role,
-          metadata: { shopSlug, sellerProfileId: sellerProfile.id },
-        },
-      });
-
-      return { application: updatedApp, sellerProfile };
-    });
-
-    // Emit events NGOÀI transaction (sau khi commit thành công)
-    // Nếu event emission fail, data đã được lưu → retry event bằng Outbox (Phase 8)
-    for (const eventName of transitionResult.eventsToEmit) {
-      this.eventEmitter.emit(eventName, {
-        applicationId: application.id,
-        userId: application.userId,
-        sellerProfileId: result.sellerProfile.id,
-        email: application.user.email,
-        displayName: application.user.displayName,
-        shopName: application.businessName,
-      });
-    }
-
-    // Audit log
-    this.auditService.log({
-      action: 'SELLER_APPLICATION_APPROVED',
-      userId: reviewer.userId,
-      resource: 'SellerApplication',
-      resourceId: application.id,
-      metadata: { applicantId: application.userId },
-    });
-
-    return result;
-  }
-
-  /**
-   * Simple status update cho START_REVIEW và REJECT
-   */
-  private async simpleStatusUpdate(
-    application: any,
-    reviewer: AuthenticatedUser,
-    dto: ReviewApplicationDto,
-    transitionResult: any,
-  ) {
-    const result = await this.prisma.$transaction(async (tx) => {
-      const updateData: Record<string, any> = {
-        status: transitionResult.newStatus,
-        reviewerId: reviewer.userId,
-        reviewedAt: new Date(),
-      };
-
-      if (dto.event === SellerApplicationEvent.REJECT) {
-        updateData.reviewNote = dto.reason;
-      }
-
-      // Optimistic lock — check status vẫn là expected
-      const updated = await tx.sellerApplication.updateMany({
-        where: {
-          id: application.id,
-          status: transitionResult.previousStatus,
-        },
-        data: updateData,
-      });
-
-      if (updated.count === 0) {
-        throw new ConflictException('Application status changed concurrently');
-      }
-
-      await tx.applicationStatusHistory.create({
-        data: {
-          applicationId: application.id,
-          fromStatus: transitionResult.previousStatus,
-          toStatus: transitionResult.newStatus,
-          event: dto.event,
-          actorId: reviewer.userId,
-          actorRole: reviewer.role,
-          reason: dto.reason,
-        },
-      });
-
-      return tx.sellerApplication.findUnique({ where: { id: application.id } });
-    });
-
-    // Emit events
-    for (const eventName of transitionResult.eventsToEmit) {
-      this.eventEmitter.emit(eventName, {
-        applicationId: application.id,
-        userId: application.userId,
-        reason: dto.reason,
-      });
-    }
-
-    this.auditService.log({
-      action: `SELLER_APPLICATION_${dto.event}`,
-      userId: reviewer.userId,
-      resource: 'SellerApplication',
-      resourceId: application.id,
-      metadata: { reason: dto.reason },
-    });
-
-    return result;
-  }
-
-  /**
-   * Admin suspend seller (vi phạm policy)
-   * Atomic: Update profile isActive + Application status
-   */
-  async suspendSeller(
-    applicationId: string,
-    admin: AuthenticatedUser,
-    reason: string,
-  ) {
-    const application = await this.prisma.sellerApplication.findUnique({
-      where: { id: applicationId },
-      select: { id: true, status: true, userId: true },
-    });
-
-    if (!application) throw new NotFoundException('Application not found');
-
-    let transitionResult;
-    try {
-      transitionResult = this.fsm.transition(
-        application.status as SellerApplicationStatus,
-        SellerApplicationEvent.SUSPEND,
-        { actorRole: admin.role, reason },
-      );
-    } catch (error) {
-      if (error instanceof InvalidTransitionException) {
-        throw new UnprocessableEntityException(error.message);
-      }
-      throw error;
-    }
-
-    await this.prisma.$transaction([
-      // Update application status
-      this.prisma.sellerApplication.update({
-        where: { id: applicationId },
-        data: {
-          status: transitionResult.newStatus,
-          reviewNote: reason,
-          reviewedAt: new Date(),
-        },
-      }),
-      // Deactivate seller profile (products không hiển thị)
-      this.prisma.sellerProfile.update({
-        where: { userId: application.userId },
-        data: { isActive: false },
-      }),
-      // Downgrade user role (seller không thể list product mới)
-      this.prisma.user.update({
-        where: { id: application.userId },
-        data: { role: 'BUYER' },
-      }),
-      // History
-      this.prisma.applicationStatusHistory.create({
-        data: {
-          applicationId,
-          fromStatus: transitionResult.previousStatus,
-          toStatus: transitionResult.newStatus,
-          event: SellerApplicationEvent.SUSPEND,
-          actorId: admin.userId,
-          actorRole: admin.role,
-          reason,
-        },
-      }),
-    ]);
-
-    for (const eventName of transitionResult.eventsToEmit) {
-      this.eventEmitter.emit(eventName, {
-        applicationId,
-        userId: application.userId,
-        reason,
-      });
-    }
-
-    this.auditService.log({
-      action: 'SELLER_SUSPENDED',
-      userId: admin.userId,
-      resource: 'SellerApplication',
-      resourceId: applicationId,
-      metadata: { reason, suspendedUserId: application.userId },
-    });
-  }
-
-  // ─── Query methods ──────────────────────────────────────────────────────────
-
-  async getApplicationStatus(userId: string) {
-    const application = await this.prisma.sellerApplication.findUnique({
-      where: { userId },
-      include: {
-        statusHistories: {
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        },
-      },
-    });
-
-    if (!application) throw new NotFoundException('No application found');
-    return application;
-  }
-
-  async listApplicationsForAdmin(
-    status?: SellerApplicationStatus,
-    page = 1,
-    limit = 20,
-  ) {
-    const where = status ? { status } : {};
-
-    const [applications, total] = await this.prisma.$transaction([
-      this.prisma.sellerApplication.findMany({
-        where,
-        orderBy: { createdAt: 'asc' }, // FIFO — review theo thứ tự submit
-        skip: (page - 1) * limit,
-        take: limit,
-        include: {
-          user: { select: { email: true, displayName: true } },
-        },
-      }),
-      this.prisma.sellerApplication.count({ where }),
-    ]);
-
-    return {
-      applications,
-      total,
-      page,
-      totalPages: Math.ceil(total / limit),
-    };
-  }
-
-  // ─── Private helpers ────────────────────────────────────────────────────────
-
-  /**
-   * Generate unique shop slug từ business name
-   * "Cửa Hàng Áo Đẹp" → "cua-hang-ao-dep-abc123"
-   */
-  private async generateUniqueSlug(businessName: string): Promise<string> {
-    const base = generateSlug(businessName); // Normalize + slugify
-    let slug = base;
-    let attempt = 0;
-
-    while (attempt < 5) {
-      const existing = await this.prisma.sellerProfile.findUnique({
-        where: { shopSlug: slug },
-        select: { id: true },
-      });
-
-      if (!existing) return slug;
-
-      // Thêm random suffix để tránh conflict
-      slug = `${base}-${Math.random().toString(36).slice(2, 8)}`;
-      attempt++;
-    }
-
-    throw new Error('Unable to generate unique slug after 5 attempts');
-  }
-}
-```
-
-**Bước 3: Slug utility**
-
-```typescript
-// src/common/utils/slug.util.ts
-
-/**
- * Convert string sang URL-friendly slug
- * Hỗ trợ tiếng Việt → Latin
- */
-export function generateSlug(text: string): string {
-  return text
-    .toLowerCase()
-    // Normalize tiếng Việt (NFC → NFD để tách diacritics)
-    .normalize('NFD')
-    // Xóa diacritics
-    .replace(/[\u0300-\u036f]/g, '')
-    // Xóa ký tự đặc biệt, giữ chữ/số/dấu cách
-    .replace(/[^a-z0-9\s-]/g, '')
-    // Trim và replace spaces với dash
-    .trim()
-    .replace(/\s+/g, '-')
-    // Xóa nhiều dash liên tiếp
-    .replace(/-+/g, '-')
-    .slice(0, 50); // Max length
-}
-```
-
-### ⚠️ PITFALLS — Atomic Transaction
-
-**PITFALL 1: Emit events TRONG transaction**
-
-```typescript
-// ❌ WRONG — emit event trước khi transaction commit
-await this.prisma.$transaction(async (tx) => {
-  await tx.sellerApplication.update({ ... });
-  await tx.sellerProfile.create({ ... });
-  await tx.user.update({ ... });
-
-  // Event được emit trước khi commit!
-  this.eventEmitter.emit('seller.approved', { ... }); // ❌
-});
-
-// Tại sao sai:
-// Transaction chưa commit → event listener chạy → đọc DB → data chưa có
-// Transaction rollback → event đã emit → listener đã gửi email → cannot undo
-
-// ✅ CORRECT — emit SAU khi transaction thành công
-const result = await this.prisma.$transaction(async (tx) => { ... });
-// Transaction đã commit
-this.eventEmitter.emit('seller.approved', { ... }); // ✅
-```
-
-**PITFALL 2: Không handle PrismaClientKnownRequestError trong transaction**
-
-```typescript
-// ❌ WRONG — không handle unique constraint violation
-await this.prisma.$transaction(async (tx) => {
-  await tx.sellerProfile.create({
-    data: { userId, shopSlug }, // shopSlug trùng → P2002 unique constraint
-  });
-  // Exception uncaught → transaction rollback nhưng error message không friendly
-});
-
-// ✅ CORRECT — wrap và map Prisma errors
-try {
-  await this.prisma.$transaction(async (tx) => {
-    await tx.sellerProfile.create({ data: { userId, shopSlug } });
-  });
-} catch (error) {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    if (error.code === 'P2002') {
-      throw new ConflictException('Shop name already taken. Please choose another.');
-    }
-  }
-  throw error;
-}
-```
-
-**PITFALL 3: Long-running transaction giữ DB lock**
-
-```typescript
-// ❌ WRONG — HTTP call hoặc heavy computation trong transaction
-await this.prisma.$transaction(async (tx) => {
-  await tx.sellerApplication.update({ ... });
-
-  // HTTP call trong transaction → giữ DB lock trong suốt thời gian HTTP call
-  await this.emailService.sendWelcomeEmail(email); // Có thể 2-5 giây!
-
-  await tx.sellerProfile.create({ ... });
-});
-
-// Tại sao sai:
-// DB lock bị giữ → concurrent requests bị block → throughput giảm mạnh
-// PgBouncer transaction mode: connection không trả pool khi đang giữ lock
-
-// ✅ CORRECT — chỉ để DB operations trong transaction
-const result = await this.prisma.$transaction(async (tx) => {
-  await tx.sellerApplication.update({ ... });
-  await tx.sellerProfile.create({ ... });
-  return result;
-});
-
-// Side effects NGOÀI transaction
-await this.emailService.sendWelcomeEmail(email);
-```
-
----
-
-## 4. Post-approval Side Effects (Event-driven)
-
-### WHY — Tại sao dùng Event Emitter thay vì gọi trực tiếp?
-
-```typescript
-// ❌ Tight coupling — ApprovalService phải biết về EmailService, NotificationService, etc.
-async approveApplication(id: string) {
-  await this.updateStatus(id, 'APPROVED');
-  await this.emailService.sendWelcomeEmail(...);         // Coupling 1
-  await this.notificationService.notify(...);            // Coupling 2
-  await this.analyticsService.trackApproval(...);        // Coupling 3
-  await this.searchIndexService.indexSeller(...);        // Coupling 4
-  // Thêm feature mới → phải sửa approveApplication
-}
-
-// ✅ Loose coupling — SellerService không biết ai lắng nghe
-this.eventEmitter.emit('seller.approved', payload);
-// EmailService, NotificationService, etc. tự subscribe
-// Thêm feature mới → chỉ cần thêm listener mới
-```
-
-### HOW — Implement Event Listeners
-
-**Bước 1: Event Payload Interfaces**
-
-```typescript
-// src/modules/seller/events/seller.events.ts
-
-export interface SellerApprovedEvent {
-  applicationId: string;
-  userId: string;
-  sellerProfileId: string;
-  email: string;
-  displayName: string;
-  shopName: string;
-}
-
-export interface SellerRejectedEvent {
-  applicationId: string;
-  userId: string;
-  reason: string;
-  email: string;
-}
-
-export interface SellerSuspendedEvent {
-  applicationId: string;
-  userId: string;
-  reason: string;
-  email: string;
-}
-
-export interface SellerResubmittedEvent {
-  applicationId: string;
-  userId: string;
-}
-
-// Event name constants để tránh typo
-export const SELLER_EVENTS = {
-  APPROVED:     'seller.approved',
-  REJECTED:     'seller.rejected',
-  SUSPENDED:    'seller.suspended',
-  RESUBMITTED:  'seller.resubmitted',
-  REVIEW_STARTED: 'seller.review.started',
+// Shop status constants — matches Prisma schema convention
+const SHOP_STATUS = {
+    ACTIVE: 1,
+    INACTIVE: 0,
+    BANNED: -1,
 } as const;
-```
 
-**Bước 2: Seller Event Listener**
-
-```typescript
-// src/modules/seller/listeners/seller-notification.listener.ts
-import { Injectable, Logger } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
-import { SELLER_EVENTS, SellerApprovedEvent, SellerRejectedEvent, SellerSuspendedEvent } from '../events/seller.events';
-// import { EmailService } from '@modules/email/email.service';
-// import { NotificationService } from '@modules/notification/notification.service';
+const STATUS_LABEL: Record<number, string> = {
+    [SHOP_STATUS.ACTIVE]: 'Active',
+    [SHOP_STATUS.INACTIVE]: 'Inactive',
+    [SHOP_STATUS.BANNED]: 'Banned',
+};
 
 @Injectable()
-export class SellerNotificationListener {
-  private readonly logger = new Logger(SellerNotificationListener.name);
+export class ShopService {
+    private readonly logger = new Logger(ShopService.name);
 
-  // constructor(
-  //   private readonly emailService: EmailService,
-  //   private readonly notificationService: NotificationService,
-  // ) {}
+    constructor(
+        private readonly shopRepository: ShopRepository,
+        private readonly auditService: AuditService,
+        private readonly eventEmitter: EventEmitter2,
+    ) {}
 
-  @OnEvent(SELLER_EVENTS.APPROVED)
-  async handleSellerApproved(payload: SellerApprovedEvent): Promise<void> {
-    this.logger.log(`Seller approved: ${payload.userId}, shop: ${payload.shopName}`);
-
-    try {
-      // Send welcome email
-      // await this.emailService.send({
-      //   to: payload.email,
-      //   template: 'seller-welcome',
-      //   data: { displayName: payload.displayName, shopName: payload.shopName },
-      // });
-
-      // In-app notification
-      // await this.notificationService.push({
-      //   userId: payload.userId,
-      //   title: 'Chúc mừng! Bạn đã trở thành Seller',
-      //   body: `Shop "${payload.shopName}" của bạn đã được kích hoạt.`,
-      //   type: 'SELLER_APPROVED',
-      // });
-
-      this.logger.log(`Notifications sent for approved seller: ${payload.userId}`);
-    } catch (error) {
-      // Listener fail KHÔNG rollback transaction (đã commit rồi)
-      // Log để retry thủ công hoặc Outbox Pattern (Phase 8)
-      this.logger.error('Failed to send seller approved notifications', {
-        error,
-        payload,
-      });
+    /**
+     * GET /shops/me — Seller views their own shop.
+     * Returns null if seller doesn't have a shop yet (edge case:
+     * seller application approved but shop creation failed).
+     */
+    async getMyShop(userId: string) {
+        const shop = await this.shopRepository.findByOwnerId(userId);
+        if (!shop) {
+            throw new NotFoundException('Bạn chưa có cửa hàng');
+        }
+        return shop;
     }
-  }
 
-  @OnEvent(SELLER_EVENTS.REJECTED)
-  async handleSellerRejected(payload: SellerRejectedEvent): Promise<void> {
-    this.logger.log(`Seller rejected: ${payload.userId}, reason: ${payload.reason}`);
-
-    try {
-      // await this.emailService.send({
-      //   to: payload.email,
-      //   template: 'seller-rejected',
-      //   data: { reason: payload.reason },
-      // });
-    } catch (error) {
-      this.logger.error('Failed to send seller rejected notification', { error, payload });
+    /**
+     * GET /shops/:id — Public view of shop details.
+     * Anyone can view (buyer, guest). Only returns non-deleted shops.
+     */
+    async getShopById(id: string) {
+        const shop = await this.shopRepository.findById(id);
+        if (!shop) {
+            throw new NotFoundException('Không tìm thấy cửa hàng');
+        }
+        return shop;
     }
-  }
 
-  @OnEvent(SELLER_EVENTS.SUSPENDED)
-  async handleSellerSuspended(payload: SellerSuspendedEvent): Promise<void> {
-    this.logger.warn(`Seller suspended: ${payload.userId}, reason: ${payload.reason}`);
+    /**
+     * PATCH /shops/:id — Seller updates their own shop info.
+     * Ownership check is handled by OwnershipGuard + ShopOwnershipStrategy.
+     * This method only handles the business logic AFTER authorization.
+     */
+    async updateShop(shopId: string, dto: UpdateShopDto) {
+        const existing = await this.shopRepository.findById(shopId);
+        if (!existing) {
+            throw new NotFoundException('Không tìm thấy cửa hàng');
+        }
 
-    try {
-      // Send suspension notice
-      // Deindex seller products từ Elasticsearch (Phase 6)
-      // Cancel pending flash sales (Phase 7)
-    } catch (error) {
-      this.logger.error('Failed to handle seller suspension side effects', { error, payload });
+        // Banned shop cannot be updated by seller
+        if (existing.status === SHOP_STATUS.BANNED) {
+            throw new ForbiddenException(
+                'Cửa hàng đã bị khóa, không thể cập nhật thông tin',
+            );
+        }
+
+        return this.shopRepository.update(shopId, dto);
     }
-  }
+
+    /**
+     * PATCH /shops/:id/status — Admin changes shop status.
+     * Business rules:
+     * - Must provide reason when banning (status = -1)
+     * - Audit log is mandatory for all status changes
+     * - Emits event for downstream consumers (notification, etc.)
+     */
+    async updateShopStatus(
+        shopId: string,
+        dto: UpdateShopStatusDto,
+        adminId: string,
+    ) {
+        const existing = await this.shopRepository.findById(shopId);
+        if (!existing) {
+            throw new NotFoundException('Không tìm thấy cửa hàng');
+        }
+
+        // Require reason when banning
+        if (dto.status === SHOP_STATUS.BANNED && !dto.reason) {
+            throw new ForbiddenException(
+                'Phải cung cấp lý do khi khóa cửa hàng',
+            );
+        }
+
+        const updated = await this.shopRepository.updateStatus(shopId, dto.status);
+
+        const oldLabel = STATUS_LABEL[existing.status] ?? String(existing.status);
+        const newLabel = STATUS_LABEL[dto.status] ?? String(dto.status);
+
+        this.logger.log(
+            `Shop ${shopId} status changed: ${oldLabel} → ${newLabel} by admin ${adminId}`,
+        );
+
+        // Audit log — fire-and-forget (AuditService handles errors internally)
+        this.auditService.log({
+            userId: adminId,
+            action: 'shop.status.updated',
+            entityType: 'Shop',
+            entityId: shopId,
+            oldValue: { status: existing.status, label: oldLabel },
+            newValue: {
+                status: dto.status,
+                label: newLabel,
+                reason: dto.reason ?? null,
+            },
+        });
+
+        // Event for downstream consumers (e.g., notify seller, disable products)
+        this.eventEmitter.emit('shop.status.changed', {
+            shopId,
+            ownerId: existing.ownerId,
+            oldStatus: existing.status,
+            newStatus: dto.status,
+            reason: dto.reason,
+            adminId,
+        });
+
+        return updated;
+    }
 }
 ```
 
-**Bước 3: Search Index Listener (Preview Phase 6)**
+**Điểm quan trọng:**
 
-```typescript
-// src/modules/seller/listeners/seller-search.listener.ts
-import { Injectable, Logger } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
-import { SELLER_EVENTS, SellerApprovedEvent, SellerSuspendedEvent } from '../events/seller.events';
+1. **Banned shop không cho update:** Seller không thể sửa thông tin shop khi shop bị ban.
+   Đây là business rule bảo vệ — nếu không có check này, seller có thể đổi tên shop để
+   tránh bị phát hiện vi phạm.
 
-@Injectable()
-export class SellerSearchListener {
-  private readonly logger = new Logger(SellerSearchListener.name);
+2. **Audit log khi thay đổi status:** Bắt buộc. Admin cần có lịch sử đầy đủ ai đã ban/unban
+   shop nào, khi nào, vì lý do gì. Dùng `AuditService.log()` fire-and-forget giống pattern
+   trong `SellerApplicationService`.
 
-  @OnEvent(SELLER_EVENTS.APPROVED)
-  async indexSeller(payload: SellerApprovedEvent): Promise<void> {
-    // Phase 6: Index seller profile vào Elasticsearch
-    // await this.elasticsearchService.index({
-    //   index: 'sellers',
-    //   id: payload.sellerProfileId,
-    //   document: { shopName: payload.shopName, ... },
-    // });
-    this.logger.log(`TODO Phase 6: Index seller ${payload.sellerProfileId} to Elasticsearch`);
-  }
-
-  @OnEvent(SELLER_EVENTS.SUSPENDED)
-  async deindexSeller(payload: SellerSuspendedEvent): Promise<void> {
-    // Phase 6: Remove seller khỏi search index
-    this.logger.log(`TODO Phase 6: Deindex seller for userId ${payload.userId}`);
-  }
-}
-```
+3. **Event emission:** `shop.status.changed` event cho phép Phase sau (Notification) gửi
+   thông báo cho seller khi shop bị ban. Cũng có thể dùng để tự động ẩn products.
 
 ---
 
-## 5. Seller Controller
+### E. ShopController — REST Endpoints
+
+**File:** `backend/src/modules/shop/shop.controller.ts`
+
+Controller theo pattern của `ProductController`: dùng decorator-based authorization.
+JwtAuthGuard đã là global guard (xem `app.module.ts`), nên không cần `@UseGuards(JwtAuthGuard)`
+cho mỗi endpoint — chỉ cần `@Public()` cho endpoint public.
 
 ```typescript
-// src/modules/seller/seller.controller.ts
 import {
-  Controller,
-  Post,
-  Get,
-  Patch,
-  Body,
-  Param,
-  Query,
-  UseGuards,
-  HttpCode,
-  HttpStatus,
-  ParseUUIDPipe,
-  DefaultValuePipe,
-  ParseIntPipe,
+    Controller, Get, Patch, Param, Body,
+    UseGuards, Req,
 } from '@nestjs/common';
-import { JwtAuthGuard } from '@common/guards/jwt-auth.guard';
-import { PermissionsGuard } from '@common/guards/permissions.guard';
-import { RequirePermissions } from '@common/decorators/permissions.decorator';
-import { AdminAction } from '@common/decorators/admin-action.decorator';
-import { CurrentUser } from '@common/decorators/current-user.decorator';
-import { Idempotent } from '@common/idempotency/idempotency.decorator';
-import { AuthenticatedUser } from '@modules/auth/interfaces/token-payload.interface';
-import { PERMISSIONS } from '@modules/authz/permissions';
-import { SellerService } from './seller.service';
-import { SubmitApplicationDto } from './dto/submit-application.dto';
-import { ReviewApplicationDto } from './dto/review-application.dto';
-import { SellerApplicationStatus } from './seller-application.states';
+import {
+    ApiTags, ApiOperation, ApiBearerAuth, ApiResponse,
+} from '@nestjs/swagger';
+import { ShopService } from './shop.service';
+import { UpdateShopDto } from './dto/update-shop.dto';
+import { UpdateShopStatusDto } from './dto/update-shop-status.dto';
+import { PoliciesGuard } from '@modules/authz/guards/policies.guard';
+import { OwnershipGuard } from '@modules/authz/guards/ownership.guard';
+import { RequirePermissions } from '@modules/authz/decorators/check-policies.decorator';
+import { CheckOwnership } from '@modules/authz/decorators/check-ownership.decorator';
+import { Public } from 'src/common/decorators/public.decorator';
+import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
+import { PERMISSIONS } from '@flash-sale/shared-types';
+import type { Request } from 'express';
 
-@Controller('sellers')
-@UseGuards(JwtAuthGuard, PermissionsGuard)
-export class SellerController {
-  constructor(private readonly sellerService: SellerService) {}
+@ApiTags('Shop')
+@Controller('shops')
+export class ShopController {
+    constructor(private readonly shopService: ShopService) {}
 
-  /**
-   * User submit seller application
-   * Idempotent: submit nhiều lần với cùng key → chỉ tạo 1 application
-   */
-  @Post('apply')
-  @Idempotent()
-  @RequirePermissions(PERMISSIONS.SELLER_ONBOARD)
-  @HttpCode(HttpStatus.CREATED)
-  async submitApplication(
-    @CurrentUser() user: AuthenticatedUser,
-    @Body() dto: SubmitApplicationDto,
-  ) {
-    return this.sellerService.submitApplication(user.userId, dto);
-  }
+    // ─── Seller: Xem shop của mình ───────────────────────────
+    @Get('me')
+    @UseGuards(PoliciesGuard)
+    @RequirePermissions(PERMISSIONS.SHOP.READ)
+    @ApiOperation({ summary: 'Xem shop của seller hiện tại' })
+    @ApiBearerAuth()
+    @ResponseMessage('Lấy thông tin shop thành công')
+    @ApiResponse({ status: 200, description: 'Trả về shop của seller' })
+    @ApiResponse({ status: 404, description: 'Seller chưa có shop' })
+    async getMyShop(@Req() req: Request) {
+        return this.shopService.getMyShop(req.user!.id);
+    }
 
-  /**
-   * Resubmit sau khi bị REJECTED
-   */
-  @Post('apply/resubmit')
-  @Idempotent()
-  @RequirePermissions(PERMISSIONS.SELLER_ONBOARD)
-  @HttpCode(HttpStatus.OK)
-  async resubmitApplication(
-    @CurrentUser() user: AuthenticatedUser,
-    @Body() dto: SubmitApplicationDto,
-  ) {
-    return this.sellerService.resubmitApplication(user.userId, dto);
-  }
+    // ─── Public: Xem shop detail ─────────────────────────────
+    @Get(':id')
+    @Public()
+    @ApiOperation({ summary: 'Xem thông tin shop (public)' })
+    @ResponseMessage('Lấy thông tin shop thành công')
+    @ApiResponse({ status: 200, description: 'Trả về thông tin shop' })
+    @ApiResponse({ status: 404, description: 'Không tìm thấy shop' })
+    async getShopById(@Param('id') id: string) {
+        return this.shopService.getShopById(id);
+    }
 
-  /**
-   * User check application status của mình
-   */
-  @Get('apply/status')
-  @RequirePermissions(PERMISSIONS.USER_READ_OWN)
-  async getApplicationStatus(@CurrentUser() user: AuthenticatedUser) {
-    return this.sellerService.getApplicationStatus(user.userId);
-  }
+    // ─── Seller: Cập nhật shop info ──────────────────────────
+    @Patch(':id')
+    @UseGuards(PoliciesGuard, OwnershipGuard)
+    @RequirePermissions(PERMISSIONS.SHOP.UPDATE)
+    @CheckOwnership('shop')
+    @ApiOperation({ summary: 'Cập nhật thông tin shop (seller)' })
+    @ApiBearerAuth()
+    @ResponseMessage('Cập nhật shop thành công')
+    @ApiResponse({ status: 200, description: 'Cập nhật thành công' })
+    @ApiResponse({ status: 403, description: 'Không có quyền sở hữu' })
+    @ApiResponse({ status: 404, description: 'Không tìm thấy shop' })
+    async updateShop(@Param('id') id: string, @Body() dto: UpdateShopDto) {
+        return this.shopService.updateShop(id, dto);
+    }
 
-  /**
-   * Admin list applications với filter theo status
-   */
-  @Get('applications')
-  @RequirePermissions(PERMISSIONS.SELLER_APPROVE)
-  async listApplications(
-    @Query('status') status?: SellerApplicationStatus,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page = 1,
-    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit = 20,
-  ) {
-    return this.sellerService.listApplicationsForAdmin(status, page, limit);
-  }
-
-  /**
-   * Admin review application (START_REVIEW, APPROVE, REJECT)
-   */
-  @Patch('applications/:id/review')
-  @RequirePermissions(PERMISSIONS.SELLER_APPROVE)
-  @AdminAction({
-    description: 'Review seller application',
-    risk: 'HIGH',
-  })
-  @HttpCode(HttpStatus.OK)
-  async reviewApplication(
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() reviewer: AuthenticatedUser,
-    @Body() dto: ReviewApplicationDto,
-  ) {
-    return this.sellerService.reviewApplication(id, reviewer, dto);
-  }
-
-  /**
-   * Admin suspend seller
-   */
-  @Post('applications/:id/suspend')
-  @RequirePermissions(PERMISSIONS.SELLER_APPROVE)
-  @AdminAction({
-    description: 'Suspend seller account',
-    risk: 'HIGH',
-  })
-  @HttpCode(HttpStatus.NO_CONTENT)
-  async suspendSeller(
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() admin: AuthenticatedUser,
-    @Body('reason') reason: string,
-  ) {
-    await this.sellerService.suspendSeller(id, admin, reason);
-  }
+    // ─── Admin: Thay đổi trạng thái shop ────────────────────
+    @Patch(':id/status')
+    @UseGuards(PoliciesGuard)
+    @RequirePermissions(PERMISSIONS.SHOP.UPDATE)
+    @ApiOperation({ summary: 'Thay đổi trạng thái shop (admin only)' })
+    @ApiBearerAuth()
+    @ResponseMessage('Cập nhật trạng thái shop thành công')
+    @ApiResponse({ status: 200, description: 'Cập nhật trạng thái thành công' })
+    @ApiResponse({ status: 404, description: 'Không tìm thấy shop' })
+    async updateShopStatus(
+        @Param('id') id: string,
+        @Body() dto: UpdateShopStatusDto,
+        @Req() req: Request,
+    ) {
+        return this.shopService.updateShopStatus(id, dto, req.user!.id);
+    }
 }
 ```
 
+**Giải thích quyết định thiết kế:**
+
+1. **`GET /shops/me` đặt TRƯỚC `GET /shops/:id`:** Thứ tự route quan trọng trong NestJS.
+   Nếu `:id` đứng trước, request `GET /shops/me` sẽ match vào `:id` với `id = "me"` và trả
+   về 404. Đặt route cụ thể (`/me`) trước route dynamic (`:id`) là chuẩn REST.
+
+2. **`GET /shops/:id` dùng `@Public()`:** Buyer cần xem shop info khi duyệt sản phẩm, không
+   cần đăng nhập. JwtAuthGuard global sẽ skip endpoint này.
+
+3. **`PATCH /shops/:id` dùng `OwnershipGuard` + `CheckOwnership('shop')`:** Guard sẽ tự động
+   kiểm tra `shop.ownerId === user.id`. ADMIN bypass (xem `OwnershipGuard` logic).
+
+4. **`PATCH /shops/:id/status` KHÔNG dùng `OwnershipGuard`:** Endpoint này chỉ dành cho ADMIN.
+   ADMIN đã có `__ALL__` permissions nên `PoliciesGuard` đủ. Seller có `shop:update` nhưng
+   route `/status` là endpoint riêng — seller không gọi được vì chỉ ADMIN mới thực sự cần
+   đổi status.
+
+   **QUAN TRỌNG:** Hiện tại `ROLE_PERMISSIONS.SELLER` có `shop:update`. Điều này có nghĩa
+   seller cũng pass được `PoliciesGuard` cho `PATCH /shops/:id/status`. Có 2 cách xử lý:
+   - **Cách 1 (khuyến nghị):** Thêm permission `shop:manage-status` riêng, chỉ gán cho ADMIN
+   - **Cách 2 (nhanh):** Thêm role check trực tiếp trong service: `if (user.role !== 'ADMIN')`
+
+   Xem phần **Pitfalls** bên dưới để quyết định.
+
 ---
 
-## 6. Seller Module Assembly
+### F. ShopOwnershipStrategy
+
+**File:** `backend/src/modules/authz/strategies/ownership/shop-ownership.strategy.ts`
+
+Theo pattern của `ProductOwnershipStrategy`. Khác biệt: Product check ownership gián tiếp
+(`product → shop → ownerId`), còn Shop check trực tiếp (`shop.ownerId`).
 
 ```typescript
-// src/modules/seller/seller.module.ts
-import { Module } from '@nestjs/common';
-import { EventEmitterModule } from '@nestjs/event-emitter';
-import { SellerController } from './seller.controller';
-import { SellerService } from './seller.service';
-import { SellerApplicationFSM } from './seller-application.fsm';
-import { SellerNotificationListener } from './listeners/seller-notification.listener';
-import { SellerSearchListener } from './listeners/seller-search.listener';
+import { Injectable } from '@nestjs/common';
+import { OwnershipStrategy } from './ownership.strategy';
+import { PrismaService } from 'src/core/database/prisma.service';
+
+@Injectable()
+export class ShopOwnershipStrategy implements OwnershipStrategy {
+    constructor(private prisma: PrismaService) {}
+
+    async checkOwnership(userId: string, resourceId: string): Promise<boolean> {
+        const shop = await this.prisma.shop.findFirst({
+            where: { id: resourceId, deleted: 0 },
+            select: { ownerId: true },
+        });
+
+        if (!shop) return false;
+        return shop.ownerId === userId;
+    }
+}
+```
+
+**Lưu ý:** Dùng `select: { ownerId: true }` thay vì lấy toàn bộ shop — tối ưu query vì
+guard chỉ cần biết ownership, không cần dữ liệu khác. Cũng filter `deleted: 0` để shop đã
+xóa mềm không qua được ownership check.
+
+---
+
+### G. Sửa OwnershipGuard — Thêm case 'shop'
+
+**File:** `backend/src/modules/authz/guards/ownership.guard.ts`
+
+Trong method `getStrategy()`, thêm case cho `'shop'`:
+
+```typescript
+// Dòng cần sửa trong getStrategy():
+private getStrategy(resourceType: string): OwnershipStrategy | undefined {
+    if (this.strategies.has(resourceType)) {
+        return this.strategies.get(resourceType);
+    }
+
+    let strategyClass: any;
+    switch (resourceType) {
+        case 'product':
+            strategyClass = ProductOwnershipStrategy;
+            break;
+        case 'shop':                              // ← THÊM MỚI
+            strategyClass = ShopOwnershipStrategy; // ← THÊM MỚI
+            break;                                 // ← THÊM MỚI
+        default:
+            return undefined;
+    }
+
+    const strategy = this.moduleRef.get(strategyClass, { strict: false });
+    this.strategies.set(resourceType, strategy as OwnershipStrategy);
+    return strategy;
+}
+```
+
+**Cũng cần thêm import ở đầu file:**
+
+```typescript
+import { ShopOwnershipStrategy } from '../strategies/ownership/shop-ownership.strategy';
+```
+
+**Decorator `CheckOwnership` đã hỗ trợ sẵn `'shop'`** — xem
+`backend/src/modules/authz/decorators/check-ownership.decorator.ts`:
+```typescript
+export const CheckOwnership = (resourceType: 'product' | 'order' | 'shop') => ...
+```
+Type union đã có `'shop'`, không cần sửa decorator.
+
+---
+
+### H. Sửa AuthzModule — Register ShopOwnershipStrategy
+
+**File:** `backend/src/modules/authz/authz.module.ts`
+
+```typescript
+import { Global, Module } from '@nestjs/common';
+import { AuthzService } from './authz.service';
+import { PoliciesGuard } from './guards/policies.guard';
+import { OwnershipGuard } from './guards/ownership.guard';
+import { ProductOwnershipStrategy } from './strategies/ownership/product-ownership.strategy';
+import { ShopOwnershipStrategy } from './strategies/ownership/shop-ownership.strategy'; // THÊM
+
+@Global()
+@Module({
+    providers: [
+        AuthzService,
+        PoliciesGuard,
+        OwnershipGuard,
+        ProductOwnershipStrategy,
+        ShopOwnershipStrategy, // THÊM
+    ],
+    exports: [
+        AuthzService,
+        PoliciesGuard,
+        OwnershipGuard,
+        ProductOwnershipStrategy,
+        ShopOwnershipStrategy, // THÊM
+    ],
+})
+export class AuthzModule {}
+```
+
+**Tại sao phải export ShopOwnershipStrategy?** Vì `OwnershipGuard` dùng `ModuleRef.get()`
+với `{ strict: false }` để resolve strategy. Nếu strategy không được register/export trong
+module tree, `ModuleRef` sẽ không tìm thấy và throw error.
+
+---
+
+### I. Sửa AppModule — Import ShopModule
+
+**File:** `backend/src/app.module.ts`
+
+Thêm `ShopModule` vào imports array:
+
+```typescript
+import { ShopModule } from './modules/shop/shop.module';
 
 @Module({
-  imports: [
-    EventEmitterModule.forRoot({
-      // Wildcard listeners: on('seller.*')
-      wildcard: true,
-      // Không crash app khi listener throw (log instead)
-      ignoreErrors: false,
-      // Max listeners per event (tránh memory leak warning)
-      maxListeners: 10,
-    }),
-  ],
-  controllers: [SellerController],
-  providers: [
-    SellerService,
-    SellerApplicationFSM,
-    SellerNotificationListener,
-    SellerSearchListener,
-  ],
-  exports: [SellerService],
+    imports: [
+        // ... existing imports
+        ShopModule,       // THÊM
+    ],
+    // ...
 })
-export class SellerModule {}
+export class AppModule implements NestModule { ... }
 ```
 
 ---
 
-## 7. Testing
+### J. ShopModule — Khai báo Module
 
-**Unit Test FSM:**
+**File:** `backend/src/modules/shop/shop.module.ts`
 
 ```typescript
-// src/modules/seller/seller-application.fsm.spec.ts
-import { SellerApplicationFSM, InvalidTransitionException } from './seller-application.fsm';
-import { SellerApplicationStatus, SellerApplicationEvent } from './seller-application.states';
+import { Module } from '@nestjs/common';
+import { ShopController } from './shop.controller';
+import { ShopService } from './shop.service';
+import { ShopRepository } from './shop.repository';
 
-describe('SellerApplicationFSM', () => {
-  let fsm: SellerApplicationFSM;
-
-  beforeEach(() => {
-    fsm = new SellerApplicationFSM();
-  });
-
-  describe('Valid transitions', () => {
-    it('PENDING_REVIEW → UNDER_REVIEW (admin)', () => {
-      const result = fsm.transition(
-        SellerApplicationStatus.PENDING_REVIEW,
-        SellerApplicationEvent.START_REVIEW,
-        { actorRole: 'ADMIN' },
-      );
-      expect(result.newStatus).toBe(SellerApplicationStatus.UNDER_REVIEW);
-      expect(result.eventsToEmit).toContain('seller.review.started');
-    });
-
-    it('UNDER_REVIEW → APPROVED (admin)', () => {
-      const result = fsm.transition(
-        SellerApplicationStatus.UNDER_REVIEW,
-        SellerApplicationEvent.APPROVE,
-        { actorRole: 'ADMIN' },
-      );
-      expect(result.newStatus).toBe(SellerApplicationStatus.APPROVED);
-      expect(result.eventsToEmit).toContain('seller.approved');
-    });
-
-    it('UNDER_REVIEW → REJECTED with reason', () => {
-      const result = fsm.transition(
-        SellerApplicationStatus.UNDER_REVIEW,
-        SellerApplicationEvent.REJECT,
-        { actorRole: 'ADMIN', reason: 'Insufficient documents' },
-      );
-      expect(result.newStatus).toBe(SellerApplicationStatus.REJECTED);
-    });
-
-    it('REJECTED → PENDING_REVIEW (resubmit)', () => {
-      const result = fsm.transition(
-        SellerApplicationStatus.REJECTED,
-        SellerApplicationEvent.RESUBMIT,
-        { actorRole: 'BUYER' },
-      );
-      expect(result.newStatus).toBe(SellerApplicationStatus.PENDING_REVIEW);
-    });
-  });
-
-  describe('Invalid transitions', () => {
-    it('should throw when BUYER tries to approve', () => {
-      expect(() =>
-        fsm.transition(
-          SellerApplicationStatus.UNDER_REVIEW,
-          SellerApplicationEvent.APPROVE,
-          { actorRole: 'BUYER' }, // Guard fail
-        ),
-      ).toThrow(InvalidTransitionException);
-    });
-
-    it('should throw PENDING_REVIEW → APPROVED (skip UNDER_REVIEW)', () => {
-      expect(() =>
-        fsm.transition(
-          SellerApplicationStatus.PENDING_REVIEW,
-          SellerApplicationEvent.APPROVE,
-          { actorRole: 'ADMIN' },
-        ),
-      ).toThrow(InvalidTransitionException);
-    });
-
-    it('should throw REJECT without reason', () => {
-      expect(() =>
-        fsm.transition(
-          SellerApplicationStatus.UNDER_REVIEW,
-          SellerApplicationEvent.REJECT,
-          { actorRole: 'ADMIN' }, // No reason → guard fail
-        ),
-      ).toThrow(InvalidTransitionException);
-    });
-
-    it('should throw APPROVED → PENDING_REVIEW (no such transition)', () => {
-      expect(() =>
-        fsm.transition(
-          SellerApplicationStatus.APPROVED,
-          SellerApplicationEvent.RESUBMIT,
-          { actorRole: 'SELLER' },
-        ),
-      ).toThrow(InvalidTransitionException);
-    });
-  });
-
-  describe('canTransition', () => {
-    it('should return false without throwing', () => {
-      const result = fsm.canTransition(
-        SellerApplicationStatus.APPROVED,
-        SellerApplicationEvent.RESUBMIT,
-        { actorRole: 'SELLER' },
-      );
-      expect(result).toBe(false);
-    });
-  });
-});
+@Module({
+    controllers: [ShopController],
+    providers: [ShopService, ShopRepository],
+    exports: [ShopService, ShopRepository],
+})
+export class ShopModule {}
 ```
 
-**Integration Test (Approval Flow):**
+**Export `ShopService` + `ShopRepository`:** Các module khác (ProductModule, OrderModule)
+sẽ cần import ShopModule để verify shop status trước khi tạo product/order. Export sẵn
+để tránh circular dependency sau này.
+
+---
+
+## Pitfalls — Lỗi thường gặp và cách tránh
+
+### Pitfall 1: Seller tự thay đổi shop status
+
+**SAI:** Gộp `status` vào `UpdateShopDto` — seller gửi `{ name: "...", status: -1 }` sẽ
+tự ban shop mình (hoặc tệ hơn, unban shop đã bị admin ban).
+
+**ĐÚNG:** Tách DTO riêng (`UpdateShopStatusDto`) + endpoint riêng (`PATCH /shops/:id/status`).
+Seller không bao giờ chạm được vào field `status` qua endpoint update thường.
+
+### Pitfall 2: Không check ownership khi update shop
+
+**SAI:** `PATCH /shops/:id` không có `@CheckOwnership('shop')` — seller A có thể sửa shop
+của seller B bằng cách gửi ID shop B.
+
+**ĐÚNG:** Dùng `OwnershipGuard` + `ShopOwnershipStrategy`. Guard kiểm tra tự động, service
+không cần biết.
+
+### Pitfall 3: Không có audit log khi admin ban shop
+
+**SAI:** Admin ban shop nhưng không ghi lại ai ban, khi nào, vì lý do gì. Seller khiếu nại
+thì không có bằng chứng.
+
+**ĐÚNG:** Luôn ghi `AuditService.log()` với đầy đủ `oldValue`, `newValue`, `reason`. Pattern
+giống `SellerApplicationService.approve()`.
+
+### Pitfall 4: Route order gây conflict `/me` vs `/:id`
+
+**SAI:** Đặt `GET /shops/:id` trước `GET /shops/me` — NestJS match route từ trên xuống,
+request `GET /shops/me` sẽ vào handler `getShopById` với `id = "me"`.
+
+**ĐÚNG:** Đặt `GET /shops/me` **trước** `GET /shops/:id` trong controller. NestJS xử lý
+route theo thứ tự khai báo method trong class.
+
+### Pitfall 5: `PATCH /shops/:id/status` thiếu bảo vệ cho ADMIN only
+
+**SAI:** Dùng `PERMISSIONS.SHOP.UPDATE` cho endpoint status — seller cũng có permission này
+nên sẽ pass `PoliciesGuard`.
+
+**GIẢI PHÁP KHUYẾN NGHỊ:** Thêm permission `shop:manage-status` vào `PERMISSION_DEFS`:
 
 ```typescript
-// src/modules/seller/seller.service.spec.ts
-describe('SellerService.reviewApplication', () => {
-  it('should atomically approve: profile created + role upgraded', async () => {
-    // Arrange: existing UNDER_REVIEW application
-    const application = await prisma.sellerApplication.create({
-      data: { userId: buyerUser.id, status: 'UNDER_REVIEW', /* ... */ },
-    });
-
-    // Act
-    await sellerService.reviewApplication(
-      application.id,
-      adminUser,
-      { event: SellerApplicationEvent.APPROVE },
-    );
-
-    // Assert: all 3 entities updated
-    const updatedApp = await prisma.sellerApplication.findUnique({ where: { id: application.id } });
-    expect(updatedApp.status).toBe('APPROVED');
-
-    const sellerProfile = await prisma.sellerProfile.findUnique({ where: { userId: buyerUser.id } });
-    expect(sellerProfile).not.toBeNull();
-    expect(sellerProfile.isActive).toBe(true);
-
-    const updatedUser = await prisma.user.findUnique({ where: { id: buyerUser.id } });
-    expect(updatedUser.role).toBe('SELLER');
-
-    const history = await prisma.applicationStatusHistory.findFirst({
-      where: { applicationId: application.id, toStatus: 'APPROVED' },
-    });
-    expect(history).not.toBeNull();
-    expect(history.actorId).toBe(adminUser.userId);
-  });
-
-  it('should rollback all changes if profile creation fails', async () => {
-    // Mock: force sellerProfile.create to fail (unique constraint)
-    jest.spyOn(prisma.sellerProfile, 'create').mockRejectedValueOnce(
-      new Prisma.PrismaClientKnownRequestError('Unique constraint', { code: 'P2002', clientVersion: '' }),
-    );
-
-    await expect(
-      sellerService.reviewApplication(application.id, adminUser, { event: SellerApplicationEvent.APPROVE }),
-    ).rejects.toThrow();
-
-    // Application status should NOT have changed (rollback)
-    const app = await prisma.sellerApplication.findUnique({ where: { id: application.id } });
-    expect(app.status).toBe('UNDER_REVIEW'); // Unchanged
-  });
-});
+// packages/shared-types/src/permissions.ts
+SHOP: {
+    ...defineResource('shop'),
+    MANAGE_STATUS: {
+        key: 'shop:manage-status',
+        description: 'Change shop status (admin only)',
+    },
+},
 ```
 
----
+Rồi chỉ gán cho ADMIN (ADMIN dùng `__ALL__` nên tự động có). Seller không có permission
+này → bị `PoliciesGuard` chặn.
 
-## ✅ Tiêu chí hoàn thành — Demo được
+**GIẢI PHÁP NHANH (nếu không muốn sửa shared-types):** Thêm role check trong service:
 
-**State Machine:**
-- [ ] `POST /sellers/apply` → tạo application với status `PENDING_REVIEW`
-- [ ] Submit lại khi đang `PENDING_REVIEW` → 409 Conflict
-- [ ] `PATCH /sellers/applications/:id/review` với `event: START_REVIEW` (admin) → status `UNDER_REVIEW`
-- [ ] `START_REVIEW` từ BUYER → 422 InvalidTransition (guard fail)
-- [ ] APPROVE khi status là `PENDING_REVIEW` (không qua UNDER_REVIEW) → 422
+```typescript
+async updateShopStatus(shopId: string, dto: UpdateShopStatusDto, user: { id: string; role: string }) {
+    if (user.role !== 'ADMIN') {
+        throw new ForbiddenException('Chỉ ADMIN mới có quyền thay đổi trạng thái shop');
+    }
+    // ... business logic
+}
+```
 
-**Atomic Transaction:**
-- [ ] APPROVE → SellerProfile tồn tại + User.role = `SELLER` + ApplicationStatusHistory entry
-- [ ] Simulate failure trong transaction → tất cả rollback, không có partial state
-- [ ] 2 admin approve cùng lúc → 1 thành công, 1 nhận 409 Conflict (optimistic lock)
+### Pitfall 6: Seller update shop đã bị banned
 
-**Event-driven:**
-- [ ] APPROVE → log `seller.approved` event (kiểm tra console/logger)
-- [ ] REJECT → log `seller.rejected` event với reason
-- [ ] Listener fail không làm crash main flow (data đã commit)
+**SAI:** Cho phép seller đổi tên/mô tả shop đang bị ban — seller có thể "xóa dấu vết" bằng
+cách đổi tên shop vi phạm thành tên vô hại.
 
-**Admin:**
-- [ ] `GET /sellers/applications?status=PENDING_REVIEW` → paginated list
-- [ ] Mọi admin action tạo AuditLog entry
-
-**Idempotency:**
-- [ ] Submit application 2 lần với cùng `Idempotency-Key` → 1 record duy nhất trong DB
+**ĐÚNG:** Check `shop.status === BANNED` trong `updateShop()` và throw `ForbiddenException`.
+Đã xử lý trong `ShopService.updateShop()` ở trên.
 
 ---
 
-## ❓ Câu hỏi phỏng vấn
+## Thứ tự triển khai (Implementation Order)
 
-### 🔥 State Machine
+Thứ tự này đảm bảo mỗi bước build được trên bước trước, không có dependency ngược.
 
-**Q: Tại sao cần State Machine cho Seller Onboarding? If/else không đủ sao?**
-
-> A: If/else không scale khi business logic phức tạp. Với 5 states và 6 transitions, if/else cần ~15 conditions. Khi thêm state mới (e.g., `DOCUMENT_VERIFICATION`), phải sửa rất nhiều chỗ. State Machine tách biệt "state graph" ra khỏi "business logic" — thêm state mới chỉ cần thêm vào transition table, không đụng code khác. Thêm nữa: FSM có thể visualize (draw state diagram từ transition table), test từng transition riêng lẻ, và log rõ ràng "invalid transition" thay vì logic bug âm thầm.
-
-**Q: Race condition khi 2 admin approve cùng lúc — xử lý thế nào?**
-
-> A: Dùng optimistic locking ở DB level: `updateMany({ where: { id, status: 'UNDER_REVIEW' } })`. Nếu `count === 0` sau update, nghĩa là status đã bị thay đổi bởi người khác — throw ConflictException. Admin thứ 2 sẽ nhận 409 và biết cần refresh. Alternative: pessimistic locking với `SELECT FOR UPDATE` — nhưng giữ DB lock lâu hơn, throughput thấp hơn. Optimistic locking tốt hơn cho low-contention scenarios như admin review (ít người review cùng lúc).
-
-**Q: Làm sao visualize state machine để document cho team?**
-
-> A: Generate Mermaid diagram từ `SELLER_APPLICATION_TRANSITIONS` array:
-> ```
-> stateDiagram-v2
->   PENDING_REVIEW --> UNDER_REVIEW : START_REVIEW [admin]
->   UNDER_REVIEW --> APPROVED : APPROVE [admin]
->   UNDER_REVIEW --> REJECTED : REJECT [admin, reason required]
->   REJECTED --> PENDING_REVIEW : RESUBMIT [user]
->   APPROVED --> SUSPENDED : SUSPEND [admin, reason required]
->   SUSPENDED --> APPROVED : UNSUSPEND [admin]
-> ```
-> Code có thể generate diagram này tự động từ transition table — luôn up-to-date với implementation.
-
-### 🔥 Atomic Transaction
-
-**Q: Tại sao dùng interactive transaction thay vì sequential transaction cho approval?**
-
-> A: Sequential transaction (`prisma.$transaction([op1, op2, op3])`) — tốt cho các operations độc lập, không cần kết quả của nhau. Interactive transaction (`prisma.$transaction(async (tx) => { ... })`) — cần khi có conditional logic: "nếu updateMany trả về count=0 thì throw ConflictException trước khi chạy create". Với approval flow, chúng ta cần check kết quả của `updateMany` để detect concurrent modification — không thể làm với sequential transaction.
-
-**Q: Transaction timeout mặc định của Prisma là bao lâu? Vấn đề gì?**
-
-> A: Default 5 giây. Nếu transaction chứa slow query hoặc bị block bởi lock contention, sẽ throw `TransactionExpiredError`. Giải pháp: (1) Tăng timeout (`$transaction(..., { timeout: 10000 })`). (2) Tối ưu queries trong transaction (add index, select minimum). (3) Di chuyển heavy operations ra ngoài transaction. PgBouncer transaction mode: connection trả về pool sau mỗi transaction — nếu transaction quá lâu, connection pool cạn → other requests timeout.
-
-**Q: Sau khi transaction commit, event emission fail → xử lý thế nào?**
-
-> A: Data đã persist — không rollback được. Đây là "dual write problem": write to DB + emit event không atomic. Giải pháp production: **Outbox Pattern** (Phase 8) — trong transaction, ghi event vào bảng `outbox` (cùng DB). Separate process đọc `outbox` và emit event, mark as processed. Guaranteed delivery vì cùng transaction. Nếu emission fail → retry từ outbox. Trong Phase 4 hiện tại, chúng ta dùng `try/catch` trong listener để log error và alert — manual retry nếu cần.
-
-### 🔥 Business Logic
-
-**Q: Tại sao emit events NGOÀI transaction thay vì trong?**
-
-> A: (1) **Consistency**: Event listener đọc DB — nếu emit trong transaction, data chưa được commit, listener đọc → không thấy → bug. (2) **Side effects irreversibility**: Email đã gửi thì không thu hồi được. Nếu emit trong transaction và transaction sau đó rollback → email đã gửi nhưng data không có → inconsistency. Emitting sau commit đảm bảo "event chỉ emit khi data đã persist". (3) **Lock duration**: Emit trong transaction giữ DB lock suốt thời gian event processing → throughput giảm.
-
-**Q: Nếu seller bị suspend, tất cả products của họ xử lý thế nào?**
-
-> A: Tùy business requirement. Options: (1) Soft hide — product vẫn trong DB nhưng không hiện ra search/browse (`WHERE sellerProfile.isActive = true`). (2) Mark products as SUSPENDED — cần bulk update, có thể chậm nếu seller có 10,000 products. (3) Deindex khỏi Elasticsearch — search không tìm thấy, nhưng direct link vẫn accessible. Approach tốt nhất: suspension listener trigger background job deindex Elasticsearch và update product visibility. Direct DB query filter theo `sellerProfile.isActive` là safety net. Phase 6 sẽ implement Elasticsearch deindex.
-
-**Q: Tại sao store status history thay vì chỉ store current status?**
-
-> A: (1) **Audit compliance** — GDPR, PCI DSS yêu cầu audit trail: ai đã làm gì với data của user, khi nào. (2) **Debugging** — "Application của seller này tại sao bị reject?" → xem history, có reason. (3) **Business intelligence** — average time từ PENDING → APPROVED là bao lâu? (4) **Dispute resolution** — seller claim "tôi không bao giờ vi phạm" → history cho thấy đã suspend 2 lần với reason cụ thể. History table là append-only (không update/delete) → Row Level Security protect khỏi manipulation (tương tự AuditLog ở Phase 0).
+| Bước | Việc cần làm | Lý do |
+|------|-------------|-------|
+| 1 | Tạo `dto/update-shop.dto.ts` + `dto/update-shop-status.dto.ts` | DTO không dependency, tạo trước |
+| 2 | Tạo `shop.repository.ts` | Data layer, chỉ cần PrismaService |
+| 3 | Tạo `shop-ownership.strategy.ts` | Chỉ cần PrismaService + OwnershipStrategy interface |
+| 4 | Sửa `ownership.guard.ts` — thêm case 'shop' | Cần import ShopOwnershipStrategy từ bước 3 |
+| 5 | Sửa `authz.module.ts` — register strategy | Cần ShopOwnershipStrategy từ bước 3 |
+| 6 | Tạo `shop.service.ts` | Cần ShopRepository từ bước 2 |
+| 7 | Tạo `shop.controller.ts` | Cần ShopService từ bước 6 |
+| 8 | Tạo `shop.module.ts` | Wire tất cả lại |
+| 9 | Sửa `app.module.ts` — import ShopModule | Bước cuối, kích hoạt module |
 
 ---
 
-## Tổng kết Phase 4
+## Test Scenarios
 
-| Component | Pattern / Decision | Lý do |
-|---|---|---|
-| Seller Onboarding flow | State Machine (FSM) | Prevent invalid transitions, visualizable, testable |
-| Transition validation | Guard conditions trong transition config | Tập trung ở 1 chỗ, không scattered |
-| Concurrent review | Optimistic locking (`updateMany` + count check) | Throughput cao hơn pessimistic lock |
-| Approval side effects | Atomic transaction (profile + role + history) | No partial state, consistency guarantee |
-| Event emission | Sau khi transaction commit | Tránh emit khi rollback xảy ra |
-| Post-approval actions | EventEmitter + Listeners | Loose coupling, dễ thêm feature |
-| Slug generation | Base + random suffix, retry 5 lần | Unique, human-readable, URL-safe |
-| Status history | Append-only table | Audit trail, GDPR, dispute resolution |
-| Heavy ops (email) | Ngoài transaction | Không giữ DB lock lâu |
-| Idempotency | Idempotency-Key header | Tránh duplicate application khi retry |
+### Unit Tests (`shop.service.spec.ts`)
+
+| # | Scenario | Expected |
+|---|----------|----------|
+| 1 | `getMyShop()` — seller có shop | Trả về shop object |
+| 2 | `getMyShop()` — seller chưa có shop | Throw `NotFoundException` |
+| 3 | `getShopById()` — shop tồn tại, active | Trả về shop object |
+| 4 | `getShopById()` — shop đã xóa mềm | Throw `NotFoundException` |
+| 5 | `updateShop()` — shop active, valid DTO | Trả về updated shop |
+| 6 | `updateShop()` — shop bị banned | Throw `ForbiddenException` |
+| 7 | `updateShop()` — shop không tồn tại | Throw `NotFoundException` |
+| 8 | `updateShopStatus()` — admin ban shop có reason | Success + audit log |
+| 9 | `updateShopStatus()` — admin ban shop KHÔNG có reason | Throw `ForbiddenException` |
+| 10 | `updateShopStatus()` — shop không tồn tại | Throw `NotFoundException` |
+
+### E2E Tests (`shop.e2e-spec.ts`)
+
+| # | Scenario | Expected |
+|---|----------|----------|
+| 1 | Seller `GET /shops/me` | 200, trả về shop |
+| 2 | User (non-seller) `GET /shops/me` | 403 (không có `shop:read` permission) |
+| 3 | Guest `GET /shops/:id` | 200 (public endpoint) |
+| 4 | Seller `PATCH /shops/:id` (own shop) | 200, updated |
+| 5 | Seller `PATCH /shops/:id` (other's shop) | 403 ownership fail |
+| 6 | Seller `PATCH /shops/:id/status` | 403 (nếu dùng permission riêng) hoặc service reject |
+| 7 | Admin `PATCH /shops/:id/status` ban | 200, audit log created |
+| 8 | Admin `PATCH /shops/:id` (any shop) | 200 (ADMIN bypass ownership) |
+
+---
+
+## Verification Checklist
+
+Sau khi implement xong, kiểm tra từng item:
+
+- [ ] `ShopModule` đã registered trong `AppModule.imports`
+- [ ] `ShopOwnershipStrategy` đã registered trong `AuthzModule.providers` + `exports`
+- [ ] `OwnershipGuard.getStrategy()` có case `'shop'` trỏ đến `ShopOwnershipStrategy`
+- [ ] `GET /shops/me` trả về shop của seller đang đăng nhập
+- [ ] `GET /shops/:id` hoạt động không cần authentication (`@Public()`)
+- [ ] `PATCH /shops/:id` yêu cầu ownership (seller chỉ sửa shop mình)
+- [ ] `PATCH /shops/:id` từ chối nếu shop bị banned
+- [ ] `PATCH /shops/:id/status` chỉ ADMIN mới gọi được
+- [ ] `PATCH /shops/:id/status` với `status: -1` bắt buộc có `reason`
+- [ ] Audit log ghi lại khi admin thay đổi shop status
+- [ ] Event `shop.status.changed` được emit khi status thay đổi
+- [ ] Route `/me` đặt trước `/:id` trong controller (tránh route conflict)
+- [ ] DTO `UpdateShopDto` KHÔNG chứa field `status`
+
+---
+
+## Interview HOT Questions
+
+### Q1: Ownership Strategy Pattern hoạt động thế nào?
+
+**A:** `OwnershipGuard` đọc metadata từ decorator `@CheckOwnership('shop')`, lấy `resourceType`
+= `'shop'`. Guard tra cứu strategy tương ứng qua switch-case trong `getStrategy()`. Strategy
+được resolve bằng `ModuleRef.get()` (để có Dependency Injection đúng cách — strategy cần
+`PrismaService`). Strategy kiểm tra `shop.ownerId === userId`. ADMIN bypass toàn bộ check
+(hardcoded trong guard). Dễ mở rộng: thêm resource type mới chỉ cần tạo strategy class
+implement `OwnershipStrategy` interface + thêm 1 case trong guard + register trong AuthzModule.
+
+### Q2: Tại sao tách `UpdateShopDto` và `UpdateShopStatusDto`?
+
+**A:** Nguyên tắc **Least Privilege**. Seller có quyền `shop:update` để cập nhật thông tin
+cơ bản (tên, mô tả, logo). Nếu gộp `status` vào cùng DTO, seller có thể gửi field `status`
+trong request body và tự thay đổi trạng thái shop. Tách DTO + tách endpoint đảm bảo surface
+attack nhỏ nhất. Đây cũng là lý do NestJS khuyến khích dùng `class-validator` với whitelist
+option — nhưng tách DTO rõ ràng hơn và dễ review hơn.
+
+### Q3: Shop bị banned thì Product xử lý thế nào?
+
+**A:** Khi admin ban shop, event `shop.status.changed` được emit. Listener có thể:
+1. **Soft-disable** tất cả products của shop (set `deleted: 1` hoặc thêm field `status`)
+2. **Không cho tạo product mới** — `ProductService.create()` đã check `shop.status === 1`
+3. **Ẩn khỏi search/listing** — query products filter `shop.status = 1`
+
+Đây là thiết kế **event-driven**: ShopModule không biết ProductModule tồn tại, chỉ emit event.
+ProductModule tự subscribe và xử lý. Loose coupling.
+
+### Q4: Vì sao dùng integer cho status thay vì enum string?
+
+**A:** Quyết định thiết kế từ Prisma schema ban đầu. Integer status (`1`, `0`, `-1`) có ưu
+điểm: dễ so sánh (status > 0 = active), tiết kiệm storage, sort tự nhiên. Nhược điểm: kém
+readable — cần constant mapping (`SHOP_STATUS.ACTIVE = 1`). Nếu làm lại, có thể dùng Prisma
+enum (`enum ShopStatus { ACTIVE INACTIVE BANNED }`), nhưng đổi giữa chừng cần migration và
+sửa nhiều code.
+
+### Q5: `findFirst` vs `findUnique` — khi nào dùng cái nào?
+
+**A:** `findUnique` chỉ nhận unique/primary key fields trong `where`. Khi cần filter thêm
+non-unique field (ví dụ `deleted: 0`), phải dùng `findFirst`. Trong project này, `findById`
+cần filter `deleted: 0` nên dùng `findFirst({ where: { id, deleted: 0 } })`. Nếu dùng
+`findUnique({ where: { id } })` rồi check `deleted` sau, sẽ có race condition nhỏ và
+code dài hơn không cần thiết.
