@@ -149,8 +149,8 @@ export class AuthzService implements OnModuleInit {
                 totalInserted += toInsert.length;
 
                 const insertedKeys = toInsert
-                    .map((id) => allDbPerms.find((p: { id: string; key: string }) => p.id === id))
-                    .filter((p): p is { id: string; key: string } => p !== undefined)
+                    .map((id) => allDbPerms.find((p) => p.id === id))
+                    .filter((p) => p !== undefined)
                     .map((p) => p.key);
                 this.logger.warn(`[${role}] +${toInsert.length} permissions: ${insertedKeys.join(', ')}`);
             }
