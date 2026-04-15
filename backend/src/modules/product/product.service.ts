@@ -3,14 +3,14 @@ import { ProductRepository } from './product.repository';
 import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { UpdateSkuDto } from './dto/update-sku.dto';
-import { PrismaService } from 'src/core/database/prisma.service';
+import { ShopRepository } from '../shop/shop.repository';
 import { Role } from 'src/shared/constants/role.constant';
 
 @Injectable()
 export class ProductService {
     constructor(
         private readonly productRepository: ProductRepository,
-        private readonly prisma: PrismaService,
+        private readonly shopRepository: ShopRepository,
     ) {}
 
     async create(data: CreateProductDto, user: { id: string; role: string }) {
@@ -18,9 +18,7 @@ export class ProductService {
 
         if (user.role === Role.SELLER) {
             // SELLER: auto-resolve shopId từ ownership
-            const shop = await this.prisma.shop.findFirst({
-                where: { ownerId: user.id, status: 1 },
-            });
+            const shop = await this.shopRepository.findByOwnerId(user.id);
             if (!shop) {
                 throw new ForbiddenException('Bạn chưa có cửa hàng');
             }
@@ -31,9 +29,7 @@ export class ProductService {
                 throw new BadRequestException('ADMIN phải chỉ định shopId');
             }
             // Verify shop tồn tại
-            const shop = await this.prisma.shop.findUnique({
-                where: { id: data.shopId },
-            });
+            const shop = await this.shopRepository.findById(data.shopId);
             if (!shop) {
                 throw new NotFoundException('Shop không tồn tại');
             }
