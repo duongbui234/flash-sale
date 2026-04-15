@@ -31,7 +31,7 @@ model Coupon {
   // productId  String?      @map("product_id")
   // userId     String?      @map("user_id")
 
-  campaign      Campaign     @relation(fields: [campaignId], references: [id])
+  campaign      Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
   @@map("coupons")
   @@index([campaignId])

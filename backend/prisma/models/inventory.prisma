@@ -17,7 +17,7 @@ model Inventory {
   updatedAt       DateTime @updatedAt @map("updated_at")
 
   // Quan hệ 1-1 với ProductSku
-  sku             ProductSku @relation(fields: [skuId], references: [id])
+  sku             ProductSku @relation(fields: [skuId], references: [id], onDelete: Cascade)
 
   @@map("inventories")
   // Không cần đánh Index vì @unique đã tự động tạo B-Tree Index siêu tốc trong PostgreSQL rồi.

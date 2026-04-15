@@ -1,11 +1,12 @@
 model Cart {
   id        String     @id @default(uuid())
-  userId    String     @map("user_id") // Soft-link tới bảng users
+  userId    String     @map("user_id") // FK tới bảng users
   sessionId String?    @map("session_id") // Dùng cho khách vãng lai (khách chưa đăng nhập)
   status    CartStatus @default(ACTIVE)
   createdAt DateTime   @default(now()) @map("created_at")
   updatedAt DateTime   @updatedAt @map("updated_at")
 
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   items     CartItem[] // Ảo cho Code TypeScript Eager Loading
 
   @@map("carts")
@@ -35,7 +36,7 @@ model CartItem {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  cart        Cart   @relation(fields: [cartId], references: [id])
+  cart        Cart   @relation(fields: [cartId], references: [id], onDelete: Cascade)
 
   @@map("cart_items")
   @@index([cartId])     // Bắt buộc khi dùng Soft-link

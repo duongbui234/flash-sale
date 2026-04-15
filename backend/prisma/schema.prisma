@@ -5,6 +5,6 @@ generator client {
 }
 
 datasource db {
-  provider     = "postgresql"
-  relationMode = "prisma" // Vẫn giữ Soft-link như ta đã bàn
+  provider = "postgresql"
+  // relationMode removed — using real FK constraints (ADR #13)
 }

@@ -11,7 +11,7 @@ model Product {
     updatedAt     DateTime           @updatedAt @map("updated_at")
     deletedAt     DateTime?          @map("deleted_at")
 
-    shop          Shop               @relation(fields: [shopId], references: [id])
+    shop          Shop               @relation(fields: [shopId], references: [id], onDelete: Restrict)
     attributes    ProductAttribute[]
     skus          ProductSku[]
 
@@ -26,7 +26,7 @@ model ProductAttribute {
     name        String                                    // "Màu sắc", "Size"
     position    Int              @default(0)              // Thứ tự hiển thị
 
-    product     Product          @relation(fields: [productId], references: [id])
+    product     Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
     values      AttributeValue[]
 
     @@map("product_attributes")
@@ -40,7 +40,7 @@ model AttributeValue {
     value       String                                    // "Đỏ", "XL", "128GB"
     position    Int              @default(0)
 
-    attribute   ProductAttribute @relation(fields: [attributeId], references: [id])
+    attribute   ProductAttribute @relation(fields: [attributeId], references: [id], onDelete: Cascade)
 
     @@map("attribute_values")
     @@index([attributeId])
@@ -57,7 +57,7 @@ model ProductSku {
     attributes     Json                                   // {"Màu sắc":"Đỏ","Size":"XL"}
     status         Int         @default(1)                // 1: active, 0: inactive
 
-    product        Product     @relation(fields: [productId], references: [id])
+    product        Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
     inventory      Inventory?
 
     @@map("product_skus")

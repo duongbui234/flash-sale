@@ -5,7 +5,7 @@ model Order {
   // ĐÂY CHÍNH LÀ NÚT THẮT CỦA SHOPEE
   groupId          String?     @map("group_id") // ID dùng để gom 3,4 Order vào 1 lượt thanh toán chung
 
-  userId           String      @map("user_id")
+  userId           String?     @map("user_id") // Nullable để giữ order khi xóa user (SetNull)
   shopId           String      @map("shop_id") // Mỗi Đơn hàng chỉ thuộc về đúng 1 Cửa hàng
   shopName         String      @map("shop_name") // Tên Cửa hàng lúc khách đặt mua
 
@@ -23,6 +23,8 @@ model Order {
   createdAt        DateTime    @default(now()) @map("created_at")
   updatedAt        DateTime    @updatedAt @map("updated_at")
 
+  user             User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  shop             Shop        @relation(fields: [shopId], references: [id], onDelete: Restrict)
   items            OrderItem[]
 
   @@map("orders")
@@ -40,7 +42,7 @@ model OrderItem {
   price       Decimal  @db.Decimal(19, 4)
   quantity    Int
 
-  order       Order  @relation(fields: [orderId], references: [id])
+  order       Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@map("order_items")
   @@index([orderId])
