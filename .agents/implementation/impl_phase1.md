@@ -1,1643 +1,1268 @@
-# Implementation Guide — Phase 1: Foundation & Infrastructure
+# Phase 1: Foundation & Infrastructure — Phần còn lại
 
-> Phase này xây dựng toàn bộ nền tảng hạ tầng: containers, database pooling,
-> clean architecture, reverse proxy. Làm sai ở đây → đau về sau.
-
----
-
-## Tại sao Phase 1 quan trọng hơn bạn nghĩ?
-
-Dev thường coi Phase 1 là "setup nhàm chán, làm nhanh cho xong". Senior dev hiểu đây là nơi quyết định:
-
-```
-PgBouncer thiếu     → Flash Sale bị "too many clients" → cascade failure
-Nginx thiếu         → Node.js expose trực tiếp → slow client attack, no buffering
-PM2 cluster thiếu   → 1 core chạy, 7 core idle → throughput thấp 8x
-tsconfig paths thiếu → relative imports địa ngục khi refactor
-Migration policy thiếu → production schema change = downtime
-```
-
-**Interviewer hay hỏi ngay ở Phase 1:**
-- "App của bạn chạy mấy process?"
-- "PostgreSQL connections pool như thế nào?"
-- "Deploy schema migration không downtime thế nào?"
-- "Tại sao cần Nginx khi NestJS đã là HTTP server?"
+> **DEP:** Phase 0 (DONE)
+> **Stack:** PostgreSQL 16, Prisma (multi-file schema), Docker Compose
+> **Patterns:** Schema-per-Context, FK Constraints, Database CHECK constraints
 
 ---
 
-# 1.1 Docker & Container hóa
+## Tại sao Phase này quan trọng
 
-## WHY — Tại sao containerize toàn bộ infrastructure?
+Phase 1.1-1.3 đã hoàn thành (Docker, NestJS, Prisma). Phần còn lại duy nhất là **1.4 Database Architecture Upgrade** — chuyển từ soft-link sang FK constraints thật và tổ chức database theo bounded context schemas.
 
-### Vấn đề "works on my machine"
+Đây là thay đổi nền tảng ảnh hưởng đến MỌI migration sau này. Phải làm TRƯỚC khi bắt đầu Phase 5+.
 
-```
-Không có Docker:
-  Dev A: PostgreSQL 14, Redis 6, Node 18
-  Dev B: PostgreSQL 16, Redis 7, Node 20
-  Production: PostgreSQL 15, Redis 6.2, Node 18
+### Vấn đề hiện tại
 
-  "Bên A chạy được, bên B lỗi kết nối"
-  "Production khác dev — bug không reproduce được"
-  Dev mới join: mất 1 ngày cài đặt môi trường
+Hiện tại project đang dùng `relationMode = "prisma"` trong `schema.prisma`. Điều này có nghĩa là:
 
-Có Docker:
-  Mọi người: docker compose up -d → cùng versions, cùng configs
-  Dev mới: 5 phút có môi trường đầy đủ
-  Production: cùng image với dev → no surprises
-```
+1. **Không có FK constraint thật** trong PostgreSQL — chỉ là "giả" ở tầng application
+2. **Tất cả bảng nằm chung** trong `public` schema — không có namespace isolation
+3. **Không có CHECK constraints** — có thể insert dữ liệu vô nghĩa (giá âm, số lượng âm)
 
-### Tại sao dùng Docker Compose thay vì chạy riêng lẻ?
-
-```
-Chạy riêng lẻ:
-  docker run postgres...
-  docker run redis...
-  docker run rabbitmq...
-  → Phải nhớ tất cả flags, ports, volumes, networks
-  → Không tự động restart khi crash
-  → Không dependency ordering
-
-Docker Compose:
-  docker compose up -d → 1 lệnh khởi động tất cả
-  depends_on → PostgreSQL healthy trước khi app start
-  healthcheck → biết khi nào service thực sự ready
-  named volumes → data persist khi restart container
-```
+Hậu quả trực tiếp:
+- Xóa User nhưng Order vẫn trỏ về user_id cũ → **orphan data**
+- Tạo CartItem với sku_id không tồn tại → **dữ liệu hỏng**
+- Insert product với price = -1 → **nghiệp vụ sai**
+- 50+ bảng chung 1 schema → **khó quản lý, khó phân quyền**
 
 ---
 
-## HOW — Docker Compose đầy đủ từng bước
+## Trạng thái hiện tại
 
-### Bước 1: Cấu trúc file docker-compose
-
-```
-project/
-├── docker-compose.yml          ← orchestration chính
-├── docker-compose.override.yml ← override cho local dev (không commit)
-├── .docker/
-│   ├── postgres/
-│   │   └── init.sql            ← init scripts chạy lần đầu
-│   ├── pgbouncer/
-│   │   └── pgbouncer.ini       ← PgBouncer config
-│   ├── nginx/
-│   │   ├── nginx.conf          ← main config
-│   │   └── conf.d/
-│   │       └── default.conf    ← server blocks
-│   └── logstash/
-│       └── logstash.conf       ← ELK pipeline
-└── .env                        ← env vars cho docker compose
-```
-
-### Bước 2: docker-compose.yml đầy đủ
-
-```yaml
-# docker-compose.yml
-
-version: '3.9'
-
-# ─── Networks ─────────────────────────────────────────────────────────────────
-networks:
-  backend:
-    driver: bridge
-    # Internal network — containers giao tiếp với nhau qua service name
-    # Ví dụ: app kết nối postgres bằng hostname "postgres", không phải localhost
-
-# ─── Volumes ──────────────────────────────────────────────────────────────────
-volumes:
-  postgres_data:    # Data persist khi restart container
-  redis_data:
-  rabbitmq_data:
-  minio_data:
-  elasticsearch_data:
-
-# ─── Services ─────────────────────────────────────────────────────────────────
-services:
-
-  # ── PostgreSQL ──────────────────────────────────────────────────────────────
-  postgres:
-    image: postgres:16-alpine
-    container_name: flashsale_postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-flashsale}
-      POSTGRES_USER: ${POSTGRES_USER:-app_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      # Tăng max_connections vì PgBouncer cần nhiều server connections hơn mặc định
-      POSTGRES_MAX_CONNECTIONS: 100
-      # Tối ưu memory cho dev
-      POSTGRES_SHARED_BUFFERS: 256MB
-    ports:
-      - "5432:5432"   # Expose ra ngoài để dùng TablePlus/DBeaver khi dev
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./.docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app_user} -d ${POSTGRES_DB:-flashsale}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 10s
-    networks:
-      - backend
-
-  # ── PgBouncer ───────────────────────────────────────────────────────────────
-  pgbouncer:
-    image: bitnami/pgbouncer:latest
-    container_name: flashsale_pgbouncer
-    restart: unless-stopped
-    environment:
-      POSTGRESQL_HOST: postgres         # Service name trong Docker network
-      POSTGRESQL_PORT: 5432
-      POSTGRESQL_DATABASE: ${POSTGRES_DB:-flashsale}
-      POSTGRESQL_USERNAME: ${POSTGRES_USER:-app_user}
-      POSTGRESQL_PASSWORD: ${POSTGRES_PASSWORD}
-      # Transaction mode: connection pool per transaction, không per session
-      PGBOUNCER_POOL_MODE: transaction
-      PGBOUNCER_MAX_CLIENT_CONN: 1000   # App clients tối đa
-      PGBOUNCER_DEFAULT_POOL_SIZE: 20   # DB connections thực sự
-      PGBOUNCER_MIN_POOL_SIZE: 5        # Giữ ít nhất 5 connections warm
-      PGBOUNCER_RESERVE_POOL_SIZE: 5    # Emergency reserve
-      PGBOUNCER_RESERVE_POOL_TIMEOUT: 3
-      PGBOUNCER_SERVER_IDLE_TIMEOUT: 600
-      PGBOUNCER_CLIENT_IDLE_TIMEOUT: 0
-      # Stats — để monitor pool usage
-      PGBOUNCER_STATS_USERS: ${POSTGRES_USER:-app_user}
-    ports:
-      - "5433:5432"   # App kết nối port 5433, không phải 5432!
-    depends_on:
-      postgres:
-        condition: service_healthy  # Chờ PostgreSQL healthy
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h localhost -p 5432 -U ${POSTGRES_USER:-app_user}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    networks:
-      - backend
-
-  # ── Redis ───────────────────────────────────────────────────────────────────
-  redis:
-    image: redis:7-alpine
-    container_name: flashsale_redis
-    restart: unless-stopped
-    command: >
-      redis-server
-      --requirepass ${REDIS_PASSWORD:-}
-      --maxmemory 512mb
-      --maxmemory-policy allkeys-lru
-      --appendonly yes
-      --appendfsync everysec
-    # maxmemory-policy allkeys-lru:
-    #   Khi đầy memory → tự xóa key ít dùng nhất
-    #   Phù hợp cho cache use case
-    # appendonly + appendfsync everysec:
-    #   Persistence: sync to disk mỗi giây
-    #   Mất tối đa 1 giây data nếu crash
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "--no-auth-warning",
-             "-a", "${REDIS_PASSWORD:-}", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-    networks:
-      - backend
-
-  # ── RabbitMQ ────────────────────────────────────────────────────────────────
-  rabbitmq:
-    image: rabbitmq:3-management-alpine
-    container_name: flashsale_rabbitmq
-    restart: unless-stopped
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-admin}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
-      RABBITMQ_DEFAULT_VHOST: /
-      # Tăng memory threshold trước khi flow control bắt đầu
-      RABBITMQ_VM_MEMORY_HIGH_WATERMARK: 0.6
-    ports:
-      - "5672:5672"   # AMQP protocol
-      - "15672:15672" # Management UI → http://localhost:15672
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
-      interval: 10s
-      timeout: 10s
-      retries: 10
-      start_period: 30s  # RabbitMQ khởi động chậm
-    networks:
-      - backend
-
-  # ── MinIO ───────────────────────────────────────────────────────────────────
-  minio:
-    image: minio/minio:latest
-    container_name: flashsale_minio
-    restart: unless-stopped
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin123}
-    ports:
-      - "9000:9000"   # API
-      - "9001:9001"   # Console UI → http://localhost:9001
-    volumes:
-      - minio_data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - backend
-
-  # ── Elasticsearch ───────────────────────────────────────────────────────────
-  elasticsearch:
-    image: elasticsearch:8.12.0
-    container_name: flashsale_elasticsearch
-    restart: unless-stopped
-    environment:
-      - discovery.type=single-node
-      - xpack.security.enabled=false    # Tắt security cho dev
-      - ES_JAVA_OPTS=-Xms512m -Xmx512m  # Giới hạn RAM cho dev
-      - cluster.name=flashsale-cluster
-      - bootstrap.memory_lock=true
-    ulimits:
-      memlock:
-        soft: -1
-        hard: -1
-    ports:
-      - "9200:9200"
-    volumes:
-      - elasticsearch_data:/usr/share/elasticsearch/data
-    healthcheck:
-      test: ["CMD-SHELL",
-             "curl -f http://localhost:9200/_cluster/health || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 60s   # ES khởi động rất chậm
-    networks:
-      - backend
-
-  # ── Kibana ──────────────────────────────────────────────────────────────────
-  kibana:
-    image: kibana:8.12.0
-    container_name: flashsale_kibana
-    restart: unless-stopped
-    environment:
-      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
-    ports:
-      - "5601:5601"   # UI → http://localhost:5601
-    depends_on:
-      elasticsearch:
-        condition: service_healthy
-    networks:
-      - backend
-
-  # ── Logstash ────────────────────────────────────────────────────────────────
-  logstash:
-    image: logstash:8.12.0
-    container_name: flashsale_logstash
-    restart: unless-stopped
-    volumes:
-      - ./.docker/logstash/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
-    ports:
-      - "5044:5044"   # Beats input
-      - "5000:5000"   # TCP input (từ Winston)
-    environment:
-      LS_JAVA_OPTS: -Xmx256m -Xms256m
-    depends_on:
-      elasticsearch:
-        condition: service_healthy
-    networks:
-      - backend
-
-  # ── Prometheus ──────────────────────────────────────────────────────────────
-  prometheus:
-    image: prom/prometheus:latest
-    container_name: flashsale_prometheus
-    restart: unless-stopped
-    command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.path=/prometheus'
-      - '--storage.tsdb.retention.time=15d'
-    volumes:
-      - ./.docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    ports:
-      - "9090:9090"
-    networks:
-      - backend
-
-  # ── Grafana ─────────────────────────────────────────────────────────────────
-  grafana:
-    image: grafana/grafana:latest
-    container_name: flashsale_grafana
-    restart: unless-stopped
-    environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
-      GF_USERS_ALLOW_SIGN_UP: 'false'
-    volumes:
-      - ./.docker/grafana/provisioning:/etc/grafana/provisioning:ro
-    ports:
-      - "3001:3000"   # UI → http://localhost:3001 (tránh conflict với Next.js 3000)
-    depends_on:
-      - prometheus
-    networks:
-      - backend
-
-  # ── Nginx ───────────────────────────────────────────────────────────────────
-  nginx:
-    image: nginx:alpine
-    container_name: flashsale_nginx
-    restart: unless-stopped
-    volumes:
-      - ./.docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./.docker/nginx/conf.d:/etc/nginx/conf.d:ro
-    ports:
-      - "80:80"
-    depends_on:
-      - pgbouncer   # Đảm bảo thứ tự start
-    networks:
-      - backend
-```
-
-### Bước 3: init.sql — PostgreSQL initialization
-
-```sql
--- .docker/postgres/init.sql
--- Chạy một lần duy nhất khi khởi tạo PostgreSQL container
-
--- Tạo extension cần thiết
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";  -- gen_random_uuid()
-CREATE EXTENSION IF NOT EXISTS "pg_trgm";    -- trigram search (LIKE với index)
-CREATE EXTENSION IF NOT EXISTS "btree_gin";  -- GIN index cho scalars
-
--- Tạo read-only user cho reporting (không phải app_user)
-CREATE USER reporting_user WITH PASSWORD 'reporting_password';
-GRANT CONNECT ON DATABASE flashsale TO reporting_user;
-GRANT USAGE ON SCHEMA public TO reporting_user;
--- Sẽ grant SELECT specific tables sau khi Prisma migrate
-```
-
-### Bước 4: Verify tất cả services healthy
-
-```bash
-# Sau khi docker compose up -d:
-docker compose ps
-
-# Expected output:
-# NAME                     STATUS          PORTS
-# flashsale_postgres       Up (healthy)    0.0.0.0:5432->5432/tcp
-# flashsale_pgbouncer      Up (healthy)    0.0.0.0:5433->5432/tcp
-# flashsale_redis          Up (healthy)    0.0.0.0:6379->6379/tcp
-# flashsale_rabbitmq       Up (healthy)    0.0.0.0:5672->5672/tcp
-# flashsale_minio          Up (healthy)    0.0.0.0:9000-9001->9000-9001/tcp
-# flashsale_elasticsearch  Up (healthy)    0.0.0.0:9200->9200/tcp
-# flashsale_kibana         Up              0.0.0.0:5601->5601/tcp
-# flashsale_logstash       Up              0.0.0.0:5000,5044->5000,5044/tcp
-# flashsale_prometheus     Up              0.0.0.0:9090->9090/tcp
-# flashsale_grafana        Up              0.0.0.0:3001->3000/tcp
-# flashsale_nginx          Up              0.0.0.0:80->80/tcp
-
-# Nếu có container "Up" nhưng không "(healthy)" → xem logs:
-docker compose logs pgbouncer --tail=50
-docker compose logs elasticsearch --tail=50
-```
+| Item | Status |
+|------|--------|
+| 1.1 Docker & Containers | DONE |
+| 1.2 Backend NestJS | DONE |
+| 1.3 ORM & Database | DONE |
+| **1.4 Database Architecture Upgrade** | **NOT STARTED** |
+| 1.5 Frontend Next.js | DONE (cơ bản) |
+| 1.6 Monorepo & Shared Types | DONE (cơ bản) |
 
 ---
 
-## ⚠️ PITFALLS — Docker Compose
+## 1.4: Database Architecture Upgrade
 
-```yaml
-# ❌ PITFALL 1: depends_on mà không có condition
-depends_on:
-  - postgres
-# → App start trước khi PostgreSQL ready → connection refused
-# PostgreSQL container "Up" ≠ PostgreSQL server sẵn sàng nhận connections
+### 1.4.1 Bật lại FK Constraints
 
-# ✅ CORRECT: dùng condition: service_healthy
-depends_on:
-  postgres:
-    condition: service_healthy
+#### WHY
 
-# ❌ PITFALL 2: Dùng latest tag cho critical services
-image: postgres:latest
-# → Version thay đổi mỗi lần pull → có thể breaking changes
-
-# ✅ CORRECT: Pin major.minor version
-image: postgres:16-alpine
-
-# ❌ PITFALL 3: Không có healthcheck → depends_on condition không hoạt động
-postgres:
-  image: postgres:16-alpine
-  # Không có healthcheck → service_healthy không bao giờ true
-
-# ❌ PITFALL 4: Volume mount file không tồn tại
-volumes:
-  - ./.docker/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
-# Nếu file không tồn tại → Docker tạo directory → container crash
-
-# ❌ PITFALL 5: Expose tất cả ports ra ngoài (security risk)
-postgres:
-  ports:
-    - "5432:5432"  # Production: KHÔNG expose DB ra ngoài!
-# ✅ Production: Chỉ expose Nginx (80/443), không expose DB/Redis/MQ
-# Dev: OK expose để dùng GUI tools
-```
-
----
-
-# 1.2 Backend NestJS — Clean Architecture
-
-## WHY — Tại sao Clean Architecture không phải là over-engineering?
-
-### Vấn đề khi không có layered architecture
-
-```typescript
-// ❌ Anti-pattern: "Fat Controller" — tất cả trong controller
-@Controller('products')
-export class ProductController {
-  constructor(private readonly prisma: PrismaService) {}
-
-  @Post()
-  async createProduct(@Body() dto: CreateProductDto) {
-    // Business logic trong controller
-    if (dto.price < 0) throw new BadRequestException('Invalid price');
-
-    // DB access trực tiếp trong controller
-    const shop = await this.prisma.shop.findFirst({
-      where: { ownerId: dto.userId }
-    });
-    if (!shop) throw new ForbiddenException('No shop found');
-
-    const product = await this.prisma.product.create({
-      data: { ...dto, shopId: shop.id }
-    });
-
-    // Side effects trong controller
-    await this.prisma.auditLog.create({ ... });
-    // Không test được mà không có DB
-    // Không thể swap DB mà không sửa controller
-    // Duplicate logic nếu có gRPC endpoint
-    return product;
-  }
-}
-```
-
-**Với Clean Architecture:**
-```
-HTTP Request
-  → Controller    (validate input, gọi service, format response — KHÔNG có business logic)
-    → Service     (business rules, orchestration — KHÔNG import Prisma trực tiếp)
-      → Repository (data access — KHÔNG có business logic)
-        → Database
-
-Benefit:
-  Test Service: mock Repository → không cần DB
-  Thêm gRPC: tạo gRPC Controller mới dùng cùng Service
-  Swap DB: chỉ sửa Repository
-  Reuse logic: nhiều controllers gọi cùng Service
-```
-
----
-
-## HOW — Setup NestJS từng bước
-
-### Bước 1: Folder structure đầy đủ
-
-```
-backend/src/
-│
-├── common/                          # Shared infrastructure — KHÔNG business logic
-│   ├── context/
-│   │   └── request-context.ts       # AsyncLocalStorage (Phase 0)
-│   ├── decorators/
-│   │   ├── audit.decorator.ts
-│   │   ├── permissions.decorator.ts
-│   │   ├── check-ownership.decorator.ts
-│   │   └── public.decorator.ts      # @Public() — skip auth
-│   ├── filters/
-│   │   ├── http-exception.filter.ts
-│   │   └── all-exceptions.filter.ts
-│   ├── guards/
-│   │   ├── jwt-auth.guard.ts
-│   │   ├── permissions.guard.ts
-│   │   ├── ownership.guard.ts
-│   │   └── rate-limit.guard.ts
-│   ├── interceptors/
-│   │   ├── logging.interceptor.ts
-│   │   ├── transform.interceptor.ts
-│   │   └── sanitize-log.interceptor.ts
-│   ├── middleware/
-│   │   └── correlation-id.middleware.ts
-│   ├── pipes/
-│   │   ├── validation.pipe.ts
-│   │   └── money-transform.pipe.ts
-│   ├── dto/
-│   │   ├── response.dto.ts          # ResponseDto<T>
-│   │   └── pagination.dto.ts        # CursorPaginationDto
-│   └── value-objects/
-│       ├── money.ts
-│       └── currency-code.enum.ts
-│
-├── config/
-│   ├── app.config.ts                # AppConfig interface + factory
-│   └── env.validation.ts            # Joi schema
-│
-├── modules/                         # Feature modules
-│   ├── audit/
-│   │   ├── audit.service.ts
-│   │   └── audit.module.ts
-│   ├── prisma/
-│   │   ├── prisma.service.ts
-│   │   └── prisma.module.ts
-│   ├── redis/
-│   │   ├── redis.service.ts
-│   │   └── redis.module.ts
-│   ├── auth/
-│   │   ├── controllers/
-│   │   │   └── auth.controller.ts
-│   │   ├── services/
-│   │   │   └── auth.service.ts
-│   │   ├── dto/
-│   │   │   ├── login.dto.ts
-│   │   │   └── register.dto.ts
-│   │   └── auth.module.ts
-│   ├── product/
-│   │   ├── controllers/
-│   │   │   └── product.controller.ts
-│   │   ├── services/
-│   │   │   ├── product-read.service.ts   # CQRS: read side
-│   │   │   └── product-write.service.ts  # CQRS: write side
-│   │   ├── repositories/
-│   │   │   └── product.repository.ts
-│   │   ├── dto/
-│   │   │   ├── create-product.dto.ts
-│   │   │   └── update-product.dto.ts
-│   │   └── product.module.ts
-│   └── ... (order, flash-sale, upload, search...)
-│
-└── main.ts
-```
-
-### Bước 2: tsconfig.json với path aliases
-
-```json
-// backend/tsconfig.json
-{
-  "compilerOptions": {
-    "module": "commonjs",
-    "declaration": true,
-    "removeComments": true,
-    "emitDecoratorMetadata": true,
-    "experimentalDecorators": true,
-    "allowSyntheticDefaultImports": true,
-    "target": "ES2021",
-    "sourceMap": true,
-    "outDir": "./dist",
-    "baseUrl": "./",
-
-    // ─── Strict mode ─────────────────────────────────────────────────────────
-    "strict": true,
-    "strictNullChecks": true,
-    "noImplicitAny": true,
-    "noImplicitReturns": true,
-    "noFallthroughCasesInSwitch": true,
-    "noUncheckedIndexedAccess": true,   // array[i] → T | undefined
-    "exactOptionalPropertyTypes": true,  // optional ≠ undefined explicitly
-
-    // ─── Path aliases ─────────────────────────────────────────────────────────
-    // Thay vì: import { X } from '../../../common/decorators/audit.decorator'
-    // Dùng:    import { X } from '@common/decorators/audit.decorator'
-    "paths": {
-      "@common/*": ["src/common/*"],
-      "@modules/*": ["src/modules/*"],
-      "@config/*": ["src/config/*"]
-    }
-  },
-  "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "test"]
-}
-```
-
-**Cài thêm module-alias để path alias hoạt động lúc runtime:**
-```bash
-npm install module-alias
-npm install --save-dev @types/module-alias
-```
-
-```typescript
-// src/main.ts — PHẢI add trước tất cả imports
-import 'module-alias/register';
-// Sau đó mới import các thứ khác
-import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module';
-```
-
-```json
-// backend/package.json — thêm _moduleAliases
-{
-  "_moduleAliases": {
-    "@common": "dist/common",
-    "@modules": "dist/modules",
-    "@config": "dist/config"
-  }
-}
-```
-
-### Bước 3: PrismaService với connection handling
-
-```typescript
-// src/modules/prisma/prisma.service.ts
-
-import {
-  Injectable,
-  OnModuleInit,
-  OnModuleDestroy,
-  Logger,
-} from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
-import { ConfigService } from '@nestjs/config';
-import { AppConfig } from '@config/app.config';
-
-@Injectable()
-export class PrismaService
-  extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
-{
-  private readonly logger = new Logger(PrismaService.name);
-
-  constructor(private readonly config: ConfigService<AppConfig, true>) {
-    super({
-      datasources: {
-        db: { url: config.get('database.url', { infer: true }) },
-      },
-      log: [
-        // Log slow queries trong development
-        { level: 'query', emit: 'event' },
-        { level: 'warn', emit: 'stdout' },
-        { level: 'error', emit: 'stdout' },
-      ],
-    });
-
-    // Log slow queries (> 1000ms) trong development
-    if (config.get('isDev', { infer: true })) {
-      this.$on('query' as never, (e: { duration: number; query: string }) => {
-        if (e.duration > 1000) {
-          this.logger.warn(`Slow query (${e.duration}ms): ${e.query.slice(0, 200)}`);
-        }
-      });
-    }
-  }
-
-  async onModuleInit(): Promise<void> {
-    await this.$connect();
-    this.logger.log('Prisma connected to database');
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    // Graceful shutdown: đợi queries hiện tại xong
-    await this.$disconnect();
-    this.logger.log('Prisma disconnected');
-  }
-
-  /**
-   * Helper: Xóa tất cả data (dùng cho test)
-   * KHÔNG dùng trong production code
-   */
-  async cleanDatabase(): Promise<void> {
-    if (this.config.get('nodeEnv', { infer: true }) === 'production') {
-      throw new Error('cleanDatabase cannot be called in production!');
-    }
-    // Xóa theo thứ tự để tránh FK violations
-    const tableNames = [
-      'order_items', 'orders', 'cart_items', 'carts',
-      'inventories', 'product_skus', 'attribute_values',
-      'product_attributes', 'products', 'shops', 'users',
-    ];
-    for (const table of tableNames) {
-      await this.$executeRawUnsafe(`TRUNCATE TABLE "${table}" CASCADE`);
-    }
-  }
-}
-```
-
-### Bước 4: RedisService
-
-```typescript
-// src/modules/redis/redis.service.ts
-
-import { Injectable, OnModuleDestroy, OnModuleInit, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { AppConfig } from '@config/app.config';
-import Redis, { ChainableCommander } from 'ioredis';
-
-@Injectable()
-export class RedisService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(RedisService.name);
-  private client: Redis;
-
-  constructor(private readonly config: ConfigService<AppConfig, true>) {}
-
-  onModuleInit(): void {
-    const redisConfig = this.config.get('redis', { infer: true });
-
-    this.client = new Redis({
-      host: redisConfig.host,
-      port: redisConfig.port,
-      password: redisConfig.password || undefined,
-      db: redisConfig.db,
-      // Retry strategy: exponential backoff
-      retryStrategy: (times) => {
-        if (times > 10) return null; // Stop retrying sau 10 lần
-        return Math.min(times * 200, 3000); // 200ms, 400ms, ..., 3000ms
-      },
-      // Không fail khi Redis down — fallback gracefully
-      lazyConnect: false,
-      enableReadyCheck: true,
-      maxRetriesPerRequest: 3,
-      connectTimeout: 3000,
-      commandTimeout: 3000,
-    });
-
-    this.client.on('connect', () => this.logger.log('Redis connected'));
-    this.client.on('error', (err) =>
-      this.logger.error('Redis error', err.message)
-    );
-    this.client.on('reconnecting', () =>
-      this.logger.warn('Redis reconnecting...')
-    );
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    await this.client.quit();
-    this.logger.log('Redis disconnected');
-  }
-
-  // ─── Typed get/set ────────────────────────────────────────────────────────
-
-  async get<T>(key: string): Promise<T | null> {
-    const value = await this.client.get(key);
-    if (!value) return null;
-    try {
-      return JSON.parse(value) as T;
-    } catch {
-      return value as unknown as T;
-    }
-  }
-
-  async set(key: string, value: unknown): Promise<void> {
-    await this.client.set(key, JSON.stringify(value));
-  }
-
-  async setex(key: string, ttlSeconds: number, value: unknown): Promise<void> {
-    await this.client.setex(key, ttlSeconds, JSON.stringify(value));
-  }
-
-  async del(...keys: string[]): Promise<void> {
-    if (keys.length === 0) return;
-    await this.client.del(...keys);
-  }
-
-  async exists(key: string): Promise<boolean> {
-    return (await this.client.exists(key)) === 1;
-  }
-
-  async expire(key: string, ttlSeconds: number): Promise<void> {
-    await this.client.expire(key, ttlSeconds);
-  }
-
-  async ttl(key: string): Promise<number> {
-    return this.client.ttl(key);
-  }
-
-  async incr(key: string): Promise<number> {
-    return this.client.incr(key);
-  }
-
-  async incrby(key: string, increment: number): Promise<number> {
-    return this.client.incrby(key, increment);
-  }
-
-  async decrby(key: string, decrement: number): Promise<number> {
-    return this.client.decrby(key, decrement);
-  }
-
-  // ─── Pipeline (batch commands — 1 round-trip) ────────────────────────────
-
-  pipeline(): ChainableCommander {
-    return this.client.pipeline();
-  }
-
-  // ─── Lua scripts ──────────────────────────────────────────────────────────
-
-  async eval(
-    script: string,
-    numkeys: number,
-    ...args: string[]
-  ): Promise<unknown> {
-    return this.client.eval(script, numkeys, ...args);
-  }
-
-  // ─── Expose raw client cho advanced usage ────────────────────────────────
-
-  getClient(): Redis {
-    return this.client;
-  }
-}
-```
-
-### Bước 5: main.ts — bootstrap đầy đủ
-
-```typescript
-// src/main.ts
-
-import 'module-alias/register'; // PHẢI là dòng đầu tiên!
-import { NestFactory } from '@nestjs/core';
-import { ValidationPipe, VersioningType } from '@nestjs/common';
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
-import { ConfigService } from '@nestjs/config';
-import helmet from 'helmet';
-import { AppModule } from './app.module';
-import { AppConfig } from '@config/app.config';
-import { HttpExceptionFilter } from '@common/filters/http-exception.filter';
-import { TransformInterceptor } from '@common/interceptors/transform.interceptor';
-import { LoggingInterceptor } from '@common/interceptors/logging.interceptor';
-
-async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, {
-    // Tắt NestJS default logger, sẽ dùng Winston sau
-    logger: ['error', 'warn', 'log'],
-    bufferLogs: true,
-  });
-
-  const config = app.get(ConfigService<AppConfig, true>);
-  const isDev = config.get('isDev', { infer: true });
-
-  // ─── Security ──────────────────────────────────────────────────────────────
-  app.use(helmet({
-    contentSecurityPolicy: isDev ? false : undefined, // Tắt CSP khi dev (dễ debug)
-  }));
-
-  app.enableCors({
-    origin: isDev
-      ? true // Allow all origins khi dev
-      : ['https://yourdomain.com'], // Whitelist khi production
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'X-Correlation-ID',
-      'Idempotency-Key',
-      'X-CSRF-Token',
-    ],
-    exposedHeaders: ['X-Correlation-ID', 'X-RateLimit-Limit', 'X-RateLimit-Remaining'],
-  });
-
-  // ─── Global prefix & versioning ───────────────────────────────────────────
-  app.setGlobalPrefix('api');
-  app.enableVersioning({
-    type: VersioningType.URI,
-    defaultVersion: '1',
-  });
-  // Endpoints: /api/v1/products, /api/v1/orders, ...
-
-  // ─── Global pipes ─────────────────────────────────────────────────────────
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,          // Strip unknown properties
-      forbidNonWhitelisted: true, // Throw nếu có unknown property
-      transform: true,          // Auto-transform types (string → number)
-      transformOptions: {
-        enableImplicitConversion: true,
-      },
-    }),
-  );
-
-  // ─── Global filters & interceptors ────────────────────────────────────────
-  app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalInterceptors(
-    new LoggingInterceptor(),
-    new TransformInterceptor(),
-  );
-
-  // ─── Swagger ──────────────────────────────────────────────────────────────
-  if (isDev) {
-    const swaggerConfig = new DocumentBuilder()
-      .setTitle('Flash Sale E-Commerce API')
-      .setDescription('Enterprise-grade e-commerce platform API documentation')
-      .setVersion('1.0')
-      .addBearerAuth(
-        { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-        'JWT',
-      )
-      .addApiKey(
-        { type: 'apiKey', name: 'Idempotency-Key', in: 'header' },
-        'IdempotencyKey',
-      )
-      .build();
-
-    const document = SwaggerModule.createDocument(app, swaggerConfig);
-    SwaggerModule.setup('api/docs', app, document, {
-      swaggerOptions: {
-        persistAuthorization: true, // Giữ token khi reload Swagger UI
-      },
-    });
-  }
-
-  // ─── Graceful shutdown ────────────────────────────────────────────────────
-  app.enableShutdownHooks(); // Trigger OnModuleDestroy khi SIGTERM
-
-  // ─── Start ────────────────────────────────────────────────────────────────
-  const port = config.get('port', { infer: true });
-  await app.listen(port);
-  console.log(`🚀 Application running on: http://localhost:${port}/api/v1`);
-  console.log(`📚 Swagger docs: http://localhost:${port}/api/docs`);
-}
-
-bootstrap().catch((err) => {
-  console.error('Failed to start application:', err);
-  process.exit(1);
-});
-```
-
----
-
-## ⚠️ PITFALLS — NestJS Setup
-
-```typescript
-// ❌ PITFALL 1: Thiếu 'module-alias/register' ở đầu main.ts
-import { NestFactory } from '@nestjs/core'; // Sai vì import trước register
-import 'module-alias/register';
-// → Path aliases không hoạt động lúc runtime (chỉ compile time)
-
-// ✅ CORRECT:
-import 'module-alias/register'; // PHẢI là dòng đầu tiên
-
-// ❌ PITFALL 2: transform: false trong ValidationPipe
-new ValidationPipe({ transform: false })
-// → @Param('id') id: string → id vẫn là string
-// → @Query('page') page: number → page vẫn là string "1"
-// Cần transform: true để auto-convert types
-
-// ❌ PITFALL 3: whitelist: false → mass assignment vulnerability
-new ValidationPipe({ whitelist: false })
-// → User gửi { role: "ADMIN" } trong body
-// → Prisma create user với role ADMIN!
-// ✅ whitelist: true + forbidNonWhitelisted: true
-
-// ❌ PITFALL 4: PrismaService không implement OnModuleDestroy
-// → Khi PM2 reload, connections không đóng sạch
-// → PostgreSQL thấy connections đột ngột đứt → hiện tượng lạ
-
-// ❌ PITFALL 5: RedisService không có retryStrategy
-new Redis({ host, port })
-// → Redis tạm down → app crash ngay lập tức
-// ✅ retryStrategy với exponential backoff + max retries
-```
-
----
-
-# 1.3 ORM & Database — Prisma
-
-## WHY — Tại sao Multi-file Schema?
-
-```
-Single file prisma/schema.prisma với 20 models:
-  → File 500+ dòng → khó navigate
-  → Git conflicts khi nhiều dev sửa cùng lúc
-  → Không thấy rõ bounded context
-
-Multi-file (Prisma 5.15+):
-  prisma/models/user.prisma
-  prisma/models/product.prisma
-  prisma/models/order.prisma
-  → Mỗi domain tách riêng
-  → Git conflicts ít hơn
-  → Dễ copy model sang khi tách microservice
-```
-
-## WHY — Tại sao relationMode="prisma" thay vì Foreign Keys?
-
-```
-FK cứng trong DB:
-  Product.shopId → FK → Shop.id
-  → PostgreSQL enforce FK integrity
-  → Tách Product service sang microservice:
-     Product DB và Shop DB riêng nhau
-     → FK cross-database không được
-     → Phải DROP FK → breaking change
-
-relationMode="prisma":
-  FK chỉ tồn tại trong Prisma schema (application level)
-  DB không có FK constraint
-  → Tách microservice: chỉ cần move schema, không cần ALTER TABLE
-  → Trade-off: không có DB-level referential integrity
-              → Phải enforce ở application layer (service/repository)
-```
-
----
-
-## HOW — Prisma Setup từng bước
-
-### Bước 1: prisma/schema.prisma (base config)
+Hiện tại file `backend/prisma/schema.prisma` có dòng:
 
 ```prisma
-// prisma/schema.prisma
+relationMode = "prisma" // Vẫn giữ Soft-link như ta đã bàn
+```
 
+Điều này nghĩa là Prisma **KHÔNG** tạo FK constraints trong PostgreSQL. Tất cả relations chỉ tồn tại ở tầng TypeScript — PostgreSQL không biết gì về chúng.
+
+**Tại sao cần FK constraints:**
+
+1. **Referential integrity tại tầng database** — dữ liệu KHÔNG THỂ vi phạm quan hệ, bất kể application code có bug hay không
+2. **Microservices là Phase 18** — rất xa. Hiện tại là monolith, FK là best practice cho monolith
+3. **Không có FK = orphan data CHẮC CHẮN sẽ xuất hiện:**
+   - Race condition: 2 request đồng thời, 1 xóa User, 1 tạo Order cho User đó
+   - Bug trong code: quên cascade bằng tay nhưng miss 1 bảng
+   - Manual DB operation: admin xóa trực tiếp trong database
+4. **Application-level integrity luôn có lỗ hổng** — con người viết code, con người sai sót
+5. **PostgreSQL FK constraint chỉ mất ~2-5% performance** cho write operations — cái giá chấp nhận được
+
+**Quyết định (ADR #13):** FK constraints ON trong monolith. Chỉ tắt khi THẬT SỰ tách service và có event-driven sync thay thế.
+
+#### Cách làm
+
+##### Step 1: Kiểm tra orphan data trước khi bật FK
+
+**QUAN TRỌNG:** Nếu đã có data trong database, phải kiểm tra orphan records TRƯỚC. Nếu không, migration sẽ FAIL vì FK violation.
+
+```sql
+-- Tìm orders trỏ về user không tồn tại
+SELECT o.id, o.user_id
+FROM orders o
+LEFT JOIN users u ON o.user_id = u.id
+WHERE u.id IS NULL;
+
+-- Tìm orders trỏ về shop không tồn tại
+SELECT o.id, o.shop_id
+FROM orders o
+LEFT JOIN shops s ON o.shop_id = s.id
+WHERE s.id IS NULL;
+
+-- Tìm products trỏ về shop không tồn tại
+SELECT p.id, p.shop_id
+FROM products p
+LEFT JOIN shops s ON p.shop_id = s.id
+WHERE s.id IS NULL;
+
+-- Tìm product_attributes trỏ về product không tồn tại
+SELECT pa.id, pa.product_id
+FROM product_attributes pa
+LEFT JOIN products p ON pa.product_id = p.id
+WHERE p.id IS NULL;
+
+-- Tìm attribute_values trỏ về attribute không tồn tại
+SELECT av.id, av.attribute_id
+FROM attribute_values av
+LEFT JOIN product_attributes pa ON av.attribute_id = pa.id
+WHERE pa.id IS NULL;
+
+-- Tìm product_skus trỏ về product không tồn tại
+SELECT ps.id, ps.product_id
+FROM product_skus ps
+LEFT JOIN products p ON ps.product_id = p.id
+WHERE p.id IS NULL;
+
+-- Tìm inventories trỏ về sku không tồn tại
+SELECT i.id, i.sku_id
+FROM inventories i
+LEFT JOIN product_skus ps ON i.sku_id = ps.id
+WHERE ps.id IS NULL;
+
+-- Tìm cart_items trỏ về cart không tồn tại
+SELECT ci.id, ci.cart_id
+FROM cart_items ci
+LEFT JOIN carts c ON ci.cart_id = c.id
+WHERE c.id IS NULL;
+
+-- Tìm order_items trỏ về order không tồn tại
+SELECT oi.id, oi.order_id
+FROM order_items oi
+LEFT JOIN orders o ON oi.order_id = o.id
+WHERE o.id IS NULL;
+
+-- Tìm coupons trỏ về campaign không tồn tại
+SELECT c.id, c.campaign_id
+FROM coupons c
+LEFT JOIN campaigns ca ON c.campaign_id = ca.id
+WHERE ca.id IS NULL;
+
+-- Tìm file_references trỏ về file_object không tồn tại
+SELECT fr.id, fr.file_id
+FROM file_references fr
+LEFT JOIN file_objects fo ON fr.file_id = fo.id
+WHERE fo.id IS NULL;
+
+-- Tìm shops trỏ về owner không tồn tại
+SELECT s.id, s.owner_id
+FROM shops s
+LEFT JOIN users u ON s.owner_id = u.id
+WHERE u.id IS NULL;
+
+-- Tìm seller_applications trỏ về user không tồn tại
+SELECT sa.id, sa.user_id
+FROM seller_applications sa
+LEFT JOIN users u ON sa.user_id = u.id
+WHERE u.id IS NULL;
+```
+
+Nếu tìm thấy orphan records:
+- Với dev/staging: XÓA orphan records hoặc fix dữ liệu
+- Với production: XÓA KHÔNG ĐƯỢC — phải SET NULL hoặc tạo placeholder record
+
+##### Step 2: Xóa `relationMode = "prisma"` trong schema.prisma
+
+File: `backend/prisma/schema.prisma`
+
+**TRƯỚC:**
+```prisma
+datasource db {
+  provider     = "postgresql"
+  relationMode = "prisma" // Vẫn giữ Soft-link như ta đã bàn
+}
+```
+
+**SAU:**
+```prisma
+datasource db {
+  provider = "postgresql"
+  // relationMode removed — using real FK constraints (ADR #13)
+}
+```
+
+Khi xóa dòng này, Prisma sẽ tự động tạo FK constraints cho tất cả `@relation()` khi chạy migration.
+
+##### Step 3: Thêm ON DELETE rules cho tất cả relations
+
+Mỗi relation CẦN PHẢI có `onDelete` rule rõ ràng. Không để Prisma tự quyết định (default là RESTRICT cho required, SetNull cho optional).
+
+**Bảng tổng hợp ON DELETE rules:**
+
+| Parent | Child | onDelete | Lý do |
+|--------|-------|----------|-------|
+| User | Shop (ownerId) | RESTRICT | Không cho xóa user còn đang sở hữu shop |
+| User | Order (userId) | SET NULL | Giữ order để báo cáo doanh thu, chỉ mất liên kết user |
+| User | Cart (userId) | CASCADE | Xóa user → xóa giỏ hàng (không có giá trị khi mất user) |
+| User | AuditLog (userId) | SET NULL | Giữ audit log nhưng mất liên kết user |
+| User | SellerApplication (userId) | CASCADE | Xóa user → xóa đơn đăng ký bán hàng |
+| Shop | Product | RESTRICT | KHÔNG cho xóa shop còn có products (phải xóa/archive products trước) |
+| Shop | Order (shopId) | RESTRICT | KHÔNG cho xóa shop còn có orders |
+| Product | ProductAttribute | CASCADE | Xóa product → xóa tất cả attributes của nó |
+| ProductAttribute | AttributeValue | CASCADE | Xóa attribute → xóa tất cả values |
+| Product | ProductSku | CASCADE | Xóa product → xóa tất cả SKUs |
+| ProductSku | Inventory | CASCADE | Xóa SKU → xóa inventory record tương ứng |
+| Cart | CartItem | CASCADE | Xóa cart → xóa tất cả items trong cart |
+| Order | OrderItem | CASCADE | Xóa order → xóa tất cả items (nhưng rất hiếm khi xóa order) |
+| Campaign | Coupon | CASCADE | Xóa campaign → xóa tất cả coupons của nó |
+| FileObject | FileReference | CASCADE | Xóa file gốc → xóa tất cả references |
+| Permission | RolePermission | CASCADE | Đã có sẵn trong schema hiện tại |
+
+**CẢNH BÁO QUAN TRỌNG:**
+- **KHÔNG CASCADE** cho `User → Order`. Xóa user mà mất hết order = mất dữ liệu doanh thu. PHẢI là `SET NULL`.
+- **KHÔNG CASCADE** cho `Shop → Product`. Xóa shop mà bay hết sản phẩm = thất thoát lớn. PHẢI là `RESTRICT`.
+- **KHÔNG CASCADE** cho `Shop → Order`. Tương tự lý do trên.
+
+**Ví dụ code Prisma sau khi sửa:**
+
+File: `backend/prisma/models/shop.prisma`
+```prisma
+model Shop {
+  id          String   @id @default(uuid())
+  ownerId     String   @map("owner_id")
+  name        String
+  description String?
+  logoUrl     String?  @map("logo_url")
+  status      Int      @default(1)
+  deleted     Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // FK to User — RESTRICT: cannot delete user who owns a shop
+  owner    User      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  products Product[]
+  orders   Order[]
+
+  @@map("shops")
+  @@index([ownerId])
+}
+```
+
+File: `backend/prisma/models/product.prisma`
+```prisma
+model Product {
+    id            String             @id @default(uuid())
+    shopId        String             @map("shop_id")
+    name          String
+    description   String?
+    status        Int                @default(1)
+    deleted       Int                @default(0)
+    createdAt     DateTime           @default(now()) @map("created_at")
+    updatedAt     DateTime           @updatedAt @map("updated_at")
+    deletedAt     DateTime?          @map("deleted_at")
+
+    // FK to Shop — RESTRICT: cannot delete shop that has products
+    shop          Shop               @relation(fields: [shopId], references: [id], onDelete: Restrict)
+    // CASCADE: delete product → delete all its attributes
+    attributes    ProductAttribute[]
+    // CASCADE: delete product → delete all its SKUs
+    skus          ProductSku[]
+
+    @@map("products")
+    @@index([shopId])
+}
+
+model ProductAttribute {
+    id          String           @id @default(uuid())
+    productId   String           @map("product_id")
+    name        String
+    position    Int              @default(0)
+
+    // FK to Product — CASCADE: delete product → delete attributes
+    product     Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+    values      AttributeValue[]
+
+    @@map("product_attributes")
+    @@index([productId])
+}
+
+model AttributeValue {
+    id          String           @id @default(uuid())
+    attributeId String           @map("attribute_id")
+    value       String
+    position    Int              @default(0)
+
+    // FK to ProductAttribute — CASCADE: delete attribute → delete values
+    attribute   ProductAttribute @relation(fields: [attributeId], references: [id], onDelete: Cascade)
+
+    @@map("attribute_values")
+    @@index([attributeId])
+}
+
+model ProductSku {
+    id             String      @id @default(uuid())
+    productId      String      @map("product_id")
+    sku            String      @unique
+    price          Decimal     @db.Decimal(19, 4)
+    originalPrice  Decimal     @db.Decimal(19, 4) @map("original_price")
+    currencyCode   String      @default("VND") @map("currency_code")
+    attributes     Json
+    status         Int         @default(1)
+
+    // FK to Product — CASCADE: delete product → delete SKUs
+    product        Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+    inventory      Inventory?
+
+    @@map("product_skus")
+    @@index([productId])
+    @@index([productId, status])
+}
+```
+
+File: `backend/prisma/models/order.prisma`
+```prisma
+model Order {
+  id               String      @id @default(uuid())
+  orderNumber      String      @unique @map("order_number")
+  groupId          String?     @map("group_id")
+  userId           String?     @map("user_id")   // Đổi thành optional cho SET NULL
+  shopId           String      @map("shop_id")
+  shopName         String      @map("shop_name")
+  subTotal         Decimal     @map("sub_total") @db.Decimal(19, 4)
+  shippingFee      Decimal     @default(0) @map("shipping_fee") @db.Decimal(19, 4)
+  discount         Decimal     @default(0) @db.Decimal(19, 4)
+  totalPrice       Decimal     @map("total_price") @db.Decimal(19, 4)
+  currencyCode     String      @default("VND") @map("currency_code")
+  status           OrderStatus @default(PENDING)
+  appliedCoupon    String?     @map("applied_coupon")
+  idempotencyKey   String?     @unique @map("idempotency_key")
+  createdAt        DateTime    @default(now()) @map("created_at")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  // FK to User — SET NULL: giữ order data khi user bị xóa
+  user             User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  // FK to Shop — RESTRICT: không cho xóa shop còn có orders
+  shop             Shop        @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  items            OrderItem[]
+
+  @@map("orders")
+  @@index([userId, createdAt])
+  @@index([shopId])
+  @@index([groupId])
+}
+
+model OrderItem {
+  id          String  @id @default(uuid())
+  orderId     String  @map("order_id")
+  skuId       String  @map("sku_id")
+  skuInfo     Json?   @map("sku_info")
+  productImg  String? @map("product_img")
+  price       Decimal @db.Decimal(19, 4)
+  quantity    Int
+
+  // FK to Order — CASCADE: xóa order → xóa tất cả items
+  order       Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("order_items")
+  @@index([orderId])
+}
+```
+
+File: `backend/prisma/models/cart.prisma`
+```prisma
+model Cart {
+  id        String     @id @default(uuid())
+  userId    String     @map("user_id")
+  sessionId String?    @map("session_id")
+  status    CartStatus @default(ACTIVE)
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt @map("updated_at")
+
+  // FK to User — CASCADE: xóa user → xóa giỏ hàng của họ
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+
+  @@map("carts")
+  @@index([userId, status])
+}
+
+model CartItem {
+  id          String   @id @default(uuid())
+  cartId      String   @map("cart_id")
+  shopId      String   @map("shop_id")
+  shopName    String?  @map("shop_name")
+  skuId       String   @map("sku_id")
+  skuInfo     Json?    @map("sku_info")
+  productImg  String?  @map("product_img")
+  price       Decimal  @db.Decimal(19, 4)
+  quantity    Int
+  isSelected  Boolean  @default(true) @map("is_selected")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // FK to Cart — CASCADE: xóa cart → xóa tất cả cart items
+  cart        Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+
+  @@map("cart_items")
+  @@index([cartId])
+  @@index([shopId])
+}
+```
+
+File: `backend/prisma/models/inventory.prisma`
+```prisma
+model Inventory {
+  id              String   @id @default(uuid())
+  skuId           String   @unique @map("sku_id")
+  totalStock      Int      @default(0) @map("total_stock")
+  reservedStock   Int      @default(0) @map("reserved_stock")
+  isFlashSale     Boolean  @default(false) @map("is_flash_sale")
+  flashSaleStock  Int      @default(0) @map("flash_sale_stock")
+  flashSaleReserved Int    @default(0) @map("flash_sale_reserved")
+  flashSaleSold   Int      @default(0) @map("flash_sale_sold")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  // FK to ProductSku — CASCADE: xóa SKU → xóa inventory
+  sku             ProductSku @relation(fields: [skuId], references: [id], onDelete: Cascade)
+
+  @@map("inventories")
+}
+```
+
+File: `backend/prisma/models/discount.prisma`
+```prisma
+model Coupon {
+  id            String       @id @default(uuid())
+  campaignId    String       @map("campaign_id")
+  code          String       @unique
+  type          DiscountType
+  discountValue Decimal      @map("discount_value") @db.Decimal(19, 4)
+  minOrderValue Decimal?     @map("min_order_value") @db.Decimal(19, 4)
+  maxDiscount   Decimal?     @map("max_discount") @db.Decimal(19, 4)
+  usageLimit    Int          @default(0) @map("usage_limit")
+  usageCount    Int          @default(0) @map("usage_count")
+
+  // FK to Campaign — CASCADE: xóa campaign → xóa tất cả coupons
+  campaign      Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@map("coupons")
+  @@index([campaignId])
+}
+```
+
+File: `backend/prisma/models/file.prisma`
+```prisma
+model FileReference {
+    id          String      @id @default(uuid())
+    fileId      String      @map("file_id")
+    entityType  Int         @map("entity_type")
+    entityId    String      @map("entity_id")
+    uploadedBy  String      @map("uploaded_by")
+    deletedBy   String?     @map("deleted_by")
+    deleted     Int         @default(0)
+    createdAt   DateTime    @default(now()) @map("created_at")
+    deletedAt   DateTime?   @map("deleted_at")
+
+    // FK to FileObject — CASCADE: xóa file object → xóa references
+    fileObject  FileObject  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+    @@map("file_references")
+    @@index([fileId])
+    @@index([entityType, entityId])
+    @@index([uploadedBy])
+    @@index([deleted, createdAt])
+}
+```
+
+File: `backend/prisma/models/user.prisma` — thêm relations ngược:
+```prisma
+model User {
+    id         String   @id @default(uuid())
+    email      String   @unique
+    password   String
+    name       String?
+    phone      String?
+    avatar     String?
+    role       Role     @default(USER)
+    status     Int      @default(1)
+    deleted    Int      @default(0)
+    createdAt  DateTime @default(now()) @map("created_at")
+    updatedAt  DateTime @updatedAt @map("updated_at")
+
+    // Reverse relations (bắt buộc cho Prisma khi FK tồn tại)
+    shops              Shop[]
+    orders             Order[]
+    carts              Cart[]
+    sellerApplication  SellerApplication?
+
+    @@map("users")
+}
+```
+
+##### Step 4: Chạy migration
+
+```bash
+cd backend
+
+# Tạo migration file (KHÔNG apply ngay)
+npx prisma migrate dev --name add_fk_constraints --create-only
+
+# Review file migration được tạo ra trong backend/prisma/migrations/
+# Đảm bảo có ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY ...
+# Đảm bảo có ON DELETE CASCADE/RESTRICT/SET NULL đúng
+
+# Apply migration
+npx prisma migrate dev
+```
+
+**Lưu ý:** Nếu đang có data và tìm thấy orphan records ở Step 1, phải fix data TRƯỚC khi chạy migration. Nếu không, migration sẽ fail với lỗi:
+```
+ERROR: insert or update on table "xxx" violates foreign key constraint "xxx_fkey"
+```
+
+#### Pitfalls
+
+1. **SAI: CASCADE cho User → Order**
+   - Xóa user → mất hết orders → mất dữ liệu doanh thu, báo cáo
+   - ĐÚNG: `onDelete: SetNull` — giữ order, chỉ mất liên kết user
+
+2. **SAI: Không kiểm tra orphan data trước khi bật FK**
+   - Migration sẽ FAIL nếu có dữ liệu vi phạm FK constraint
+   - ĐÚNG: Chạy tất cả query ở Step 1, fix data trước
+
+3. **SAI: Bỏ FK "để chuẩn bị cho microservices"**
+   - Microservices là Phase 18 — còn rất xa
+   - Monolith KHÔNG có FK = dữ liệu CHẮC CHẮN hỏng
+   - ĐÚNG: FK ON trong monolith, OFF khi thật sự tách service
+
+4. **SAI: Dùng CASCADE cho Shop → Product**
+   - Xóa shop → mất hết sản phẩm → thất thoát lớn
+   - ĐÚNG: `onDelete: Restrict` — buộc xóa/archive products trước
+
+5. **SAI: Không thêm reverse relations trên User model**
+   - Prisma YÊU CẦU cả 2 phía của relation phải được khai báo
+   - ĐÚNG: Thêm `shops Shop[]`, `orders Order[]`, v.v. trên User model
+
+---
+
+### 1.4.2 PostgreSQL Schemas (Schema-per-Context)
+
+#### WHY
+
+Hiện tại tất cả bảng nằm chung trong `public` schema. Khi dự án lớn dần (50+ bảng), việc này gây ra:
+
+1. **Khó quản lý:** Tìm bảng `users` giữa 50 bảng khác
+2. **Không có isolation:** Bất kỳ ai có quyền trên `public` schema đều thấy tất cả
+3. **Khó tách microservice:** Không biết bảng nào thuộc context nào
+4. **Migration lớn:** 1 migration file có thể ảnh hưởng nhiều context khác nhau
+
+**Giải pháp: Schema-per-Context**
+
+Mỗi bounded context có 1 PostgreSQL schema riêng:
+
+| Schema | Mô tả | Models |
+|--------|-------|--------|
+| `iam` | Identity & Access Management | users, permissions, role_permissions, seller_applications |
+| `catalog` | Sản phẩm và Cửa hàng | shops, products, product_attributes, attribute_values, product_skus, inventories |
+| `trading` | Giao dịch và Đơn hàng | carts, cart_items, orders, order_items |
+| `marketing` | Khuyến mãi | campaigns, coupons |
+| `platform` | Hệ thống chung | audit_logs, file_objects, file_references |
+
+**Lợi ích:**
+- **Namespace isolation:** `iam.users` vs `catalog.products` — rõ ràng hơn `public.users`
+- **Permission control:** Grant/Revoke trên từng schema riêng biệt
+- **Migration path:** Khi tách microservice, chỉ cần chuyển 1 schema sang DB mới
+- **Clarity:** Nhìn vào schema biết ngay model thuộc context nào
+
+#### Cách làm
+
+##### Step 1: Bật multiSchema preview feature trong Prisma
+
+File: `backend/prisma/schema.prisma`
+
+```prisma
 generator client {
-  provider        = "prisma-client-js"
-  previewFeatures = ["prismaSchemaFolder"] // Enable multi-file schema
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  moduleFormat    = "cjs"
+  previewFeatures = ["multiSchema"]
 }
 
 datasource db {
-  provider     = "postgresql"
-  url          = env("DATABASE_URL")
-  relationMode = "prisma" // Không dùng FK cứng → dễ tách microservice
+  provider = "postgresql"
+  schemas  = ["iam", "catalog", "trading", "marketing", "platform"]
 }
 ```
 
-### Bước 2: prisma/models/user.prisma
+**Lưu ý:** `multiSchema` là preview feature của Prisma. Kiểm tra version compatibility:
+- Prisma >= 4.2.0: có `multiSchema` preview
+- Prisma >= 5.9.0: `multiSchema` đã stable (không cần `previewFeatures`)
 
+Kiểm tra version hiện tại:
+```bash
+npx prisma --version
+```
+
+Nếu Prisma >= 5.9.0 thì KHÔNG cần dòng `previewFeatures = ["multiSchema"]`, chỉ cần `schemas` trong datasource là đủ.
+
+##### Step 2: Thêm `@@schema()` cho mỗi model
+
+**Schema `iam`:**
+
+File: `backend/prisma/models/user.prisma`
 ```prisma
-// prisma/models/user.prisma
+model User {
+    // ... fields ...
+    @@map("users")
+    @@schema("iam")
+}
 
 enum Role {
-  USER
-  SELLER
-  ADMIN
-}
+    ADMIN
+    SELLER
+    USER
 
-model User {
-  id           String    @id @default(uuid())
-  email        String    @unique
-  phone        String?   @unique
-  fullName     String    @map("full_name")
-  passwordHash String    @map("password_hash")
-  role         Role      @default(USER)
-  avatarUrl    String?   @map("avatar_url")
-  bannedAt     DateTime? @map("banned_at")
-  banReason    String?   @map("ban_reason")
-  deletedAt    DateTime? @map("deleted_at") // Soft delete
-
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  // Relations (không có FK — relationMode=prisma)
-  shop   Shop?
-  orders Order[]
-  cart   Cart?
-
-  @@index([email])
-  @@index([deletedAt]) // Partial index cho active users
-  @@map("users")
+    @@schema("iam")
 }
 ```
 
-### Bước 3: prisma/models/audit.prisma (từ Phase 0)
-
+File: `backend/prisma/models/permission.prisma`
 ```prisma
-// prisma/models/audit.prisma
+model Permission {
+    // ... fields ...
+    @@map("permissions")
+    @@schema("iam")
+}
 
-model AuditLog {
-  id            String   @id @default(uuid())
-  userId        String?  @map("user_id")
-  userRole      String?  @map("user_role")
-  action        String
-  entityType    String   @map("entity_type")
-  entityId      String   @map("entity_id")
-  oldValue      Json?    @map("old_value")
-  newValue      Json?    @map("new_value")
-  ipAddress     String?  @map("ip_address")
-  userAgent     String?  @map("user_agent")
-  correlationId String?  @map("correlation_id")
-  metadata      Json?
-  createdAt     DateTime @default(now()) @map("created_at")
-
-  @@index([entityType, entityId])
-  @@index([userId, createdAt])
-  @@index([action, createdAt])
-  @@index([correlationId])
-  @@map("audit_logs")
+model RolePermission {
+    // ... fields ...
+    @@map("role_permissions")
+    @@schema("iam")
 }
 ```
 
-### Bước 4: Migration workflow chuẩn
-
-```bash
-# Tạo migration mới (tên theo convention: verb_noun)
-npx prisma migrate dev --name add_audit_log
-
-# Kiểm tra migration file trước khi apply
-cat prisma/migrations/TIMESTAMP_add_audit_log/migration.sql
-
-# Apply migrations (CI/CD)
-npx prisma migrate deploy
-
-# Reset hoàn toàn (chỉ dev!)
-npx prisma migrate reset
-
-# Xem trạng thái migrations
-npx prisma migrate status
-```
-
-### Bước 5: Expand-Contract — practice thực tế
-
-**Scenario:** Rename `productSku.price` → `productSku.priceInCents` (áp dụng Money policy)
-
-```bash
-# STEP 1: EXPAND — Thêm column mới
-# Tạo migration: add_price_in_cents
-```
-
+File: `backend/prisma/models/seller_application.prisma`
 ```prisma
-// Trong product.prisma — thêm column mới, GIỮ column cũ
+model SellerApplication {
+    // ... fields ...
+    @@map("seller_applications")
+    @@schema("iam")
+}
+
+enum ApplicationStatus {
+    PENDING
+    APPROVED
+    REJECTED
+
+    @@schema("iam")
+}
+```
+
+**Schema `catalog`:**
+
+File: `backend/prisma/models/shop.prisma`
+```prisma
+model Shop {
+    // ... fields ...
+    @@map("shops")
+    @@schema("catalog")
+}
+```
+
+File: `backend/prisma/models/product.prisma`
+```prisma
+model Product {
+    // ... fields ...
+    @@map("products")
+    @@schema("catalog")
+}
+
+model ProductAttribute {
+    // ... fields ...
+    @@map("product_attributes")
+    @@schema("catalog")
+}
+
+model AttributeValue {
+    // ... fields ...
+    @@map("attribute_values")
+    @@schema("catalog")
+}
+
 model ProductSku {
-  // ...
-  price        Float?   // GIỮ column cũ (nullable để không breaking)
-  priceInCents Decimal? @map("price_in_cents") @db.Decimal(19, 4) // Thêm mới
+    // ... fields ...
+    @@map("product_skus")
+    @@schema("catalog")
 }
 ```
+
+File: `backend/prisma/models/inventory.prisma`
+```prisma
+model Inventory {
+    // ... fields ...
+    @@map("inventories")
+    @@schema("catalog")
+}
+```
+
+**Schema `trading`:**
+
+File: `backend/prisma/models/cart.prisma`
+```prisma
+model Cart {
+    // ... fields ...
+    @@map("carts")
+    @@schema("trading")
+}
+
+model CartItem {
+    // ... fields ...
+    @@map("cart_items")
+    @@schema("trading")
+}
+
+enum CartStatus {
+    ACTIVE
+    CONVERTED
+    CHECKOUT
+    ABANDONED
+
+    @@schema("trading")
+}
+```
+
+File: `backend/prisma/models/order.prisma`
+```prisma
+model Order {
+    // ... fields ...
+    @@map("orders")
+    @@schema("trading")
+}
+
+model OrderItem {
+    // ... fields ...
+    @@map("order_items")
+    @@schema("trading")
+}
+
+enum OrderStatus {
+    PENDING
+    PAID
+    PROCESSING
+    SHIPPED
+    DELIVERED
+    CANCELLED
+    REFUNDED
+
+    @@schema("trading")
+}
+```
+
+**Schema `marketing`:**
+
+File: `backend/prisma/models/discount.prisma`
+```prisma
+model Campaign {
+    // ... fields ...
+    @@map("campaigns")
+    @@schema("marketing")
+}
+
+model Coupon {
+    // ... fields ...
+    @@map("coupons")
+    @@schema("marketing")
+}
+
+enum DiscountType {
+    PERCENTAGE
+    FIXED_AMOUNT
+
+    @@schema("marketing")
+}
+```
+
+**Schema `platform`:**
+
+File: `backend/prisma/models/audit.prisma`
+```prisma
+model AuditLog {
+    // ... fields ...
+    @@map("audit_logs")
+    @@schema("platform")
+}
+```
+
+File: `backend/prisma/models/file.prisma`
+```prisma
+model FileObject {
+    // ... fields ...
+    @@map("file_objects")
+    @@schema("platform")
+}
+
+model FileReference {
+    // ... fields ...
+    @@map("file_references")
+    @@schema("platform")
+}
+
+enum FileStatus {
+    PENDING
+    COMPLETED
+    FAILED
+
+    @@schema("platform")
+}
+```
+
+##### Step 3: Tạo schemas trong PostgreSQL
+
+Prisma migration sẽ tự động tạo schemas nếu dùng `prisma migrate dev`. Nhưng nếu muốn tạo thủ công trước:
 
 ```sql
--- migration.sql (tự generated bởi Prisma)
-ALTER TABLE "product_skus" ADD COLUMN "price_in_cents" DECIMAL(19,4);
+-- Chạy trong PostgreSQL
+CREATE SCHEMA IF NOT EXISTS iam;
+CREATE SCHEMA IF NOT EXISTS catalog;
+CREATE SCHEMA IF NOT EXISTS trading;
+CREATE SCHEMA IF NOT EXISTS marketing;
+CREATE SCHEMA IF NOT EXISTS platform;
+
+-- Cấp quyền cho application user
+GRANT USAGE ON SCHEMA iam TO flashsale_app;
+GRANT USAGE ON SCHEMA catalog TO flashsale_app;
+GRANT USAGE ON SCHEMA trading TO flashsale_app;
+GRANT USAGE ON SCHEMA marketing TO flashsale_app;
+GRANT USAGE ON SCHEMA platform TO flashsale_app;
+
+-- Cấp toàn quyền trên tất cả bảng trong mỗi schema
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA iam TO flashsale_app;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA catalog TO flashsale_app;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA trading TO flashsale_app;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA marketing TO flashsale_app;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA platform TO flashsale_app;
+
+-- Đặt default privileges cho các bảng tạo trong tương lai
+ALTER DEFAULT PRIVILEGES IN SCHEMA iam GRANT ALL ON TABLES TO flashsale_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA catalog GRANT ALL ON TABLES TO flashsale_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA trading GRANT ALL ON TABLES TO flashsale_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA marketing GRANT ALL ON TABLES TO flashsale_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA platform GRANT ALL ON TABLES TO flashsale_app;
 ```
 
-```typescript
-// Code: ghi cả 2 columns
-await prisma.productSku.update({
-  data: {
-    price: dto.price,              // Cũ
-    priceInCents: dto.price,       // Mới
-  }
-});
-```
+##### Step 4: Chạy migration
 
 ```bash
-# STEP 2: BACKFILL — chạy script điền data
-npx ts-node scripts/backfill-price-in-cents.ts
+cd backend
+
+# Tạo migration (KHÔNG apply ngay)
+npx prisma migrate dev --name add_pg_schemas --create-only
+
+# Review migration file
+# Đảm bảo có:
+# - CREATE SCHEMA IF NOT EXISTS ...
+# - ALTER TABLE ... SET SCHEMA ...
+# - FK constraints vẫn đúng sau khi chuyển schema
+
+# Apply
+npx prisma migrate dev
+
+# Regenerate Prisma Client
+npx prisma generate
 ```
 
-```typescript
-// scripts/backfill-price-in-cents.ts
-const skus = await prisma.productSku.findMany({
-  where: { priceInCents: null },
-  select: { id: true, price: true },
-  take: 1000,
-});
-// Batch update...
-```
+#### Pitfalls
+
+1. **Cross-schema relations (Order → User) vẫn hoạt động bình thường trong PostgreSQL**
+   - PostgreSQL hỗ trợ FK giữa các schema trong CÙNG 1 database
+   - Chỉ thành vấn đề khi tách thành SEPARATE databases (Phase 18+)
+   - Ví dụ: `trading.orders.user_id` REFERENCES `iam.users.id` — hoạt động tốt
+
+2. **Prisma multiSchema là preview feature**
+   - Kiểm tra version compatibility trước khi dùng
+   - Nếu gặp lỗi, có thể defer và làm sau — KHÔNG block các phase khác
+   - Prisma >= 5.9.0 đã chuyển multiSchema thành stable
+
+3. **Enum phải có @@schema()**
+   - Prisma yêu cầu ENUM cũng phải khai báo schema
+   - Quên khai báo → lỗi khi generate client
+
+4. **Seed data cần cập nhật**
+   - Nếu seed file reference bảng cũ (VD: `public.users`), cần cập nhật sang schema mới
+   - Prisma Client tự động handle schema routing, nên code TypeScript KHÔNG cần thay đổi
+
+5. **pgAdmin và các DB tools**
+   - Sau khi chuyển schema, phải navigate vào đúng schema trong pgAdmin để thấy bảng
+   - Default schema path vẫn là `public` — set `search_path` nếu cần:
+     ```sql
+     SET search_path TO iam, catalog, trading, marketing, platform, public;
+     ```
+
+---
+
+### 1.4.3 Database CHECK Constraints
+
+#### WHY
+
+FK constraints đảm bảo **quan hệ giữa các bảng** là đúng. CHECK constraints đảm bảo **dữ liệu trong từng dòng** là đúng.
+
+Ví dụ vấn đề KHÔNG có CHECK constraints:
+- Insert product với `price = -1` → Hiển thị giá âm cho khách hàng
+- Insert inventory với `totalStock = -100` → Logic tính toán sai
+- Insert coupon với `discountValue = -50` → Tiền giảm giá âm (khách phải trả THÊM?)
+- Insert order với `quantity = 0` → Đơn hàng 0 sản phẩm
+
+CHECK constraints ngăn chặn những trường hợp này TẠI TẦNG DATABASE, bất kể application code có bug hay không.
+
+#### Cách làm
+
+Prisma KHÔNG hỗ trợ CHECK constraints trực tiếp trong schema file. Phải dùng raw SQL migration.
+
+##### Step 1: Tạo migration file thủ công
 
 ```bash
-# STEP 3: SWITCH — chỉ đọc column mới, thêm NOT NULL
+cd backend
+npx prisma migrate dev --name add_check_constraints --create-only
 ```
+
+##### Step 2: Viết SQL trong migration file
+
+Mở file migration vừa tạo và thêm:
 
 ```sql
--- migration.sql
-ALTER TABLE "product_skus" ALTER COLUMN "price_in_cents" SET NOT NULL;
+-- ================================================
+-- CHECK CONSTRAINTS — Data integrity at DB level
+-- ================================================
+
+-- Product SKU: giá phải dương
+ALTER TABLE product_skus
+  ADD CONSTRAINT chk_sku_price_positive
+  CHECK (price > 0);
+
+ALTER TABLE product_skus
+  ADD CONSTRAINT chk_sku_original_price_positive
+  CHECK (original_price > 0);
+
+-- Inventory: số lượng tồn kho phải không âm
+ALTER TABLE inventories
+  ADD CONSTRAINT chk_inventory_total_stock_non_negative
+  CHECK (total_stock >= 0);
+
+ALTER TABLE inventories
+  ADD CONSTRAINT chk_inventory_reserved_stock_non_negative
+  CHECK (reserved_stock >= 0);
+
+ALTER TABLE inventories
+  ADD CONSTRAINT chk_inventory_reserved_lte_total
+  CHECK (reserved_stock <= total_stock);
+
+ALTER TABLE inventories
+  ADD CONSTRAINT chk_inventory_flash_sale_stock_non_negative
+  CHECK (flash_sale_stock >= 0);
+
+ALTER TABLE inventories
+  ADD CONSTRAINT chk_inventory_flash_sale_reserved_non_negative
+  CHECK (flash_sale_reserved >= 0);
+
+ALTER TABLE inventories
+  ADD CONSTRAINT chk_inventory_flash_sale_sold_non_negative
+  CHECK (flash_sale_sold >= 0);
+
+ALTER TABLE inventories
+  ADD CONSTRAINT chk_inventory_flash_sale_reserved_lte_stock
+  CHECK (flash_sale_reserved <= flash_sale_stock);
+
+ALTER TABLE inventories
+  ADD CONSTRAINT chk_inventory_flash_sale_sold_lte_stock
+  CHECK (flash_sale_sold <= flash_sale_stock);
+
+-- Order: giá trị tiền tệ phải không âm
+ALTER TABLE orders
+  ADD CONSTRAINT chk_order_sub_total_non_negative
+  CHECK (sub_total >= 0);
+
+ALTER TABLE orders
+  ADD CONSTRAINT chk_order_shipping_fee_non_negative
+  CHECK (shipping_fee >= 0);
+
+ALTER TABLE orders
+  ADD CONSTRAINT chk_order_discount_non_negative
+  CHECK (discount >= 0);
+
+ALTER TABLE orders
+  ADD CONSTRAINT chk_order_total_price_non_negative
+  CHECK (total_price >= 0);
+
+-- Order Item: giá và số lượng phải dương
+ALTER TABLE order_items
+  ADD CONSTRAINT chk_order_item_price_positive
+  CHECK (price > 0);
+
+ALTER TABLE order_items
+  ADD CONSTRAINT chk_order_item_quantity_positive
+  CHECK (quantity > 0);
+
+-- Cart Item: giá và số lượng phải dương
+ALTER TABLE cart_items
+  ADD CONSTRAINT chk_cart_item_price_positive
+  CHECK (price > 0);
+
+ALTER TABLE cart_items
+  ADD CONSTRAINT chk_cart_item_quantity_positive
+  CHECK (quantity > 0);
+
+-- Coupon: giá trị giảm giá phải dương
+ALTER TABLE coupons
+  ADD CONSTRAINT chk_coupon_discount_value_positive
+  CHECK (discount_value > 0);
+
+ALTER TABLE coupons
+  ADD CONSTRAINT chk_coupon_usage_count_non_negative
+  CHECK (usage_count >= 0);
+
+ALTER TABLE coupons
+  ADD CONSTRAINT chk_coupon_usage_limit_non_negative
+  CHECK (usage_limit >= 0);
+
+ALTER TABLE coupons
+  ADD CONSTRAINT chk_coupon_min_order_value_positive
+  CHECK (min_order_value IS NULL OR min_order_value > 0);
+
+ALTER TABLE coupons
+  ADD CONSTRAINT chk_coupon_max_discount_positive
+  CHECK (max_discount IS NULL OR max_discount > 0);
+
+-- File Object: kích thước và chiều phải không âm
+ALTER TABLE file_objects
+  ADD CONSTRAINT chk_file_size_non_negative
+  CHECK (size >= 0);
+
+ALTER TABLE file_objects
+  ADD CONSTRAINT chk_file_width_non_negative
+  CHECK (width >= 0);
+
+ALTER TABLE file_objects
+  ADD CONSTRAINT chk_file_height_non_negative
+  CHECK (height >= 0);
+
+-- File Object: ref_count phải không âm
+ALTER TABLE file_objects
+  ADD CONSTRAINT chk_file_ref_count_non_negative
+  CHECK (ref_count >= 0);
+
+-- ================================================
+-- PARTIAL UNIQUE INDEX — Business rules tại tầng DB
+-- ================================================
+
+-- Chỉ 1 giỏ hàng ACTIVE mỗi user (cho phép nhiều giỏ ABANDONED/CONVERTED)
+CREATE UNIQUE INDEX uq_one_active_cart_per_user
+  ON carts (user_id)
+  WHERE status = 'ACTIVE';
+
+-- Chỉ 1 đơn đăng ký PENDING mỗi user
+CREATE UNIQUE INDEX uq_one_pending_application_per_user
+  ON seller_applications (user_id)
+  WHERE status = 'PENDING';
 ```
 
-```bash
-# STEP 4: CONTRACT — sau 1 tuần verify, xóa column cũ
-# Tạo migration: remove_old_price_column
-```
-
+**Lưu ý về schema prefix:** Nếu đã áp dụng PostgreSQL schemas ở bước 1.4.2, cần thêm schema prefix:
 ```sql
-ALTER TABLE "product_skus" DROP COLUMN "price";
+ALTER TABLE catalog.product_skus ADD CONSTRAINT ...
+ALTER TABLE catalog.inventories ADD CONSTRAINT ...
+ALTER TABLE trading.orders ADD CONSTRAINT ...
+-- v.v.
 ```
 
----
-
-## ⚠️ PITFALLS — Prisma
-
-```typescript
-// ❌ PITFALL 1: Quên ?pgbouncer=true trong DATABASE_URL
-DATABASE_URL=postgresql://user:pass@localhost:5433/db
-// → PgBouncer transaction mode + Prisma prepared statements = conflict
-// → Lỗi: "prepared statement 's0' already exists"
-
-// ✅ CORRECT:
-DATABASE_URL=postgresql://user:pass@localhost:5433/db?pgbouncer=true
-// pgbouncer=true → Prisma tắt prepared statements
-
-// ❌ PITFALL 2: await prisma.X.findFirst() mà không check null
-const user = await prisma.user.findFirst({ where: { email } });
-user.id; // Lỗi runtime nếu user = null!
-
-// ✅ CORRECT:
-const user = await prisma.user.findFirst({ where: { email } });
-if (!user) throw new NotFoundException('User not found');
-user.id; // TypeScript biết user không phải null
-
-// ✅ HOẶC dùng findUniqueOrThrow (throw nếu không tìm thấy):
-const user = await prisma.user.findUniqueOrThrow({ where: { id } });
-
-// ❌ PITFALL 3: SELECT * (không chỉ định select)
-const users = await prisma.user.findMany();
-// → Lấy cả passwordHash về → risk expose trong response
-// → Tốn bandwidth với large records
-
-// ✅ CORRECT: Chỉ select fields cần thiết
-const users = await prisma.user.findMany({
-  select: { id: true, email: true, fullName: true, role: true },
-  // passwordHash KHÔNG có trong select → không bao giờ returned
-});
-
-// ❌ PITFALL 4: N+1 query trong loop
-const orders = await prisma.order.findMany();
-for (const order of orders) {
-  const items = await prisma.orderItem.findMany({ // N queries!
-    where: { orderId: order.id }
-  });
-}
-
-// ✅ CORRECT: Include trong 1 query
-const orders = await prisma.order.findMany({
-  include: { items: true } // 1 query với JOIN
-});
-```
-
----
-
-# 1.4 Reverse Proxy — Nginx
-
-## WHY — Tại sao cần Nginx khi NestJS đã là HTTP server?
-
-### 4 lý do không thể thiếu Nginx
-
-**1. Slow client attack:**
-```
-Attacker gửi HTTP request cực kỳ chậm (1 byte/giây)
-→ NestJS thread bị giữ trong suốt thời gian nhận request
-→ 1000 attackers = 1000 threads blocked = app tê liệt
-
-Nginx buffering:
-→ Nginx nhận toàn bộ request trước
-→ Chỉ forward xuống NestJS khi đã nhận đủ
-→ NestJS không bao giờ thấy slow client
-```
-
-**2. Static file serving:**
-```
-NestJS serve static file:
-→ File đọc vào Node.js memory → stream ra network → slow
-
-Nginx sendfile:
-→ Kernel copy trực tiếp từ disk → network (zero-copy)
-→ 10x faster, không tốn CPU của Node.js
-```
-
-**3. Load balancing:**
-```
-PM2 cluster 4 instances: port 3000, 3001, 3002, 3003
-Nginx: nhận port 80 → round-robin distribute → 4 instances
-→ Tự động failover nếu 1 instance crash
-```
-
-**4. SSL termination:**
-```
-HTTPS encrypt/decrypt tốn CPU
-→ Nginx xử lý SSL/TLS
-→ NestJS chỉ nhận HTTP (trong internal network)
-→ NestJS không cần biết về SSL
-```
-
----
-
-## HOW — Nginx config từng bước
-
-### Bước 1: nginx.conf (main config)
-
-```nginx
-# .docker/nginx/nginx.conf
-
-# Chạy worker processes = số CPU cores
-worker_processes auto;
-
-events {
-  # Connections per worker
-  worker_connections 1024;
-  use epoll;           # Linux event model — hiệu quả nhất
-  multi_accept on;     # Accept nhiều connections cùng lúc
-}
-
-http {
-  include       /etc/nginx/mime.types;
-  default_type  application/octet-stream;
-
-  # ─── Performance ──────────────────────────────────────────────────────────
-  sendfile on;           # Zero-copy file transfer
-  tcp_nopush on;         # Batch TCP packets
-  tcp_nodelay on;        # Low latency cho small packets
-  keepalive_timeout 65;  # Keep connections alive
-
-  # ─── Gzip ─────────────────────────────────────────────────────────────────
-  gzip on;
-  gzip_vary on;
-  gzip_min_length 1024;  # Không compress files nhỏ hơn 1KB
-  gzip_types text/plain text/css application/json
-             application/javascript text/xml application/xml;
-
-  # ─── Security headers (áp dụng cho tất cả responses) ─────────────────────
-  add_header X-Frame-Options "DENY" always;
-  add_header X-Content-Type-Options "nosniff" always;
-  add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-  add_header X-XSS-Protection "1; mode=block" always;
-
-  # ─── Rate limiting zones ──────────────────────────────────────────────────
-  # 10MB zone → lưu được ~160k IP addresses
-  limit_req_zone $binary_remote_addr zone=api_general:10m rate=100r/m;
-  limit_req_zone $binary_remote_addr zone=api_auth:10m    rate=10r/m;
-  limit_req_zone $binary_remote_addr zone=api_upload:10m  rate=20r/h;
-
-  # ─── Upstream servers (NestJS instances) ──────────────────────────────────
-  upstream nestjs_backend {
-    # Round-robin load balancing qua PM2 instances
-    server app:3000;
-    # Thêm nếu scale: server app:3001; server app:3002;
-
-    keepalive 32;  # Giữ 32 connections warm tới backend
-  }
-
-  upstream nextjs_frontend {
-    server frontend:3000;
-    keepalive 16;
-  }
-
-  # Load server block configs
-  include /etc/nginx/conf.d/*.conf;
-}
-```
-
-### Bước 2: conf.d/default.conf (server blocks)
-
-```nginx
-# .docker/nginx/conf.d/default.conf
-
-server {
-  listen 80;
-  server_name localhost;
-
-  # ─── Client settings ──────────────────────────────────────────────────────
-  client_max_body_size 50M;      # Max upload size
-  client_body_timeout 30s;       # Timeout nhận request body
-  client_header_timeout 10s;     # Timeout nhận headers
-
-  # ─── Proxy settings chung ─────────────────────────────────────────────────
-  proxy_http_version 1.1;
-  proxy_set_header Connection "";          # Enable keepalive tới backend
-  proxy_set_header Host $host;
-  proxy_set_header X-Real-IP $remote_addr;
-  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-  proxy_set_header X-Forwarded-Proto $scheme;
-  proxy_connect_timeout 5s;
-  proxy_send_timeout 30s;
-  proxy_read_timeout 30s;
-
-  # ─── API Routes → NestJS ──────────────────────────────────────────────────
-  location /api/ {
-    # Rate limiting — backup nếu app-level guard fail
-    limit_req zone=api_general burst=20 nodelay;
-    limit_req_status 429;
-
-    proxy_pass http://nestjs_backend;
-
-    # WebSocket support (cho Socket.IO)
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-  }
-
-  # Stricter limit cho auth endpoints
-  location /api/v1/auth/ {
-    limit_req zone=api_auth burst=5 nodelay;
-    limit_req_status 429;
-    proxy_pass http://nestjs_backend;
-  }
-
-  # Upload endpoints — giới hạn riêng
-  location /api/v1/upload/ {
-    limit_req zone=api_upload burst=5 nodelay;
-    limit_req_status 429;
-    client_max_body_size 50M;
-    proxy_pass http://nestjs_backend;
-  }
-
-  # ─── MinIO (Object Storage) ───────────────────────────────────────────────
-  location /storage/ {
-    proxy_pass http://minio:9000/;
-    proxy_set_header Host $host;
-
-    # Cache static assets từ MinIO
-    proxy_cache_valid 200 1d;
-    add_header Cache-Control "public, max-age=86400";
-  }
-
-  # ─── Frontend → Next.js ───────────────────────────────────────────────────
-  location / {
-    proxy_pass http://nextjs_frontend;
-
-    # Next.js HMR (Hot Module Replacement) — chỉ cần khi dev
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-  }
-
-  # ─── Health check endpoint ────────────────────────────────────────────────
-  location /nginx-health {
-    access_log off;
-    return 200 "healthy\n";
-    add_header Content-Type text/plain;
-  }
-}
-```
-
----
-
-# 1.5 Process Manager — PM2
-
-## WHY — Tại sao cần PM2?
-
-```
-Node.js default: 1 process, 1 thread
-Server có 8 cores → 7 cores idle → throughput thấp 8x
-
-PM2 Cluster Mode:
-  Spawn 8 processes (1 per core)
-  OS load balances connections
-  → 8x throughput
-  → Nếu 1 process crash → 7 còn lại vẫn serve
-
-Zero-downtime reload:
-  pm2 reload app → reload từng process một
-  → Không drop 1 request nào trong quá trình deploy
-```
-
----
-
-## HOW — PM2 config
-
-### ecosystem.config.js
-
-```javascript
-// ecosystem.config.js
-
-module.exports = {
-  apps: [
-    {
-      name: 'flashsale-api',
-      script: 'dist/main.js',
-      instances: 'max',     // 1 process per CPU core
-      exec_mode: 'cluster', // Cluster mode để share port 3000
-
-      // ─── Environment ────────────────────────────────────────────────
-      env: {
-        NODE_ENV: 'production',
-        PORT: 3000,
-      },
-      env_development: {
-        NODE_ENV: 'development',
-        PORT: 3000,
-      },
-
-      // ─── Restart policy ─────────────────────────────────────────────
-      max_memory_restart: '500M',  // Restart nếu memory > 500MB (memory leak)
-      min_uptime: '5s',            // Phải chạy ít nhất 5s mới coi là stable
-      max_restarts: 10,            // Max 10 restarts trước khi dừng
-      restart_delay: 1000,         // Chờ 1s trước khi restart
-
-      // ─── Graceful shutdown ──────────────────────────────────────────
-      // PM2 gửi SIGINT → NestJS enableShutdownHooks() bắt → drain → exit
-      kill_timeout: 10000,         // Force kill sau 10s nếu chưa exit
-
-      // ─── Logging ────────────────────────────────────────────────────
-      log_date_format: 'YYYY-MM-DD HH:mm:ss',
-      error_file: 'logs/error.log',
-      out_file: 'logs/out.log',
-      merge_logs: true,    // Gộp logs từ tất cả instances vào 1 file
-
-      // ─── Watch (chỉ dùng khi dev) ───────────────────────────────────
-      watch: false, // Production: false
-      // watch: ['dist'], // Dev: watch dist folder
-    },
-  ],
-};
-```
-
-**Scripts trong package.json:**
-```json
-{
-  "scripts": {
-    "build": "nest build",
-    "start:pm2": "pm2 start ecosystem.config.js --env production",
-    "stop:pm2": "pm2 stop flashsale-api",
-    "reload:pm2": "pm2 reload flashsale-api",   // Zero-downtime
-    "logs:pm2": "pm2 logs flashsale-api",
-    "status:pm2": "pm2 status"
-  }
-}
-```
-
----
-
-## ⚠️ PITFALLS — Nginx + PM2
-
-```nginx
-# ❌ PITFALL 1: Không có limit_req_zone → Nginx rate limit không hoạt động
-location /api/ {
-  limit_req zone=api_general burst=20; # Zone chưa được define ở http block
-  proxy_pass http://nestjs_backend;
-}
-# Phải define limit_req_zone ở http block TRƯỚC
-
-# ❌ PITFALL 2: Không set proxy_http_version 1.1 → keepalive không hoạt động
-# HTTP/1.0 đóng connection sau mỗi request → overhead lớn
-# ✅ proxy_http_version 1.1 + Connection "" → reuse connections
-
-# ❌ PITFALL 3: Không có WebSocket upgrade cho /api/
-# Socket.IO connect sẽ fail
-# ✅ Thêm:
-proxy_set_header Upgrade $http_upgrade;
-proxy_set_header Connection "upgrade";
-```
-
-```javascript
-// ❌ PITFALL PM2: exec_mode: 'fork' thay vì 'cluster'
-// Fork mode: mỗi instance chạy port riêng → cần load balancer riêng
-// Cluster mode: tất cả share port 3000 → OS tự load balance
-
-// ❌ PITFALL PM2: instances: 2 (hard-code)
-// Production server 16 cores → chỉ dùng 2 → lãng phí
-// ✅ instances: 'max' → tự detect số cores
-```
-
----
-
-# ✅ Tiêu chí hoàn thành Phase 1 — Demo được
+##### Step 3: Apply migration
 
 ```bash
-# Docker:
-docker compose ps
-# → Tất cả containers "Up (healthy)"
+npx prisma migrate dev
+```
 
-# PgBouncer:
-psql "postgresql://app_user:password@localhost:5433/flashsale" -c "SELECT 1"
-# → Kết nối thành công qua PgBouncer
+#### Pitfalls
 
-# Path alias:
-# Import @common/... trong code → compile và run thành công
+1. **CHECK constraint làm fail INSERT/UPDATE**
+   - Application code cần handle lỗi từ database (catch exception)
+   - NestJS: dùng exception filter để chuyển DB error thành HTTP 400
 
-# Prisma:
-npx prisma migrate status
-# → All migrations applied
-npx prisma db seed
-# → Seed thành công, không có error
+2. **Partial unique index không hiển thị trong Prisma schema**
+   - Prisma KHÔNG biết về partial unique index
+   - Vẫn hoạt động bình thường ở tầng DB
+   - Code application cần handle unique violation error
 
-# NestJS:
-curl http://localhost:3000/api/v1/health
-# → { "status": "ok" }
+3. **Kiểm tra dữ liệu hiện tại trước khi thêm CHECK**
+   - Nếu đã có dữ liệu vi phạm constraint, migration sẽ FAIL
+   - Query kiểm tra:
+     ```sql
+     SELECT * FROM product_skus WHERE price <= 0;
+     SELECT * FROM inventories WHERE total_stock < 0;
+     SELECT * FROM inventories WHERE reserved_stock > total_stock;
+     ```
 
-# Nginx:
-curl http://localhost/api/v1/health
-# → { "status": "ok" } (qua Nginx port 80)
-curl -I http://localhost/api/v1/health | grep X-Frame-Options
-# → X-Frame-Options: DENY
+---
 
-# PM2:
-pm2 status
-# → flashsale-api online, N instances (N = số cores)
-pm2 reload flashsale-api
-# → Reload xong, không có request bị drop
+### 1.4.4 Thứ tự thực hiện (Recommended Order)
 
-# Rate limiting:
-for i in {1..15}; do curl -s -o /dev/null -w "%{http_code}\n" \
-  http://localhost/api/v1/auth/login; done
-# → Sau 10 requests: 429 Too Many Requests
+Nên thực hiện theo thứ tự này để giảm rủi ro:
 
-# Migration policy:
-ls docs/migration-strategy.md
-# → File tồn tại, có Expand-Contract documented
+1. **Step 1: Bật FK Constraints (1.4.1)**
+   - Kiểm tra orphan data
+   - Fix data nếu cần
+   - Xóa `relationMode = "prisma"`
+   - Thêm onDelete rules
+   - Thêm reverse relations trên User model
+   - Chạy migration
+
+2. **Step 2: Thêm CHECK Constraints (1.4.3)**
+   - Kiểm tra dữ liệu vi phạm
+   - Tạo raw SQL migration
+   - Apply
+
+3. **Step 3: PostgreSQL Schemas (1.4.2)**
+   - Bật multiSchema
+   - Thêm @@schema() cho tất cả models và enums
+   - Chạy migration
+   - Verify cross-schema queries
+
+**Tại sao thứ tự này?**
+- FK constraints là quan trọng nhất và ít rủi ro nhất
+- CHECK constraints đơn giản, chỉ ảnh hưởng data validation
+- Schema migration là phức tạp nhất (di chuyển bảng giữa schemas) nên làm cuối cùng
+- Nếu schema migration gặp vấn đề, có thể defer mà không ảnh hưởng FK và CHECK
+
+### 1.4.5 File paths cần sửa
+
+| File | Thay đổi |
+|------|----------|
+| `backend/prisma/schema.prisma` | Xóa relationMode, thêm multiSchema, thêm schemas list |
+| `backend/prisma/models/user.prisma` | Thêm reverse relations, @@schema("iam") |
+| `backend/prisma/models/shop.prisma` | Thêm FK to User, onDelete: Restrict, @@schema("catalog") |
+| `backend/prisma/models/product.prisma` | Thêm onDelete cho tất cả relations, @@schema("catalog") |
+| `backend/prisma/models/order.prisma` | userId optional, FK to User/Shop, onDelete rules, @@schema("trading") |
+| `backend/prisma/models/cart.prisma` | FK to User, onDelete rules, @@schema("trading") |
+| `backend/prisma/models/inventory.prisma` | onDelete: Cascade, @@schema("catalog") |
+| `backend/prisma/models/discount.prisma` | onDelete: Cascade, @@schema("marketing") |
+| `backend/prisma/models/permission.prisma` | @@schema("iam") (onDelete đã có sẵn) |
+| `backend/prisma/models/file.prisma` | onDelete: Cascade, @@schema("platform") |
+| `backend/prisma/models/audit.prisma` | @@schema("platform") |
+| `backend/prisma/models/seller_application.prisma` | FK to User, onDelete: Cascade, @@schema("iam") |
+| Migration files mới | 3 files: FK, CHECK, Schemas |
+
+---
+
+## Test Scenarios
+
+### FK Constraint Tests
+
+| # | Hành động | Kết quả mong đợi |
+|---|-----------|------------------|
+| 1 | Tạo product với `shopId` không tồn tại | ERROR: FK violation |
+| 2 | Xóa shop đang có products | ERROR: RESTRICT violation |
+| 3 | Xóa shop đang có orders | ERROR: RESTRICT violation |
+| 4 | Xóa user đang sở hữu shop | ERROR: RESTRICT violation |
+| 5 | Xóa user có orders | SUCCESS: `orders.user_id` = NULL (SET NULL) |
+| 6 | Xóa user có carts | SUCCESS: carts và cart_items bị xóa (CASCADE) |
+| 7 | Xóa product | SUCCESS: attributes, skus, inventory bị xóa (CASCADE) |
+| 8 | Xóa order | SUCCESS: order_items bị xóa (CASCADE) |
+| 9 | Xóa campaign | SUCCESS: coupons bị xóa (CASCADE) |
+| 10 | Xóa file_object | SUCCESS: file_references bị xóa (CASCADE) |
+
+### CHECK Constraint Tests
+
+| # | Hành động | Kết quả mong đợi |
+|---|-----------|------------------|
+| 11 | Insert product_sku với `price = -1` | ERROR: CHECK violation |
+| 12 | Insert product_sku với `price = 0` | ERROR: CHECK violation (price > 0) |
+| 13 | Update inventory `reserved_stock = total_stock + 1` | ERROR: CHECK violation |
+| 14 | Insert order với `total_price = -100` | ERROR: CHECK violation |
+| 15 | Insert cart_item với `quantity = 0` | ERROR: CHECK violation |
+| 16 | Insert coupon với `discount_value = -10` | ERROR: CHECK violation |
+
+### Schema Tests
+
+| # | Hành động | Kết quả mong đợi |
+|---|-----------|------------------|
+| 17 | Query `SELECT * FROM iam.users` | SUCCESS: trả về users |
+| 18 | Query `SELECT * FROM catalog.products` | SUCCESS: trả về products |
+| 19 | Cross-schema JOIN: orders JOIN users | SUCCESS: hoạt động bình thường |
+| 20 | Prisma Client query: `prisma.user.findMany()` | SUCCESS: tự động route đúng schema |
+
+---
+
+## Verification Checklist
+
+- [ ] `relationMode = "prisma"` đã bị xóa khỏi `schema.prisma`
+- [ ] Tất cả relations có `onDelete` rule rõ ràng (không để default)
+- [ ] User model có tất cả reverse relations cần thiết
+- [ ] `Order.userId` đã chuyển thành optional (`String?`) cho SET NULL
+- [ ] Migration FK chạy thành công
+- [ ] Không có orphan data trước migration
+- [ ] CHECK constraints đã được thêm cho tất cả monetary và quantity fields
+- [ ] Partial unique index cho active cart per user
+- [ ] multiSchema feature đã bật (hoặc đang dùng Prisma >= 5.9.0)
+- [ ] Tất cả models có `@@schema()` đúng context
+- [ ] Tất cả enums có `@@schema()` đúng context
+- [ ] `schemas` list trong datasource bao gồm tất cả 5 schemas
+- [ ] Cross-schema queries hoạt động bình thường
+- [ ] Prisma Client được regenerate sau migration
+- [ ] Seed data vẫn chạy được sau thay đổi
+- [ ] Tất cả existing tests pass
+
+---
+
+## Rollback Plan
+
+Nếu migration gặp lỗi và không thể fix:
+
+### Rollback FK Constraints
+```bash
+# Revert migration
+npx prisma migrate resolve --rolled-back <migration_name>
+
+# Thêm lại relationMode = "prisma" vào schema.prisma
+# Xóa các onDelete rules đã thêm
+# Chạy migrate dev lại
+```
+
+### Rollback CHECK Constraints
+```sql
+-- Xóa từng constraint
+ALTER TABLE product_skus DROP CONSTRAINT IF EXISTS chk_sku_price_positive;
+ALTER TABLE inventories DROP CONSTRAINT IF EXISTS chk_inventory_total_stock_non_negative;
+-- ... tương tự cho các constraint khác
+
+-- Xóa partial unique indexes
+DROP INDEX IF EXISTS uq_one_active_cart_per_user;
+DROP INDEX IF EXISTS uq_one_pending_application_per_user;
+```
+
+### Rollback Schema Migration
+```sql
+-- Di chuyển bảng về public schema
+ALTER TABLE iam.users SET SCHEMA public;
+ALTER TABLE catalog.products SET SCHEMA public;
+-- ... tương tự cho tất cả bảng
+
+-- Xóa schemas
+DROP SCHEMA IF EXISTS iam;
+DROP SCHEMA IF EXISTS catalog;
+DROP SCHEMA IF EXISTS trading;
+DROP SCHEMA IF EXISTS marketing;
+DROP SCHEMA IF EXISTS platform;
 ```
 
 ---
 
-# ❓ Câu hỏi phỏng vấn Phase 1
+## Interview HOT Questions
 
-**🔥 "Tại sao cần PgBouncer? Prisma tự có connection pool rồi không?"**
-> Prisma pool ở application level — mỗi PM2 instance có pool riêng, không share. 4 instances × 5 connections = 20, nhưng dưới Flash Sale load khi queries chậm hơn (N+1, lock contention), mỗi instance cần nhiều connections hơn → tổng vượt max_connections của PostgreSQL (thường 100-200) → "too many clients" → cascade failure. PgBouncer ở infra level: 1000 app clients → pool 20 DB connections cố định. Transaction mode: connection chỉ bị giữ trong duration 1 transaction → hiệu quả hơn application-level pooling nhiều.
+**Q: Tại sao project của bạn dùng soft-link (relationMode = "prisma")?**
 
-**🔥 "Deploy database migration không downtime thế nào?"**
-> Expand-Contract pattern: không bao giờ DROP hoặc RENAME column ngay. Bước 1 — Expand: thêm column mới nullable, deploy code ghi cả 2 columns. Bước 2 — Backfill: script điền data vào column mới, có thể chạy nền. Bước 3 — Switch: deploy code chỉ đọc column mới, thêm NOT NULL constraint. Bước 4 — Contract: sau 1 tuần verify, drop column cũ. Tất cả các bước đều backward compatible — không có downtime.
+A: Đây là sai lầm ban đầu — chọn soft-link với lý do "chuẩn bị cho microservices" trong khi microservices còn ở Phase 18. FK constraints cần thiết trong monolith để đảm bảo data integrity. Chỉ bỏ FK khi thật sự tách service và có event-driven sync thay thế. Bài học: không over-engineer cho nhu cầu tương lai quá xa.
 
-**"Tại sao cần Nginx khi NestJS đã là HTTP server?"**
-> 4 lý do: (1) Slow client attack — Nginx buffer toàn bộ request trước khi forward, NestJS không bị block; (2) Static file serving với zero-copy sendfile; (3) Load balancing giữa PM2 instances với automatic failover; (4) SSL termination — Nginx xử lý HTTPS, NestJS chỉ cần HTTP nội bộ. Ngoài ra: rate limiting ở infra level, security headers tập trung.
+**Q: Schema-per-context mang lại lợi ích gì?**
 
-**"PM2 Cluster mode hoạt động thế nào? Tại sao tốt hơn fork mode?"**
-> Cluster mode: PM2 dùng Node.js cluster module, spawn N child processes, tất cả share cùng TCP port (OS kernel round-robin distribute connections). Fork mode: mỗi process port riêng, cần external load balancer. Cluster tốt hơn: zero-config load balancing, transparent failover, dùng đủ tất cả CPU cores với 1 entry point.
+A: Namespace isolation (rõ ràng `iam.users` vs `catalog.products`), permission control per schema (DBA có thể restrict access từng context), migration path to separate DBs khi tách microservice (chỉ cần dump 1 schema), và clarity cho developer (nhìn schema biết ngay model thuộc bounded context nào).
 
-**"CREATE INDEX CONCURRENTLY là gì? Khi nào cần?"**
-> Normal CREATE INDEX lock toàn table trong lúc build — production downtime từ vài giây đến hàng phút với large table. CONCURRENTLY build index mà không lock — queries vẫn chạy bình thường. Trade-off: chậm hơn 2-3x, không thể dùng trong transaction. Luôn dùng CONCURRENTLY cho production tables đang có traffic.
+**Q: Tại sao không CASCADE cho User → Order?**
+
+A: Order chứa dữ liệu doanh thu — mất order là mất báo cáo tài chính. Khi xóa user (ví dụ: GDPR request), giữ lại order nhưng set `user_id = NULL`. Nếu cần trace ngược, dùng `audit_logs` để tìm thông tin user cũ. Đây là pattern phổ biến trong e-commerce: **data retention for business intelligence**.
+
+**Q: CHECK constraint vs Application validation — chọn cái nào?**
+
+A: Cả hai. Application validation (NestJS DTO + class-validator) cho UX tốt — trả lời ngay cho client với message rõ ràng. CHECK constraint cho data integrity — phòng trường hợp bug trong code, race condition, hoặc truy cập database trực tiếp. Defense in depth: validate ở NHIỀU TẦNG.
+
+**Q: Cross-schema FK có vấn đề gì không?**
+
+A: Trong cùng 1 PostgreSQL database: KHÔNG có vấn đề gì. PostgreSQL hỗ trợ FK giữa các schema bình thường. Chỉ thành vấn đề khi tách thành separate databases (mỗi service 1 DB riêng) — lúc đó phải dùng event-driven sync thay cho FK.
+
+**Q: Làm sao để rollback nếu migration fail giữa chừng?**
+
+A: Prisma `migrate dev` chạy trong transaction — nếu fail thì tự động rollback toàn bộ. Đối với production, dùng `prisma migrate deploy` và có backup trước khi chạy. Worst case: restore từ backup, fix schema, chạy lại migration.
