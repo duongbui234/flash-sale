@@ -7,4 +7,5 @@ generator client {
 datasource db {
   provider = "postgresql"
   // relationMode removed — using real FK constraints (ADR #13)
+  schemas  = ["iam", "catalog", "trading", "marketing", "platform"]
 }

@@ -13,6 +13,7 @@ model Shop {
   products Product[]
   orders   Order[]
 
-  @@map("shops")
   @@index([ownerId])
+  @@map("shops")
+  @@schema("catalog")
 }

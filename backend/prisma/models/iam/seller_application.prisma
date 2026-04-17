@@ -1,0 +1,28 @@
+model SellerApplication {
+  id           String            @id @default(uuid())
+  userId       String            @unique @map("user_id") // Mỗi user chỉ có 1 đơn PENDING/APPROVED
+  shopName     String            @map("shop_name")
+  description  String?
+  taxCode      String?           @map("tax_code")
+  status       ApplicationStatus @default(PENDING)
+  rejectReason String?           @map("reject_reason")
+
+  reviewedBy String?   @map("reviewed_by")
+  reviewedAt DateTime? @map("reviewed_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("seller_applications")
+  @@schema("iam")
+}
+
+enum ApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@schema("iam")
+}
