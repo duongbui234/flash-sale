@@ -1,30 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { productService } from '@/modules/product';
-import { ProductCard } from '@/modules/product';
-import type { Product } from '@/modules/product';
+import { useState } from 'react';
+import { ProductCard, useProductsQuery } from '@/modules/product';
 import { Authorized, PERMISSIONS } from '@/modules/auth';
 import Link from 'next/link';
 
 export default function DashboardProductsPage() {
-    const [products, setProducts] = useState<Product[]>([]);
-    const [total, setTotal] = useState(0);
     const [page, setPage] = useState(1);
-    const [loading, setLoading] = useState(true);
     const limit = 20;
+    const { data, isPending, isFetching } = useProductsQuery(page, limit);
 
-    useEffect(() => {
-        setLoading(true);
-        productService
-            .getAll(page, limit)
-            .then((res: any) => {
-                setProducts(res.data.data);
-                setTotal(res.data.total);
-            })
-            .finally(() => setLoading(false));
-    }, [page]);
-
+    const products = data?.data ?? [];
+    const total = data?.total ?? 0;
     const totalPages = Math.ceil(total / limit);
 
     return (
@@ -41,12 +28,14 @@ export default function DashboardProductsPage() {
                 </Authorized>
             </div>
 
-            {loading ? (
+            {isPending ? (
                 <div className="text-center py-20 text-gray-400">Đang tải...</div>
             ) : products.length === 0 ? (
                 <div className="text-center py-20 text-gray-400">Chưa có sản phẩm nào</div>
             ) : (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                <div
+                    className={`grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 ${isFetching ? 'opacity-60 transition-opacity' : ''}`}
+                >
                     {products.map((product) => (
                         <Link key={product.id} href={`/products/${product.id}`}>
                             <ProductCard product={product} />
