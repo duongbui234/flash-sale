@@ -9,11 +9,12 @@ model Campaign {
   isActive    Boolean  @default(true) @map("is_active")
 
   // Có thể thêm trạng thái soft-delete
-  deleted     Int      @default(0)
+  deleted Int @default(0)
 
-  coupons     Coupon[] // Ảo cho Code TypeScript
+  coupons Coupon[] // Ảo cho Code TypeScript
 
   @@map("campaigns")
+  @@schema("marketing")
 }
 
 model Coupon {
@@ -21,9 +22,9 @@ model Coupon {
   campaignId    String       @map("campaign_id")
   code          String       @unique // VD: FLASHSALE99, giảm giá chớp nhoáng
   type          DiscountType
-  discountValue Decimal      @map("discount_value") @db.Decimal(19, 4)    // Giảm bao nhiêu % hoặc bao nhiêu VND
-  minOrderValue Decimal?     @map("min_order_value") @db.Decimal(19, 4)   // Đơn tối thiểu để áp dụng
-  maxDiscount   Decimal?     @map("max_discount") @db.Decimal(19, 4)      // Giảm tối đa (hữu dụng khi type là PERCENTAGE)
+  discountValue Decimal      @map("discount_value") @db.Decimal(19, 4) // Giảm bao nhiêu % hoặc bao nhiêu VND
+  minOrderValue Decimal?     @map("min_order_value") @db.Decimal(19, 4) // Đơn tối thiểu để áp dụng
+  maxDiscount   Decimal?     @map("max_discount") @db.Decimal(19, 4) // Giảm tối đa (hữu dụng khi type là PERCENTAGE)
   usageLimit    Int          @default(0) @map("usage_limit") // Số lượng mã phát ra (cực quan trọng cho Flash Sale)
   usageCount    Int          @default(0) @map("usage_count") // Đang sử dụng bao nhiêu mã
 
@@ -31,13 +32,16 @@ model Coupon {
   // productId  String?      @map("product_id")
   // userId     String?      @map("user_id")
 
-  campaign      Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
-  @@map("coupons")
   @@index([campaignId])
+  @@map("coupons")
+  @@schema("marketing")
 }
 
 enum DiscountType {
   PERCENTAGE
   FIXED_AMOUNT
+
+  @@schema("marketing")
 }
