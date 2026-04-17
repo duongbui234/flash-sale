@@ -7,21 +7,41 @@ async function seedCarts(): Promise<void> {
     console.log('🛒 Seeding Carts...');
 
     const userIds = await sampleIds(prisma, 'user');
-    const statuses: CartStatus[] = [
-        CartStatus.ACTIVE, CartStatus.ACTIVE, CartStatus.ACTIVE, CartStatus.ABANDONED,
-    ];
 
+    // Business rule: 1 user chỉ có tối đa 1 cart ACTIVE.
+    // Phase A: phát đúng 1 cart ACTIVE cho mỗi user (unique userId)
+    const activeCount = Math.min(userIds.length, config.carts);
     await batchCreate(
-        'Carts',
-        config.carts,
+        'Carts (ACTIVE)',
+        activeCount,
         (offset, size) =>
-            Array.from({ length: size }, () => ({
+            Array.from({ length: size }, (_, i) => ({
                 id: crypto.randomUUID(),
-                userId: pickRandom(userIds),
-                status: pickRandom(statuses),
+                userId: userIds[offset + i]!,
+                status: CartStatus.ACTIVE,
             })),
         (batch) => prisma.cart.createMany({ data: batch }),
     );
+
+    // Phase B: các cart "lịch sử" với status không phải ACTIVE — được phép trùng user
+    const historyStatuses: CartStatus[] = [
+        CartStatus.ABANDONED, CartStatus.ABANDONED,
+        CartStatus.CHECKOUT, CartStatus.CONVERTED,
+    ];
+    const remaining = config.carts - activeCount;
+    if (remaining > 0) {
+        await batchCreate(
+            'Carts (history)',
+            remaining,
+            (_offset, size) =>
+                Array.from({ length: size }, () => ({
+                    id: crypto.randomUUID(),
+                    userId: pickRandom(userIds),
+                    status: pickRandom(historyStatuses),
+                })),
+            (batch) => prisma.cart.createMany({ data: batch }),
+        );
+    }
 
     console.log(`  📊 Total Carts: ${config.carts.toLocaleString()}\n`);
 }
@@ -56,7 +76,7 @@ async function seedCartItems(): Promise<void> {
     await batchCreate(
         'CartItems',
         config.cartItems,
-        (offset, size) =>
+        (_offset, size) =>
             Array.from({ length: size }, () => {
                 const sku = pickRandom(skus);
                 return {
