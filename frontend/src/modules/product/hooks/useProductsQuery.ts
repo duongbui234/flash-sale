@@ -20,8 +20,18 @@ export function useProductsQuery(page: number, limit: number = 20) {
         queryKey: productKeys.list(page, limit),
         queryFn: async (): Promise<ProductsListPayload> => {
             const res = await productService.getAll(page, limit);
-            return res.data as ProductsListPayload;
+            return res.data;
         },
         placeholderData: keepPreviousData,
+    });
+}
+
+export function useProductDetailQuery(id: string) {
+    return useQuery({
+        queryKey: productKeys.detail(id),
+        queryFn: async () => {
+            const res = await productService.getById(id);
+            return res.data;
+        },
     });
 }
