@@ -52,7 +52,7 @@
 
 ---
 
-## Phase 1: Foundation & Infrastructure [PARTIALLY DONE]
+## Phase 1: Foundation & Infrastructure [DONE]
 
 > DEP: Phase 0
 
@@ -75,56 +75,67 @@
 - [x] Migrations (9 migrations so far)
 - [x] Seed data (orchestrator pattern, child processes)
 
-### 1.4 **[NEW] Database Architecture Upgrade**
+### 1.4 **[NEW] Database Architecture Upgrade** [DONE]
 > WHY: Chuyen tu soft-link sang FK constraints + schema-per-context
 > ADR #13: FK constraints ON trong monolith, OFF khi tach microservice
+> Commits: 9131858 (Migration 1 FK), fc7e87a (Migration 2 CHECK), 9431b09 (Migration 3 PG Schemas)
 
-- [ ] **[Prisma] Bat lai FK constraints**: Xoa `relationMode = "prisma"` khoi schema.prisma
-  - WHY: Referential integrity o DB level ngan orphan data. Chi bo FK khi thuc su tach service
-  - Migration: `prisma migrate dev --name enable_fk_constraints`
-  - Verify: Tat ca relations co proper ON DELETE behavior (CASCADE vs SET NULL vs RESTRICT)
-  - Fix orphan data truoc khi enable FK (query kiem tra)
-- [ ] **[PostgreSQL] Tao schemas cho bounded contexts**:
-  - `CREATE SCHEMA iam` (users, permissions, role_permissions, seller_applications, user_addresses, user_sessions)
-  - `CREATE SCHEMA catalog` (shops, products, product_attributes, attribute_values, product_skus, inventories, categories, category_closures, product_reviews, product_detail_views)
-  - `CREATE SCHEMA trading` (carts, cart_items, orders, order_items, order_status_history, payments, payment_transactions, shipments, return_requests, outbox_events, idempotency_keys)
-  - `CREATE SCHEMA marketing` (campaigns, coupons, voucher_wallets, flash_sale_campaigns, flash_sale_items)
-  - `CREATE SCHEMA platform` (audit_logs, file_objects, file_references, notifications, seller_settlements)
-  - WHY: Namespace isolation, permission control, migration path to separate DBs
-  - Prisma: enable `multiSchema` preview feature, add `@@schema("iam")` per model
-- [ ] **[Prisma] Them ON DELETE rules cho tat ca relations**:
-  - User -> UserAddress: CASCADE (xoa user -> xoa addresses)
-  - User -> UserSession: CASCADE
-  - Shop -> Product: RESTRICT (khong cho xoa shop co products)
-  - Product -> ProductAttribute: CASCADE
-  - ProductAttribute -> AttributeValue: CASCADE
-  - Product -> ProductSku: CASCADE
-  - ProductSku -> Inventory: CASCADE
-  - Cart -> CartItem: CASCADE
-  - Order -> OrderItem: CASCADE
-  - Order -> OrderStatusHistory: CASCADE
-  - Campaign -> Coupon: CASCADE
-  - Payment -> PaymentTransaction: CASCADE
-- [ ] **[Prisma] Database constraint checks**:
-  - CHECK: price > 0, quantity >= 0, rating BETWEEN 1 AND 5
-  - UNIQUE: 1 active cart per user (partial unique index)
-  - UNIQUE: 1 seller application per user (da co)
-  - NOT NULL: tat ca required business fields
+- [x] **[Prisma] Bat lai FK constraints**: Xoa `relationMode = "prisma"` khoi schema.prisma
+  - Migration `20260415171831_enable_fk_constraints` applied
+  - User reverse relations added (shops, orders, carts, sellerApplication)
+  - Order.userId -> nullable for SetNull on user delete
+- [x] **[PostgreSQL] Tao schemas cho bounded contexts**:
+  - 5 schemas created: iam, catalog, trading, marketing, platform
+  - 11 models + 6 enums moved via ALTER TABLE/TYPE SET SCHEMA (zero data loss)
+  - Models in `prisma/models/<schema>/` folders (folder-per-schema convention)
+  - Migration `20260417185453_add_pg_schemas` applied
+  - Models tuong lai tu them `@@schema()` khi tao
+- [x] **[Prisma] Them ON DELETE rules cho relations hien co**:
+  - User -> Shop: Restrict; User -> Order: SetNull; User -> Cart: Cascade; User -> SellerApplication: Cascade
+  - Shop -> Product: Restrict; Shop -> Order: Restrict
+  - Product -> ProductAttribute / ProductSku: Cascade
+  - ProductAttribute -> AttributeValue: Cascade
+  - ProductSku -> Inventory: Cascade
+  - Cart -> CartItem: Cascade; Order -> OrderItem: Cascade
+  - Campaign -> Coupon: Cascade; FileObject -> FileReference: Cascade
+  - Permission -> RolePermission: Cascade
+  - (UserAddress, UserSession, OrderStatusHistory, Payment, PaymentTransaction se them khi tao model o Phase 5-8)
+- [x] **[Prisma] Database constraint checks**:
+  - 27 CHECK constraints on monetary/quantity/stock fields (Migration 2 `fc7e87a`)
+  - CHECK: price > 0, quantity > 0, reserved_stock <= total_stock, flash_sale_reserved <= flash_sale_stock
+  - Partial UNIQUE INDEX: `uq_one_active_cart_per_user` (1 cart ACTIVE per user)
+  - seller_applications.userId da co @unique (Migration 9 `20260408164923`)
+  - Seed-carts.ts fixed to comply (1 ACTIVE cart per user)
 
 ### 1.5 Frontend Next.js
 - [x] Next.js + TypeScript + Tailwind + App Router
 - [x] Axios instance + JWT interceptors
 - [x] Zustand auth store
 - [x] shadcn/ui components
-- [ ] **[NEW] React Query integration** (thay the useEffect + useState manual fetching)
-  - WHY: Caching, dedup, background refetch, optimistic updates
-  - Da install @tanstack/react-query nhung chua su dung
-- [ ] **[NEW] Error Boundary** cho graceful degradation
+- [x] **[NEW] React Query integration** (thay the useEffect + useState manual fetching)
+  - QueryClient with staleTime 60s, gcTime 5min, custom retry (skip 4xx tru 408/429)
+  - QueryProvider at root layout + ReactQueryDevtools (dev only)
+  - Migrated pages: /products, /dashboard/products, /products/[id]
+  - Hook pattern: productKeys factory + useProductsQuery + useProductDetailQuery
+  - `placeholderData: keepPreviousData` cho smooth pagination
+  - Commits: 8e6d46e (setup + list), 5d0fe6b (detail page)
+- [x] **[NEW] Error Boundary** cho graceful degradation
+  - `app/error.tsx` — route-scoped error boundary voi reset()
+  - `app/global-error.tsx` — root error boundary (inline style, bulletproof)
+  - `app/not-found.tsx` — custom 404 (Server Component)
+  - Commit: 8e6d46e
 
 ### 1.6 Monorepo & Shared Types
 - [x] packages/shared-types: permissions.ts
-- [ ] **[NEW] Them shared DTOs** (ResponseDto, PaginationDto, ErrorDto)
-- [ ] **[NEW] Them shared enums** (OrderStatus, PaymentStatus, etc.)
+- [x] **[NEW] Them shared DTOs** (ResponseDto, PaginationDto, ErrorDto)
+  - File `packages/shared-types/src/dto.ts`: ResponseDto<T>, ErrorDto, PaginationQuery/Meta/PaginatedData<T>, CursorPaginationQuery/CursorPaginatedData<T>
+  - Pure interfaces (zero runtime), consumed by frontend + backend
+  - Commit: 8e6d46e
+- [x] **[NEW] Them shared enums** (OrderStatus, PaymentStatus, etc.)
+  - File `packages/shared-types/src/enums.ts`: Role, ApplicationStatus, CartStatus, OrderStatus, DiscountType, FileStatus, PaymentStatus
+  - Dung `as const` pattern (not native `enum`), mirror Prisma enums
+  - PaymentStatus prepped cho Phase 8
+  - Commit: 8e6d46e
 
 ---
 
@@ -155,7 +166,10 @@
 ### 2.4 Rate Limiting
 - [x] RateLimitGuard: Redis sliding window
 - [x] Global: 100 req/60s per IP
-- [ ] **[NEW] Per-endpoint rate limits**: login 5/min, flash-sale 10/s
+- [x] **[NEW] Per-endpoint rate limits**: login 5/min, register 10/min, refresh 20/min (flash-sale 10/s -> Phase 9)
+  - `@RateLimit({ max, windowMs })` decorator overrides global default
+  - RateLimitGuard reads metadata via Reflector, fallback to RATE_LIMIT_MAX env
+  - Applied to auth endpoints (login, register, refresh); flash-sale endpoint sẽ them ở Phase 9
 
 ### 2.5 Login Security
 - [x] Brute-force protection: 5 attempts/email (15min), 20 attempts/IP (60min)
@@ -187,7 +201,7 @@
 
 ---
 
-## Phase 4: Seller Onboarding & Shop Management [DONE]
+## Phase 4: Seller Onboarding & Shop Management [PARTIALLY DONE]
 
 > DEP: Phase 3
 
