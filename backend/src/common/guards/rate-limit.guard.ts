@@ -1,7 +1,9 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
 import { RedisService } from 'src/core/cache/redis.service';
+import { RATE_LIMIT_KEY, RateLimitConfig } from 'src/common/decorators/rate-limit.decorator';
 
 interface JwtUser {
     id?: string;
@@ -12,6 +14,7 @@ export class RateLimitGuard implements CanActivate {
     constructor(
         private readonly redisService: RedisService,
         private readonly configService: ConfigService,
+        private readonly reflector: Reflector,
     ) {}
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -20,8 +23,14 @@ export class RateLimitGuard implements CanActivate {
         const ip = request.ip ?? 'unknown';
         const path = request.path;
 
-        const limit = this.configService.get<number>('RATE_LIMIT_MAX') ?? 100;
-        const windowMs = this.configService.get<number>('RATE_LIMIT_WINDOW_MS') ?? 60_000;
+        // Ưu tiên @RateLimit metadata, fallback về env defaults
+        const perEndpoint = this.reflector.getAllAndOverride<RateLimitConfig | undefined>(RATE_LIMIT_KEY, [
+            context.getHandler(),
+            context.getClass(),
+        ]);
+
+        const limit = perEndpoint?.max ?? this.configService.get<number>('RATE_LIMIT_MAX') ?? 100;
+        const windowMs = perEndpoint?.windowMs ?? this.configService.get<number>('RATE_LIMIT_WINDOW_MS') ?? 60_000;
         const windowSec = Math.ceil(windowMs / 1000);
 
         // H-01: Key per-user (hoặc per-IP nếu chưa đăng nhập) + per-path

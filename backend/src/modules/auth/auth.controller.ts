@@ -5,6 +5,7 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
 import { Public } from 'src/common/decorators/public.decorator';
+import { RateLimit } from 'src/common/decorators/rate-limit.decorator';
 import type { Request, Response } from 'express';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 
@@ -32,6 +33,7 @@ export class AuthController {
 
     @Post('register')
     @Public()
+    @RateLimit({ max: 10, windowMs: 60_000 })
     @ApiOperation({ summary: 'Đăng ký tài khoản' })
     @ResponseMessage('Đăng ký thành công')
     @ApiResponse({ status: 201, description: 'Đăng ký thành công' })
@@ -44,6 +46,7 @@ export class AuthController {
 
     @Post('login')
     @Public()
+    @RateLimit({ max: 5, windowMs: 60_000 })
     @ApiOperation({ summary: 'Đăng nhập tài khoản' })
     @ResponseMessage('Đăng nhập thành công')
     @ApiResponse({ status: 200, description: 'Đăng nhập thành công' })
@@ -56,6 +59,7 @@ export class AuthController {
 
     @Post('refresh')
     @Public()
+    @RateLimit({ max: 20, windowMs: 60_000 })
     @ApiOperation({ summary: 'Làm mới token' })
     @ResponseMessage('Làm mới token thành công')
     @ApiBearerAuth()
