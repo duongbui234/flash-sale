@@ -1,6 +1,6 @@
 model Shop {
   id          String   @id @default(uuid())
-  ownerId     String   @map("owner_id") // FK về User (Chủ cửa hàng)
+  ownerId     String   @unique @map("owner_id") // FK về User (Chủ cửa hàng) — 1 user = 1 shop
   name        String
   description String?
   logoUrl     String?  @map("logo_url")
@@ -13,7 +13,6 @@ model Shop {
   products Product[]
   orders   Order[]
 
-  @@index([ownerId])
   @@map("shops")
   @@schema("catalog")
 }

@@ -215,9 +215,9 @@
 
 ### 4.2 Shop Management
 - [x] Shop model (created on seller approval)
-- [ ] **[NEW] Shop CRUD**: update shop info, logo, description
-- [ ] **[NEW] ShopOwnershipStrategy** for ownership guard
-- [ ] **[NEW] Shop status management**: active/inactive/banned
+- [x] **[NEW] Shop CRUD**: update shop info, logo, description
+- [x] **[NEW] ShopOwnershipStrategy** for ownership guard
+- [x] **[NEW] Shop status management**: active/inactive/banned
 
 ---
 

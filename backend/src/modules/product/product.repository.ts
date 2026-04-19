@@ -59,10 +59,12 @@ export class ProductRepository {
     }
 
     async findAll(page: number = 1, limit: number = 20) {
+        // Cascade Phase 4.2: chỉ hiện product của shop Active — shop Inactive/Banned biến mất khỏi public listing.
+        const where = { deleted: 0, shop: { status: 1 } };
         const skip = (page - 1) * limit;
         const [data, total] = await Promise.all([
             this.prisma.product.findMany({
-                where: { deleted: 0 },
+                where,
                 include: {
                     skus: {
                         where: { status: 1 },
@@ -72,7 +74,7 @@ export class ProductRepository {
                 take: limit,
                 orderBy: { createdAt: 'desc' },
             }),
-            this.prisma.product.count({ where: { deleted: 0 } }),
+            this.prisma.product.count({ where }),
         ]);
         return { data, total };
     }
@@ -96,6 +98,24 @@ export class ProductRepository {
                         inventory: true,
                     },
                 },
+            },
+        });
+    }
+
+    // Public view: như findOne nhưng ẩn product khi shop không Active.
+    async findOnePublic(id: string) {
+        return this.prisma.product.findFirst({
+            where: {
+                id,
+                deleted: 0,
+                shop: { status: 1 },
+            },
+            include: {
+                attributes: {
+                    orderBy: { position: 'asc' },
+                    include: { values: { orderBy: { position: 'asc' } } },
+                },
+                skus: { include: { inventory: true } },
             },
         });
     }
