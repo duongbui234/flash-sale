@@ -4,7 +4,7 @@ Dưới đây là danh sách các câu lệnh (Prompt) "thần thánh" bạn có
 
 ## 1. Mở bài (Mở đầu ngày mới)
 Khi vừa mở máy và lấy code về, hãy quăng ngay câu này cho AI để "đánh thức" nhân cách Người Hướng Dẫn:
-> *"Chào bạn, hãy áp dụng Skill `senior-mentor`, đọc kỹ file `.agents/task.md` và chúng ta bắt đầu tiếp tục với Phase 1 nhé!"*
+> *"Chào bạn, hãy áp dụng Skill `senior-mentor`, đọc kỹ file `.agents/task-v2.md` và chúng ta bắt đầu tiếp tục với Phase 1 nhé!"*
 
 ## 2. Sang số (Yêu cầu viết code)
 Bình thường AI sẽ không tự code mà chỉ gợi ý. Khi bạn đã hiểu logic, hoặc buồn ngủ, hoặc tốn quá nhiều thời gian và muốn AI làm giùm luôn:

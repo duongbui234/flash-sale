@@ -1,26 +1,29 @@
-# 🤖 Flash Sale AI Agents Framework
+# `.agents/` — AI Agent State & Workflows
 
-Chào mừng bạn đến với thư mục `.agents`! Đây không phải là nơi chứa code chạy hệ thống, mà là **Bộ Não Trí Tuệ Nhân Tạo (AI Brain)** của dự án. 
+Thư mục này chứa **state và workflow cho AI agents** (Claude Code, Cursor, Antigravity). Không phải tài liệu cho người đọc.
 
-Dự án này được thiết kế theo mô hình **AI-Pair-Programming** (Lập trình song hành cùng AI). Toàn bộ kiến trúc, tiến độ, và kỹ năng cốt lõi của một hệ thống E-commerce chịu tải cao (Flash Sale) đều được đóng gói tại đây.
+## Nội dung
 
-## 📂 Tổ chức thư mục
+| Path | Mục đích |
+|---|---|
+| `task-v2.md` | Checklist tiến độ theo phase — AI đọc đầu session qua hook `.claude/hooks/session-start-brief.sh` |
+| `implementation-v2.md` | Index hướng dẫn implementation |
+| `implementation/impl_phaseN.md` | Hướng dẫn chi tiết per-phase (phase 1 → 19) |
+| `skills/` | Custom AI skills (senior-mentor, prisma-architect, nestjs-security, api-design-principles, brainstorming) |
+| `workflows/setup-local.md` | Workflow Docker setup cho dev local |
+| `prompts.md` | Prompt templates "thần thánh" dùng khi pair-program với AI |
 
-- **`task.md`**: Bản đồ tiến độ. Xem để biết dự án đang ở công đoạn nào (đánh dấu `[x]`).
-- **`implementation.md`**: Sách giáo khoa giải thích sâu về Business Logic (Tại sao lại dùng Microservices, Tại sao dùng Redis Lock, Tại sao dùng RabbitMQ).
-- **`architecture.md` & `glossary.md`**: Tài liệu thiết kế hệ thống và từ điển thuật ngữ chuyên ngành.
-- **`skills/`**: Gói "Nhân Cách AI". Chứa các chuyên gia ảo mà bạn có thể triệu hồi để dạy bạn code.
-- **`workflows/`**: Các quy trình thực thi dòng lệnh tự động (Khởi động dự án, Chạy test, Rebuild).
+## Tài liệu cho người đọc (không ở đây)
 
-## 🚀 Cách sử dụng (Dành cho người mới)
+- **Kiến trúc hệ thống**: [`docs/architecture/architecture.md`](../docs/architecture/architecture.md)
+- **Review notes phase 0-5**: [`docs/architecture/review-notes-phase-0-5.md`](../docs/architecture/review-notes-phase-0-5.md)
+- **Knowledge docs** (auth, database, Next.js, glossary, interview prep, phase 1 notes): [`docs/knowledge/`](../docs/knowledge/)
+- **Spec & plan của superpowers workflow**: [`docs/superpowers/`](../docs/superpowers/)
 
-Khi bạn copy dự án này về và mở trên Cursor / Claude Code / hay Chatbot AI tích hợp trong IDE (Antigravity), hãy gửi cho AI câu lệnh (Prompt) đầu tiên như sau:
+## Cách dùng
 
-> *"Chào bạn, hãy áp dụng skill **`senior-mentor`**, đọc kỹ file **`.agents/task.md`** và hướng dẫn tôi tiếp tục công việc nhé!"*
+Mở session với Claude Code / Cursor và gõ:
 
-### 💡 Các câu lệnh (Prompt) thần thánh khác để học:
-1. *"Triệu hồi skill **`prisma-architect`**, phân tích lý do dự án này lại tách bảng Inventory thay vì gộp chung vào Product giúp tôi hiểu với."*
-2. *"Triệu hồi skill **`nestjs-security`**, hãy review file Controller này xem tôi có bỏ quên Guard nào không?"*
-3. *"Đọc và chạy workflow **`setup-local.md`** để khởi động Database bằng Docker cho tôi."*
+> *"Áp dụng skill **`senior-mentor`**, đọc **`.agents/task-v2.md`** và tiếp tục phase đang làm."*
 
-Hãy tận hưởng trải nghiệm có một người Thầy (Senior Engineer) kèm cặp bạn 24/7!
+Xem thêm prompt templates tại [`prompts.md`](./prompts.md).
