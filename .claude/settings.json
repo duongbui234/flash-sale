@@ -1,30 +1,7 @@
 {
-  "enabledPlugins": {
-    "superpowers@claude-plugins-official": true,
-    "frontend-design@claude-plugins-official": true
-  },
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit",
-        "hooks": [
-          { "type": "command", "command": ".claude/hooks/post-edit-format.sh" }
-        ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "matcher": "startup|resume",
-        "hooks": [
-          { "type": "command", "command": ".claude/hooks/session-start-brief.sh" }
-        ]
-      }
-    ]
-  },
   "permissions": {
     "allow": [
       "Read(//home/ddevtk/code/**)",
-
       "Bash(git log:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
@@ -33,28 +10,26 @@
       "Bash(git add:*)",
       "Bash(git rm:*)",
       "Bash(git commit -m *:*)",
-
       "Bash(npm list:*)",
       "Bash(npm install:*)",
       "Bash(npm run:*)",
       "Bash(npx tsc:*)",
       "Bash(npx eslint:*)",
       "Bash(npx prettier:*)",
-
       "Bash(npx prisma validate:*)",
       "Bash(npx prisma format:*)",
       "Bash(npx prisma generate:*)",
       "Bash(npx prisma migrate status:*)",
       "Bash(npx prisma migrate dev --create-only:*)",
-
       "Bash(docker ps:*)",
       "Bash(docker logs:*)",
       "Bash(docker exec flashsale_postgres psql:*)",
-
       "Bash(grep:*)",
       "Bash(find:*)",
       "Bash(wc:*)",
-      "Bash(ls:*)"
+      "Bash(ls:*)",
+      "Bash(kill -9 77213)",
+      "Bash(git commit -m ' *)"
     ],
     "deny": [
       "Bash(rm -rf *)",
@@ -63,5 +38,33 @@
       "Bash(docker volume rm*)",
       "Bash(docker rm flashsale_postgres*)"
     ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ".claude/hooks/post-edit-format.sh"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ".claude/hooks/session-start-brief.sh"
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": true
   }
 }
