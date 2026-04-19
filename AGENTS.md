@@ -56,10 +56,10 @@ Hệ thống e-commerce flash-sale enterprise-grade, thiết kế theo lộ trì
 
 ### 5. Trước khi bắt đầu công việc
 Luôn đọc các file sau theo thứ tự:
-1. `.agents/task.md` — Checklist tiến độ (phase nào xong, phase nào đang làm)
-2. `.agents/implementation.md` — Hướng dẫn chi tiết từng phase
-3. `.agents/architecture.md` — Kiến trúc hệ thống + data flows
-4. `.agents/interview-prep.md` — Câu hỏi phỏng vấn (reference khi giải thích WHY)
+1. `.agents/task-v2.md` — Checklist tiến độ (phase nào xong, phase nào đang làm)
+2. `.agents/implementation-v2.md` — Index + `.agents/implementation/impl_phaseN.md` cho chi tiết từng phase
+3. `docs/architecture/architecture.md` — Kiến trúc hệ thống + data flows
+4. `docs/knowledge/interview-prep.md` — Câu hỏi phỏng vấn (reference khi giải thích WHY)
 
 ### 6. Khi giải thích concept
 - Luôn nêu **WHY** trước HOW

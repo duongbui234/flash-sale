@@ -1,19 +1,19 @@
 # Flash Sale Architecture — As-Built + Gap Map
 
 Updated: 2026-04-10  
-Source references: `.agents/task.md`, current codebase (`backend/`, `frontend/`, `packages/shared-types/`)
+Source references: `.agents/task-v2.md`, current codebase (`backend/`, `frontend/`, `packages/shared-types/`)
 
 ## 1) Understanding Summary
 - Mục tiêu tài liệu: review kiến trúc hiện tại để chuẩn bị refactor phase tiếp theo.
 - Phạm vi: Level 3 (chi tiết runtime + module + guard chain + data flow chính).
-- Cách thể hiện: as-built trước, sau đó overlay gap theo `task.md`.
+- Cách thể hiện: as-built trước, sau đó overlay gap theo `task-v2.md`.
 - Trạng thái được phản ánh theo code hiện tại, không giả định phần chưa implement.
 - Tập trung các trục chính: auth/authz, product, seller application, upload, infra.
 - Có thêm NFR heatmap để ưu tiên refactor theo rủi ro kỹ thuật.
 
 ## 2) Assumptions
 - "As-built" nghĩa là chỉ những gì đang có execution path thực tế trong runtime.
-- "Gap" nghĩa là planned/chưa xong hoặc xong một phần theo `task.md`.
+- "Gap" nghĩa là planned/chưa xong hoặc xong một phần theo `task-v2.md`.
 - Đánh giá NFR theo thực trạng hiện tại, không cộng điểm cho kế hoạch tương lai.
 
 ## 3) As-Built Runtime Architecture
@@ -73,7 +73,7 @@ flowchart LR
   classDef idle fill:#f5f5f5,stroke:#999,stroke-dasharray: 5 5;
 ```
 
-## 4) Gap Overlay From `task.md`
+## 4) Gap Overlay From `task-v2.md`
 
 ```mermaid
 flowchart TB
