@@ -30,6 +30,7 @@ import { ProductModule } from './modules/product/product.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { AuthzModule } from '@modules/authz/authz.module';
 import { SellerApplicationModule } from './modules/seller-application/seller-application.module';
+import { ShopModule } from './modules/shop/shop.module';
 import { HealthModule } from './health/health.module';
 import appConfig from '@config/app.config';
 
@@ -54,6 +55,7 @@ import appConfig from '@config/app.config';
         UploadModule,
         AuditModule,
         SellerApplicationModule,
+        ShopModule,
         HealthModule,
     ],
     controllers: [],

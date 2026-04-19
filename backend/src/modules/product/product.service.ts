@@ -17,10 +17,10 @@ export class ProductService {
         let shopId: string;
 
         if (user.role === Role.SELLER) {
-            // SELLER: auto-resolve shopId từ ownership
-            const shop = await this.shopRepository.findByOwnerId(user.id);
+            // SELLER: auto-resolve shopId từ ownership — phải là shop đang Active
+            const shop = await this.shopRepository.findActiveByOwnerId(user.id);
             if (!shop) {
-                throw new ForbiddenException('Bạn chưa có cửa hàng');
+                throw new ForbiddenException('Bạn chưa có cửa hàng đang hoạt động');
             }
             shopId = shop.id;
         } else {
@@ -56,7 +56,9 @@ export class ProductService {
     }
 
     async findOne(id: string) {
-        const product = await this.productRepository.findOne(id);
+        // Public view — ẩn product khi shop không Active (cascade từ Phase 4.2).
+        // Seller muốn xem/sửa product của shop Inactive dùng update/addSku/... (findOne raw ở dưới).
+        const product = await this.productRepository.findOnePublic(id);
         if (!product) {
             throw new NotFoundException('Không tìm thấy sản phẩm');
         }
