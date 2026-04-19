@@ -56,10 +56,13 @@ Hệ thống e-commerce flash-sale enterprise-grade, thiết kế theo lộ trì
 
 ### 5. Trước khi bắt đầu công việc
 Luôn đọc các file sau theo thứ tự:
-1. `.agents/task-v2.md` — Checklist tiến độ (phase nào xong, phase nào đang làm)
-2. `.agents/implementation-v2.md` — Index + `.agents/implementation/impl_phaseN.md` cho chi tiết từng phase
-3. `docs/architecture/architecture.md` — Kiến trúc hệ thống + data flows
-4. `docs/knowledge/interview-prep.md` — Câu hỏi phỏng vấn (reference khi giải thích WHY)
+1. `.agents/progress-log.md` — **Đọc trước tiên** (2-3 entry cuối) để nắm context session trước đã làm gì. Tiết kiệm token so với re-read impl_phaseN.md.
+2. `.agents/task-v2.md` — Checklist tiến độ (phase nào xong, phase nào đang làm)
+3. `.agents/implementation/impl_phaseN.md` — Chỉ đọc khi cần chi tiết phase cụ thể; KHÔNG re-read toàn bộ
+4. `docs/architecture/architecture.md` — Kiến trúc hệ thống + data flows (khi cần context kiến trúc)
+5. `docs/knowledge/interview-prep.md` — Câu hỏi phỏng vấn (reference khi giải thích WHY)
+
+**Cuối mỗi phase**: append entry vào `.agents/progress-log.md` theo template ở cuối file (1 phase = 1 entry ~10 dòng). Dùng slash command `/log-progress` để tạo entry chuẩn.
 
 ### 6. Code exploration — Ưu tiên Serena (MCP) để tiết kiệm token
 Dự án có Serena MCP server configured (`.mcp.json`). Khi cần hiểu code:
