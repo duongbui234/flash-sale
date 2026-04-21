@@ -242,29 +242,31 @@
 - [x] Checksum dedup + reference counting
 - [x] confirmUpload() with statObject verification
 
-### 5.4 **[NEW] Category System**
+### 5.4 **[NEW] Category System** [DONE]
 > WHY: San pham phai co phan loai de filter, search, navigation
 > ADR #11: Closure Table cho category tree
 
-- [ ] **[Prisma] Category + CategoryClosure models**
+- [x] **[Prisma] Category + CategoryClosure models**
   - Category: id, name, slug, iconUrl, level, position, parentId, isActive
   - CategoryClosure: ancestorId, descendantId, depth
   - Indexes: [parentId, position], [slug]
-- [ ] **[NestJS] CategoryService**:
+- [x] **[NestJS] CategoryService**:
   - createCategory(parentId?, name, slug)
   - getCategoryTree() -> recursive tree structure
   - getCategoryWithDescendants(id) -> flat list via closure table
   - getCategoryBreadcrumb(id) -> ancestors path
-  - moveCategory(id, newParentId) -> update closure records
-  - deleteCategory(id) -> check no products attached
-- [ ] **[NestJS] CategoryController**:
+  - moveCategory(id, newParentId) -> update closure records (Bill Karwin delete+insert)
+  - deleteCategory(id) -> check no products attached + no descendants
+- [x] **[NestJS] CategoryController**:
   - POST /categories (ADMIN only)
   - GET /categories/tree (public)
   - GET /categories/:id/descendants (public)
+  - GET /categories/:id/breadcrumb (public)
   - PATCH /categories/:id (ADMIN only)
+  - PATCH /categories/:id/move (ADMIN only)
   - DELETE /categories/:id (ADMIN only)
-- [ ] **[Prisma] Them categoryId vao Product model**
-- [ ] **[NestJS] Seed categories**: Dien tu > Dien thoai > iPhone, Thoi trang > Ao > Ao thun, ...
+- [x] **[Prisma] Them categoryId vao Product model** (nullable, FK Restrict)
+- [x] **[NestJS] Seed categories**: Dien tu > Dien thoai > iPhone, Thoi trang > Ao > Ao thun, ...
 
 ### 5.5 **[NEW] Product Reviews**
 > WHY: Reviews anh huong quyet dinh mua hang. Verified purchase = trust
@@ -300,12 +302,14 @@
 - [ ] **[NestJS] Event listeners**: product.updated, inventory.changed, review.created -> rebuild
 - [ ] **[NestJS] Product listing queries** -> query ProductDetailView instead of normalized tables
 
-### 5.7 **[NEW] Cursor Pagination
+### 5.7 **[NEW] Cursor Pagination** [PARTIALLY DONE]
 > WHY: Offset pagination O(n) cho deep pages. Cursor = O(1) consistent performance
 
-- [ ] **[NestJS] CursorPaginationDto**: cursor (base64 encoded), limit, sortBy, sortOrder
-- [ ] **[NestJS] CursorPaginationHelper**: encode/decode cursor, build Prisma where clause
-- [ ] **[NestJS] Apply to**: GET /products, GET /orders, GET /reviews, GET /notifications
+- [x] **[NestJS] CursorPaginationDto**: cursor (base64url), limit (1-100)
+- [x] **[NestJS] Cursor helper**: encode/decode (id + createdAt composite cho keyset stable)
+- [x] **[NestJS] Apply to**: GET /products (keyset on createdAt DESC, id DESC)
+- [x] **[Frontend] useProductsQuery** migrated to useInfiniteQuery + "Tải thêm" button
+- [ ] **[NestJS] Apply to**: GET /orders (-> Phase 7), GET /reviews (-> Phase 5.5), GET /notifications (-> Phase 10)
 
 ---
 
