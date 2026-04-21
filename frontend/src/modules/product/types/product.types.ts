@@ -34,11 +34,6 @@ export interface Product {
     skus: ProductSku[];
 }
 
-export interface ProductListResponse {
-    data: Product[];
-    total: number;
-}
-
 export interface SkuFormData {
     frontendId: string; // ID tạm thời sinh bằng react-id (tránh lỗi key UI frontend)
     sku: string;

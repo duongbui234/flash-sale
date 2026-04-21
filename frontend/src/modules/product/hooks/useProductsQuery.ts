@@ -1,28 +1,25 @@
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { productService } from '../services/product.service';
 import type { Product } from '../types/product.types';
+import type { CursorPaginatedData } from '@flash-sale/shared-types';
 
 export const productKeys = {
     all: ['products'] as const,
     lists: () => [...productKeys.all, 'list'] as const,
-    list: (page: number, limit: number) => [...productKeys.lists(), { page, limit }] as const,
+    list: (limit: number) => [...productKeys.lists(), { limit }] as const,
     details: () => [...productKeys.all, 'detail'] as const,
     detail: (id: string) => [...productKeys.details(), id] as const,
 };
 
-interface ProductsListPayload {
-    data: Product[];
-    total: number;
-}
-
-export function useProductsQuery(page: number, limit: number = 20) {
-    return useQuery({
-        queryKey: productKeys.list(page, limit),
-        queryFn: async (): Promise<ProductsListPayload> => {
-            const res = await productService.getAll(page, limit);
+export function useProductsQuery(limit: number = 20) {
+    return useInfiniteQuery<CursorPaginatedData<Product>>({
+        queryKey: productKeys.list(limit),
+        initialPageParam: undefined as string | undefined,
+        queryFn: async ({ pageParam }) => {
+            const res = await productService.getAll({ cursor: pageParam as string | undefined, limit });
             return res.data;
         },
-        placeholderData: keepPreviousData,
+        getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     });
 }
 
