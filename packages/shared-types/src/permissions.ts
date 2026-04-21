@@ -36,6 +36,7 @@ export const PERMISSION_DEFS = {
     },
     ORDER: defineResource('order'),
     SHOP: defineResource('shop'),
+    CATEGORY: defineResource('category'),
     SELLER_APPLICATION: defineResource('seller_application'),
     UPLOAD: {
         CREATE: {

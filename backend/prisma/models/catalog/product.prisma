@@ -1,6 +1,7 @@
 model Product {
   id          String  @id @default(uuid())
   shopId      String  @map("shop_id")
+  categoryId  String? @map("category_id")
   name        String
   description String?
 
@@ -12,10 +13,12 @@ model Product {
   deletedAt DateTime? @map("deleted_at")
 
   shop       Shop               @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  category   Category?          @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   attributes ProductAttribute[]
   skus       ProductSku[]
 
   @@index([shopId])
+  @@index([categoryId])
   @@map("products")
   @@schema("catalog")
 }

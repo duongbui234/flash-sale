@@ -17,6 +17,8 @@ async function cleanup(): Promise<void> {
     await prisma.attributeValue.deleteMany();
     await prisma.productAttribute.deleteMany();
     await prisma.product.deleteMany();
+    await prisma.categoryClosure.deleteMany();
+    await prisma.category.deleteMany();
     await prisma.shop.deleteMany();
     await prisma.sellerApplication.deleteMany();
     await prisma.rolePermission.deleteMany();
