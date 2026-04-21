@@ -1,70 +1,111 @@
 {
-  "permissions": {
-    "allow": [
-      "Read(//home/ddevtk/code/**)",
-      "Bash(git log:*)",
-      "Bash(git status:*)",
-      "Bash(git diff:*)",
-      "Bash(git show:*)",
-      "Bash(git branch:*)",
-      "Bash(git add:*)",
-      "Bash(git rm:*)",
-      "Bash(git commit -m *:*)",
-      "Bash(npm list:*)",
-      "Bash(npm install:*)",
-      "Bash(npm run:*)",
-      "Bash(npx tsc:*)",
-      "Bash(npx eslint:*)",
-      "Bash(npx prettier:*)",
-      "Bash(npx prisma validate:*)",
-      "Bash(npx prisma format:*)",
-      "Bash(npx prisma generate:*)",
-      "Bash(npx prisma migrate status:*)",
-      "Bash(npx prisma migrate dev --create-only:*)",
-      "Bash(docker ps:*)",
-      "Bash(docker logs:*)",
-      "Bash(docker exec flashsale_postgres psql:*)",
-      "Bash(grep:*)",
-      "Bash(find:*)",
-      "Bash(wc:*)",
-      "Bash(ls:*)",
-      "Bash(kill -9 77213)",
-      "Bash(git commit -m ' *)"
-    ],
-    "deny": [
-      "Bash(rm -rf *)",
-      "Bash(git push --force*)",
-      "Bash(git reset --hard*)",
-      "Bash(docker volume rm*)",
-      "Bash(docker rm flashsale_postgres*)"
-    ]
-  },
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": ".claude/hooks/post-edit-format.sh"
-          }
+    "permissions": {
+        "allow": [
+            "Read(//home/ddevtk/code/**)",
+            "Bash(git log:*)",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git show:*)",
+            "Bash(git branch:*)",
+            "Bash(git add:*)",
+            "Bash(git rm:*)",
+            "Bash(git commit -m *:*)",
+            "Bash(npm list:*)",
+            "Bash(npm install:*)",
+            "Bash(npm run:*)",
+            "Bash(npx tsc:*)",
+            "Bash(npx eslint:*)",
+            "Bash(npx prettier:*)",
+            "Bash(npx prisma validate:*)",
+            "Bash(npx prisma format:*)",
+            "Bash(npx prisma generate:*)",
+            "Bash(npx prisma migrate status:*)",
+            "Bash(npx prisma migrate dev --create-only:*)",
+            "Bash(docker ps:*)",
+            "Bash(docker logs:*)",
+            "Bash(docker exec flashsale_postgres psql:*)",
+            "Bash(grep:*)",
+            "Bash(find:*)",
+            "Bash(wc:*)",
+            "Bash(ls:*)",
+            "Bash(kill -9 77213)",
+            "Bash(git commit -m ' *)",
+            "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:8000/products?limit=3 --max-time 3)"
+        ],
+        "deny": [
+            "Bash(rm -rf *)",
+            "Bash(git push --force*)",
+            "Bash(git reset --hard*)",
+            "Bash(docker volume rm*)",
+            "Bash(docker rm flashsale_postgres*)"
         ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "matcher": "startup|resume",
-        "hooks": [
-          {
-            "type": "command",
-            "command": ".claude/hooks/session-start-brief.sh"
-          }
+    },
+    "hooks": {
+        "SessionStart": [
+            {
+                "matcher": "startup|resume",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": ".claude/hooks/session-start-brief.sh"
+                    }
+                ]
+            },
+            {
+                "matcher": "",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "serena-hooks activate --client=claude-code"
+                    }
+                ]
+            }
+        ],
+        "PreToolUse": [
+            {
+                "matcher": "",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "serena-hooks remind --client=claude-code"
+                    }
+                ]
+            },
+            {
+                "matcher": "mcp__serena__.*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "serena-hooks auto-approve --client=claude-code"
+                    }
+                ]
+            }
+        ],
+        "PostToolUse": [
+            {
+                "matcher": "Edit|Write|MultiEdit",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": ".claude/hooks/post-edit-format.sh"
+                    }
+                ]
+            }
+        ],
+        "Stop": [
+            {
+                "matcher": "",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "serena-hooks cleanup --client=claude-code"
+                    }
+                ]
+            }
         ]
-      }
-    ]
-  },
-  "enabledPlugins": {
-    "superpowers@claude-plugins-official": true,
-    "frontend-design@claude-plugins-official": true
-  }
+    },
+    "enabledPlugins": {
+        "superpowers@claude-plugins-official": true,
+        "frontend-design@claude-plugins-official": true
+    }
 }
