@@ -16,6 +16,7 @@ const steps = [
     { label: '🧹 Cleanup',           script: 'prisma/seeds/cleanup.ts' },
     { label: '👤 Users',             script: 'prisma/seeds/seed-users.ts' },
     { label: '🏪 Shops',             script: 'prisma/seeds/seed-shops.ts' },
+    { label: '🗂  Categories',        script: 'prisma/seeds/seed-categories.ts' },
     { label: '📦 Products',          script: 'prisma/seeds/seed-products.ts' },
     { label: '🏷️  SKUs + Inventories', script: 'prisma/seeds/seed-skus.ts' },
     { label: '🎯 Campaigns + 🎟️ Coupons', script: 'prisma/seeds/seed-campaigns.ts' },

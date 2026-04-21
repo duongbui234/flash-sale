@@ -4,6 +4,7 @@ import { createPrisma, config, batchCreate, pickRandom } from './shared.js';
 const prisma = createPrisma();
 
 interface ShopRef { id: string; name: string; }
+interface CategoryRef { id: string; slug: string; }
 
 async function seedProducts(): Promise<void> {
     console.log('📦 Seeding Products...');
@@ -14,15 +15,30 @@ async function seedProducts(): Promise<void> {
         take: 2000,
     });
 
+    // Lấy các category LEAF (không có children) để gán cho product.
+    // Raw query: LEFT JOIN self và filter WHERE children.id IS NULL.
+    const leafCategories = await prisma.$queryRaw<CategoryRef[]>`
+        SELECT c.id, c.slug
+        FROM "catalog"."categories" c
+        LEFT JOIN "catalog"."categories" ch ON ch.parent_id = c.id
+        WHERE ch.id IS NULL AND c.is_active = true
+    `;
+
+    if (leafCategories.length === 0) {
+        console.warn('  ⚠️  Không có leaf category nào — product sẽ có categoryId=null');
+    }
+
     await batchCreate(
         'Products',
         config.products,
         (offset, size) =>
             Array.from({ length: size }, () => {
                 const shop = pickRandom(shops);
+                const category = leafCategories.length > 0 ? pickRandom(leafCategories) : null;
                 return {
                     id: crypto.randomUUID(),
                     shopId: shop.id,
+                    categoryId: category?.id ?? null,
                     name: faker.commerce.productName(),
                     description: faker.commerce.productDescription(),
                 };
