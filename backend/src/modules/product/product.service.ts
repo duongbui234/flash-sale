@@ -5,6 +5,7 @@ import { UpdateProductDto } from './dto/update-product.dto';
 import { UpdateSkuDto } from './dto/update-sku.dto';
 import { ShopRepository } from '../shop/shop.repository';
 import { Role } from 'src/shared/constants/role.constant';
+import { decodeCursor, encodeCursor } from 'src/shared/utils/cursor';
 
 @Injectable()
 export class ProductService {
@@ -53,6 +54,22 @@ export class ProductService {
 
     async findAll(page: number, limit: number) {
         return this.productRepository.findAll(page, limit);
+    }
+
+    async findAllCursor(query: { cursor?: string; limit?: number }) {
+        const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+        const cursor = query.cursor ? decodeCursor(query.cursor) : null;
+        if (query.cursor && !cursor) {
+            throw new BadRequestException('Cursor không hợp lệ');
+        }
+
+        const rows = await this.productRepository.findAllCursor(cursor, limit);
+        const hasMore = rows.length > limit;
+        const items = hasMore ? rows.slice(0, limit) : rows;
+        const tail = items[items.length - 1];
+        const nextCursor = hasMore && tail ? encodeCursor({ id: tail.id, createdAt: tail.createdAt }) : null;
+
+        return { items, nextCursor, hasMore };
     }
 
     async findOne(id: string) {

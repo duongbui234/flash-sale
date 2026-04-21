@@ -8,7 +8,6 @@ export type {
     Product,
     ProductSku,
     ProductAttribute,
-    ProductListResponse,
     ProductFormData,
     AttributeFormData,
     SkuFormData,
