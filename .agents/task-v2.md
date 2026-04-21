@@ -224,6 +224,9 @@
 ## Phase 5: Product Catalog [PARTIALLY DONE]
 
 > DEP: Phase 4
+>
+> **Status**: 5.1, 5.2, 5.3, 5.4 ✅ | 5.7 🟡 partial (mới apply /products, chờ /orders-/reviews-/notifications)
+> **Defer sau Phase 7**: 5.5 Reviews (cần Order.COMPLETED), 5.6 CQRS (phụ thuộc 5.5)
 
 ### 5.1 Product CRUD
 - [x] Product model with attributes + SKUs + inventory
@@ -268,8 +271,9 @@
 - [x] **[Prisma] Them categoryId vao Product model** (nullable, FK Restrict)
 - [x] **[NestJS] Seed categories**: Dien tu > Dien thoai > iPhone, Thoi trang > Ao > Ao thun, ...
 
-### 5.5 **[NEW] Product Reviews**
+### 5.5 **[NEW] Product Reviews** [DEFERRED → sau Phase 7]
 > WHY: Reviews anh huong quyet dinh mua hang. Verified purchase = trust
+> **BLOCKER**: createReview yêu cầu Order.status = COMPLETED để verify purchase → cần Phase 7 (Order State Machine) xong trước. Model + skeleton có thể làm sớm nhưng không test được E2E.
 
 - [ ] **[Prisma] ProductReview model**
   - id, productId, orderId, orderItemId (unique), userId
@@ -286,9 +290,10 @@
   - GET /products/:id/reviews (public)
   - PATCH /reviews/:id/reply (SELLER, own product only)
 
-### 5.6 **[NEW] CQRS Read Model**
+### 5.6 **[NEW] CQRS Read Model** [DEFERRED → sau Phase 7, làm cùng 5.5]
 > WHY: Product listing query 5+ tables JOIN. Denormalized view = 1 table, 10-100x faster
 > ADR #7: CQRS materialized table for read optimization
+> **BLOCKER**: view cần `avgRating` + `reviewCount` từ 5.5 → build bây giờ thì 2 cột luôn = 0, phải rebuild toàn bộ khi 5.5 xong → phí công. Đợi 5.5 trước.
 
 - [ ] **[Prisma] ProductDetailView model** (denormalized)
   - id (=product.id), shopId, shopName, categoryId, categoryPath
