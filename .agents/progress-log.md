@@ -5,6 +5,55 @@
 
 ---
 
+## Phase 5.4 — Category System (2026-04-19)
+
+**Status**: ✅ Done
+**Key deliverables**: Closure Table cho category tree 3 tầng (18 nodes / 40 closures), CRUD + tree/descendants/breadcrumb/move endpoints, seed 18 categories + `Product.categoryId` nullable FK Restrict
+**Critical files**:
+- `backend/prisma/models/catalog/category.prisma` (new)
+- `backend/prisma/models/catalog/product.prisma` — thêm `categoryId` + `@@index([categoryId])`
+- `backend/src/modules/category/` — service, controller, 3 DTOs (create/update/move)
+- `backend/prisma/seeds/seed-categories.ts` (new) — demo tree Điện tử/Thời trang/Gia dụng
+- `backend/prisma/seeds/seed-products.ts` — pick random LEAF category gán cho mỗi product
+- `backend/prisma/seeds/cleanup.ts` — thêm `categoryClosure.deleteMany()` trước `category.deleteMany()`
+- `packages/shared-types/src/permissions.ts` — thêm `CATEGORY: defineResource('category')`
+- Migration: `20260419145845_add_category_and_closure`
+**Architectural decisions**:
+- **Closure Table** (ADR #11): mỗi node có self-row (depth=0) để `getDescendants` / `getBreadcrumb` bao gồm chính nó
+- **Move algorithm (Bill Karwin)**: DELETE closures nối ancestors-ngoài-subtree × descendants-trong-subtree, INSERT cross product `(ancestors của parent mới) × (descendants của node) + depth_offset + 1`. Guard chặn move vào subtree con (cycle)
+- **Level recompute** sau move bằng `MAX(depth) GROUP BY descendant_id` — không cần traverse
+- **Delete guards**: 409 nếu còn products (`Product.categoryId` trỏ vào) hoặc còn descendants
+- `Product.categoryId` **nullable** để tương thích với data hiện có; FK `onDelete: Restrict` buộc xoá category sạch trước
+**Gotchas**:
+- `seed-products` chạy **trước** `seed-categories` trong lần seed đầu → products hiện tại `categoryId=null`. Lần full seed tiếp theo (`npm run seed`) sẽ có thứ tự đúng (orchestrator đã sửa)
+- Prisma 7 export `Prisma` namespace từ `src/generated/prisma/client`, **không** từ `@prisma/client`
+
+---
+
+## Phase 5.7 — Cursor Pagination (2026-04-19)
+
+**Status**: 🟡 Partial (áp dụng cho `GET /products`; orders/reviews/notifications defer tới Phase 7/5.5/10)
+**Key deliverables**: Cursor helper (base64url, composite `id + createdAt`), `CursorPaginationDto`, `ProductRepository.findAllCursor` keyset pagination, frontend `useInfiniteQuery` + nút "Tải thêm"
+**Critical files**:
+- `backend/src/shared/utils/cursor.ts` (new) — `encodeCursor` / `decodeCursor` (null-safe)
+- `backend/src/shared/dto/cursor-pagination.dto.ts` (new)
+- `backend/src/modules/product/product.repository.ts` — `findAllCursor` dùng `OR [{ createdAt: lt }, { createdAt: eq, id: lt }]`
+- `backend/src/modules/product/product.service.ts` — decode + `take: limit+1` → detect `hasMore`
+- `backend/src/modules/product/product.controller.ts` — `GET /products` đổi từ `PaginationDto` sang `CursorPaginationDto` (**breaking**)
+- `frontend/src/modules/product/services/product.service.ts` — `getAll({ cursor, limit })`
+- `frontend/src/modules/product/hooks/useProductsQuery.ts` — `useInfiniteQuery`, `queryKey: productKeys.list(limit)` (bỏ `page`)
+- `frontend/src/app/(protected)/products/page.tsx` + `(dashboard)/dashboard/products/page.tsx` — nút "Tải thêm", `data.pages.flatMap(...)`
+**Architectural decisions**:
+- **Composite cursor** `{ id, createdAt }` — phá tie khi nhiều rows cùng `createdAt` (seed data có hàng chục nghìn products share cùng timestamp → tie rất phổ biến)
+- **`take: limit+1`** để detect `hasMore` trong 1 query thay vì `count()` riêng
+- **Invalid cursor → 400** thay vì silent fallback (fail-fast)
+- Giữ `ProductRepository.findAll` cũ để backward-compat nội bộ (dashboard admin có thể dùng sau này)
+- Xoá `ProductListResponse` type FE (dead code sau migrate)
+**Gotchas**:
+- Breaking API change `GET /products`: response shape `{ data, total }` → `{ items, nextCursor, hasMore }`. FE update cùng commit, không có user prod nên OK.
+
+---
+
 ## Phase 4.2 — Shop Management (2026-04-19)
 
 **Status**: ✅ Done
