@@ -1,7 +1,7 @@
 // file: backend/prisma/models/discount.prisma
 
 model Campaign {
-  id          String   @id @default(uuid())
+  id          String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   name        String
   description String?
   startDate   DateTime @map("start_date")
@@ -18,8 +18,8 @@ model Campaign {
 }
 
 model Coupon {
-  id            String       @id @default(uuid())
-  campaignId    String       @map("campaign_id")
+  id            String       @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  campaignId    String       @map("campaign_id") @db.Uuid
   code          String       @unique // VD: FLASHSALE99, giảm giá chớp nhoáng
   type          DiscountType
   discountValue Decimal      @map("discount_value") @db.Decimal(19, 4) // Giảm bao nhiêu % hoặc bao nhiêu VND

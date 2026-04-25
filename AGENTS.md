@@ -27,7 +27,8 @@ Hệ thống e-commerce flash-sale enterprise-grade, thiết kế theo lộ trì
 
 ### 2. Ngôn ngữ
 - Giao tiếp: **Tiếng Việt**
-- Code + comments: **Tiếng Anh**
+- Code: **Tiếng Anh**
+- Comments: **Tiếng Việt**
 - Commit messages: **Conventional Commits** (feat, fix, docs, refactor, chore)
 
 ### 3. Coding Conventions

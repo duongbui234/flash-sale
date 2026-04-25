@@ -1,6 +1,6 @@
 model Shop {
-  id          String   @id @default(uuid())
-  ownerId     String   @unique @map("owner_id") // FK về User (Chủ cửa hàng) — 1 user = 1 shop
+  id          String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  ownerId     String   @unique @map("owner_id") @db.Uuid // FK về User (Chủ cửa hàng) — 1 user = 1 shop
   name        String
   description String?
   logoUrl     String?  @map("logo_url")

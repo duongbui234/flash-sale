@@ -1,5 +1,6 @@
 import { DiscountType } from '../../src/generated/prisma/client.js';
 import { faker } from '@faker-js/faker/locale/vi';
+import { v7 as uuidv7 } from 'uuid';
 import { createPrisma, config, batchCreate, pickRandom } from './shared.js';
 
 const prisma = createPrisma();
@@ -15,7 +16,7 @@ async function seedCampaigns(): Promise<void> {
 
     await prisma.campaign.create({
       data: {
-        id: crypto.randomUUID(),
+        id: uuidv7(),
         name: `Flash Sale ${faker.date.month()} #${i + 1}`,
         description: faker.lorem.sentence(),
         startDate,

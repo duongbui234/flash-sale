@@ -1,34 +1,34 @@
 model Cart {
-  id        String     @id @default(uuid())
-  userId    String?     @map("user_id") // FK tới bảng users ; null for guest carts
+  id        String     @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  userId    String?    @map("user_id") @db.Uuid // FK tới bảng users ; null for guest carts
   sessionId String?    @map("session_id") // Dùng cho khách vãng lai (khách chưa đăng nhập)
   status    CartStatus @default(ACTIVE)
-  
-  // NEW: expiry for guest carts (null = no expiry, user cart)
-  expiresAt DateTime?  @map("expires_at")
-  
-  createdAt DateTime   @default(now()) @map("created_at")
-  updatedAt DateTime   @updatedAt @map("updated_at")
 
-  user  User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // NEW: expiry for guest carts (null = no expiry, user cart)
+  expiresAt DateTime? @map("expires_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user  User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
   items CartItem[] // Ảo cho Code TypeScript Eager Loading
 
   @@index([userId, status])
-  @@index([sessionId, status])                 // NEW: lookup guest cart by session
-  @@index([status, expiresAt])                 // NEW: cron scan for expired carts
+  @@index([sessionId, status]) // NEW: lookup guest cart by session
+  @@index([status, expiresAt]) // NEW: cron scan for expired carts
   @@map("carts")
   @@schema("trading")
 }
 
 model CartItem {
-  id     String @id @default(uuid())
-  cartId String @map("cart_id")
+  id     String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  cartId String @map("cart_id") @db.Uuid
 
   // Thông tin về Nhà Bán Hàng (Multi-vendor)
-  shopId   String  @map("shop_id") // Soft-link tới bảng Cửa hàng
+  shopId   String  @map("shop_id") @db.Uuid // Soft-link tới bảng Cửa hàng
   shopName String? @map("shop_name") // Tên cửa hàng để cache hiển thị cho nhanh
 
-  skuId   String @map("sku_id")
+  skuId   String @map("sku_id") @db.Uuid
   skuInfo Json?  @map("sku_info")
 
   // Bổ sung những field thiết thực cho hiển thị Giỏ hàng
@@ -39,9 +39,8 @@ model CartItem {
 
   // Trạng thái được chọn (checkbox) trong giỏ hàng để chuẩn bị đem đi checkout
   isSelected Boolean @default(true) @map("is_selected")
-  
   // Optimistic concurrency control
-  version Int @default(0)
+  version    Int     @default(0)
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

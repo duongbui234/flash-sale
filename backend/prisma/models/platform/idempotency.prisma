@@ -1,0 +1,51 @@
+// ============================================================================
+// Idempotency-Key — bám sát Stripe spec.
+// Client gửi header `Idempotency-Key: <uuid>`. Server lưu key + fingerprint
+// request body + response cache trong 24h. Request trùng → trả cached response.
+// Cùng key + body khác → 422 idempotency_key_reuse (chống bug client).
+//
+// Tham khảo: https://docs.stripe.com/api/idempotent_requests
+//            https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/
+// ============================================================================
+
+model IdempotencyKey {
+  key      String // UUID/ULID do client tự sinh — giữ String vì client format không kiểm soát được
+  userId   String @map("user_id") @db.Uuid // scope: per-user (cần auth)
+  endpoint String // scope: per-endpoint ("POST /orders/:id/cancel")
+  method   String @default("POST")
+
+  // SHA-256 của request body sau canonicalize — chống bug client tái dùng cùng
+  // key nhưng gửi payload khác (nếu không check, sẽ replay sai response).
+  // Lưu dạng bytea cho fixed 32-byte length.
+  requestHash Bytes @map("request_hash")
+
+  status IdempotencyStatus @default(IN_PROGRESS)
+
+  // Response cache — replay nguyên văn khi request trùng đến
+  statusCode   Int?  @map("status_code")
+  responseBody Json? @map("response_body")
+
+  // Soft lock fence — request concurrent cùng key bị reject 409 trong khi
+  // request đầu đang xử lý. Lock expire sau 30s (chịu clock skew).
+  lockedAt DateTime? @map("locked_at")
+
+  completedAt DateTime? @map("completed_at")
+
+  // TTL 24h theo Stripe spec. Cron cleanup mỗi giờ xoá row hết hạn.
+  expiresAt DateTime @map("expires_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@id([userId, endpoint, key]) // composite PK = scope identity
+  @@index([expiresAt]) // cron cleanup
+  @@index([status, lockedAt]) // detect stale lock
+  @@map("idempotency_keys")
+  @@schema("platform")
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS // request đang xử lý
+  COMPLETED // response cached, sẵn sàng replay
+
+  @@schema("platform")
+}

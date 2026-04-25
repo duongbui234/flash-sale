@@ -1,12 +1,12 @@
 model Order {
-  id          String @id @default(uuid())
+  id          String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   orderNumber String @unique @map("order_number") // Mã đơn hàng để hiển thị cho khách
 
   // ĐÂY CHÍNH LÀ NÚT THẮT CỦA SHOPEE
-  groupId String? @map("group_id") // ID dùng để gom 3,4 Order vào 1 lượt thanh toán chung
+  groupId String? @map("group_id") @db.Uuid // ID dùng để gom 3,4 Order vào 1 lượt thanh toán chung
 
-  userId   String? @map("user_id") // Nullable để giữ order khi xóa user (SetNull)
-  shopId   String  @map("shop_id") // Mỗi Đơn hàng chỉ thuộc về đúng 1 Cửa hàng
+  userId   String? @map("user_id") @db.Uuid // Nullable để giữ order khi xóa user (SetNull)
+  shopId   String  @map("shop_id") @db.Uuid // Mỗi Đơn hàng chỉ thuộc về đúng 1 Cửa hàng
   shopName String  @map("shop_name") // Tên Cửa hàng lúc khách đặt mua
 
   // Tính toán Tài chính — Money Policy: Integer cents, Decimal(19,4) in DB
@@ -20,8 +20,11 @@ model Order {
   shippingAddress Json @map("shipping_address")
 
   status         OrderStatus @default(PENDING)
-  appliedCoupon  String?     @map("applied_coupon")
-  idempotencyKey String?     @unique @map("idempotency_key")
+  appliedCoupon  String?     @map("applied_coupon") // soft-link tới Coupon.code (string slug, không phải UUID)
+  idempotencyKey String?     @unique @map("idempotency_key") // client-supplied UUID/ULID, không phải PK của bảng → giữ String
+
+  // Optimistic concurrency control cho state machine transition (Phase 7)
+  version Int @default(0)
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -29,6 +32,9 @@ model Order {
   user  User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
   shop  Shop        @relation(fields: [shopId], references: [id], onDelete: Restrict)
   items OrderItem[]
+
+  // Relation tới history (Phase 7 — timeline)
+  statusHistories OrderStatusHistory[]
 
   @@index([userId, createdAt])
   @@index([shopId]) // Cực quan trọng để làm cái "Kênh Người Bán" (Danh sách đơn của Cửa hàng X)
@@ -38,9 +44,9 @@ model Order {
 }
 
 model OrderItem {
-  id         String  @id @default(uuid())
-  orderId    String  @map("order_id")
-  skuId      String  @map("sku_id")
+  id         String  @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  orderId    String  @map("order_id") @db.Uuid
+  skuId      String  @map("sku_id") @db.Uuid
   skuInfo    Json?   @map("sku_info")
   productImg String? @map("product_img")
   price      Decimal @db.Decimal(19, 4)
@@ -50,6 +56,23 @@ model OrderItem {
 
   @@index([orderId])
   @@map("order_items")
+  @@schema("trading")
+}
+
+model OrderStatusHistory {
+  id         String      @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  orderId    String      @map("order_id") @db.Uuid
+  fromStatus OrderStatus @map("from_status")
+  toStatus   OrderStatus @map("to_status")
+  reason     String?
+  changedBy  String      @map("changed_by") // userId UUID hoặc literal "SYSTEM" — String để mix
+  metadata   Json?
+  createdAt  DateTime    @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_status_histories")
   @@schema("trading")
 }
 

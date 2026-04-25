@@ -1,4 +1,5 @@
 import { faker } from '@faker-js/faker/locale/vi';
+import { v7 as uuidv7 } from 'uuid';
 import { createPrisma, config, batchCreate, pickRandom } from './shared.js';
 
 const prisma = createPrisma();
@@ -36,7 +37,7 @@ async function seedProducts(): Promise<void> {
                 const shop = pickRandom(shops);
                 const category = leafCategories.length > 0 ? pickRandom(leafCategories) : null;
                 return {
-                    id: crypto.randomUUID(),
+                    id: uuidv7(),
                     shopId: shop.id,
                     categoryId: category?.id ?? null,
                     name: faker.commerce.productName(),

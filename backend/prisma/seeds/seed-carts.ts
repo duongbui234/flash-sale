@@ -1,4 +1,5 @@
 import { CartStatus } from '../../src/generated/prisma/client.js';
+import { v7 as uuidv7 } from 'uuid';
 import { createPrisma, config, batchCreate, pickRandom, sampleIds } from './shared.js';
 
 const prisma = createPrisma();
@@ -16,7 +17,7 @@ async function seedCarts(): Promise<void> {
         activeCount,
         (offset, size) =>
             Array.from({ length: size }, (_, i) => ({
-                id: crypto.randomUUID(),
+                id: uuidv7(),
                 userId: userIds[offset + i]!,
                 status: CartStatus.ACTIVE,
             })),
@@ -35,7 +36,7 @@ async function seedCarts(): Promise<void> {
             remaining,
             (_offset, size) =>
                 Array.from({ length: size }, () => ({
-                    id: crypto.randomUUID(),
+                    id: uuidv7(),
                     userId: pickRandom(userIds),
                     status: pickRandom(historyStatuses),
                 })),

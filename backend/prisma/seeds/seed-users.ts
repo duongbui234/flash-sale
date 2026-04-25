@@ -1,6 +1,7 @@
 import { Role } from '../../src/generated/prisma/client.js';
 import { faker } from '@faker-js/faker/locale/vi';
 import bcrypt from 'bcrypt';
+import { v7 as uuidv7 } from 'uuid';
 import { createPrisma, config, batchCreate } from './shared.js';
 
 const prisma = createPrisma();
@@ -12,7 +13,7 @@ async function seedUsers(): Promise<void> {
   // 1 Admin cố định
   await prisma.user.create({
     data: {
-      id: crypto.randomUUID(),
+      id: uuidv7(),
       email: 'admin@flashsale.com',
       password: hashedPw,
       name: 'Super Admin',
@@ -28,7 +29,7 @@ async function seedUsers(): Promise<void> {
     config.users - 1,
     (offset, size) =>
       Array.from({ length: size }, (_, i) => ({
-        id: crypto.randomUUID(),
+        id: uuidv7(),
         email: `user_${(offset + i + 1).toString().padStart(6, '0')}@flashsale.com`,
         password: hashedPw,
         name: faker.person.fullName(),

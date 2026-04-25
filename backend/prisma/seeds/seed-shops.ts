@@ -1,4 +1,5 @@
 import { faker } from '@faker-js/faker/locale/vi';
+import { v7 as uuidv7 } from 'uuid';
 import { createPrisma, config, batchCreate, sampleIds } from './shared.js';
 
 const prisma = createPrisma();
@@ -20,7 +21,7 @@ async function seedShops(): Promise<void> {
         config.shops,
         (offset, size) =>
             Array.from({ length: size }, (_, i) => ({
-                id: crypto.randomUUID(),
+                id: uuidv7(),
                 ownerId: userIds[offset + i]!, // 1-1 mapping — không có owner trùng
                 name: `${faker.company.name()} Store`,
                 description: faker.company.catchPhrase(),

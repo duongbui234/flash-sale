@@ -1,7 +1,7 @@
 model Product {
-  id          String  @id @default(uuid())
-  shopId      String  @map("shop_id")
-  categoryId  String? @map("category_id")
+  id          String  @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  shopId      String  @map("shop_id") @db.Uuid
+  categoryId  String? @map("category_id") @db.Uuid
   name        String
   description String?
 
@@ -25,8 +25,8 @@ model Product {
 
 // Định nghĩa loại thuộc tính: "Màu sắc", "Size", "Dung lượng"
 model ProductAttribute {
-  id        String @id @default(uuid())
-  productId String @map("product_id")
+  id        String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  productId String @map("product_id") @db.Uuid
   name      String // "Màu sắc", "Size"
   position  Int    @default(0) // Thứ tự hiển thị
 
@@ -40,8 +40,8 @@ model ProductAttribute {
 
 // Giá trị cụ thể: "Đỏ", "XL", "128GB"
 model AttributeValue {
-  id          String @id @default(uuid())
-  attributeId String @map("attribute_id")
+  id          String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  attributeId String @map("attribute_id") @db.Uuid
   value       String // "Đỏ", "XL", "128GB"
   position    Int    @default(0)
 
@@ -54,8 +54,8 @@ model AttributeValue {
 
 // Biến thể cụ thể = 1 món hàng bán được
 model ProductSku {
-  id            String  @id @default(uuid())
-  productId     String  @map("product_id")
+  id            String  @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  productId     String  @map("product_id") @db.Uuid
   sku           String  @unique // "IP15-RED-128"
   price         Decimal @db.Decimal(19, 4) // Giá bán
   originalPrice Decimal @map("original_price") @db.Decimal(19, 4) // Giá gốc (gạch)

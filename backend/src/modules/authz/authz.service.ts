@@ -114,7 +114,7 @@ export class AuthzService implements OnModuleInit {
     private async syncAllRolePermissions(): Promise<void> {
         // Build a lookup: permission key → permission ID
         const allDbPerms = await this.prisma.permission.findMany();
-        const keyToId = new Map(allDbPerms.map((p: { key: string; id: string }) => [p.key, p.id]));
+        const keyToId = new Map(allDbPerms.map((p: { key: string; id: number }) => [p.key, p.id]));
 
         let totalInserted = 0;
 
@@ -131,12 +131,12 @@ export class AuthzService implements OnModuleInit {
             const currentDbEntries = await this.prisma.rolePermission.findMany({
                 where: { role: role as Role },
             });
-            const currentPermIds = new Set(currentDbEntries.map((rp: { permissionId: string }) => rp.permissionId));
+            const currentPermIds = new Set(currentDbEntries.map((rp: { permissionId: number }) => rp.permissionId));
 
             // Diff: find missing
             const toInsert = desiredKeys
                 .map((key) => keyToId.get(key))
-                .filter((id): id is string => id !== undefined && !currentPermIds.has(id));
+                .filter((id): id is number => id !== undefined && !currentPermIds.has(id));
 
             if (toInsert.length > 0) {
                 await this.prisma.rolePermission.createMany({
