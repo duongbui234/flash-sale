@@ -1,15 +1,21 @@
 model Cart {
   id        String     @id @default(uuid())
-  userId    String     @map("user_id") // FK tới bảng users
+  userId    String?     @map("user_id") // FK tới bảng users ; null for guest carts
   sessionId String?    @map("session_id") // Dùng cho khách vãng lai (khách chưa đăng nhập)
   status    CartStatus @default(ACTIVE)
+  
+  // NEW: expiry for guest carts (null = no expiry, user cart)
+  expiresAt DateTime?  @map("expires_at")
+  
   createdAt DateTime   @default(now()) @map("created_at")
   updatedAt DateTime   @updatedAt @map("updated_at")
 
-  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user  User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
   items CartItem[] // Ảo cho Code TypeScript Eager Loading
 
   @@index([userId, status])
+  @@index([sessionId, status])                 // NEW: lookup guest cart by session
+  @@index([status, expiresAt])                 // NEW: cron scan for expired carts
   @@map("carts")
   @@schema("trading")
 }
@@ -33,6 +39,9 @@ model CartItem {
 
   // Trạng thái được chọn (checkbox) trong giỏ hàng để chuẩn bị đem đi checkout
   isSelected Boolean @default(true) @map("is_selected")
+  
+  // Optimistic concurrency control
+  version Int @default(0)
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -41,6 +50,7 @@ model CartItem {
 
   @@index([cartId]) // Bắt buộc khi dùng Soft-link
   @@index([shopId]) // Rất quan trọng để query gom nhóm giỏ hàng theo Shop
+  @@index([cartId, skuId]) // NEW: fast lookup "đã có SKU này trong cart chưa?"
   @@map("cart_items")
   @@schema("trading")
 }

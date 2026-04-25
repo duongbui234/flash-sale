@@ -35,6 +35,7 @@ export const PERMISSION_DEFS = {
         },
     },
     ORDER: defineResource('order'),
+    CART: defineResource('cart'),
     SHOP: defineResource('shop'),
     CATEGORY: defineResource('category'),
     SELLER_APPLICATION: defineResource('seller_application'),
@@ -83,7 +84,15 @@ export const ROLE_PERMISSIONS = {
         PERMISSIONS.SHOP.UPDATE,
         PERMISSIONS.UPLOAD.CREATE,
     ] as const,
-    USER: [PERMISSIONS.PRODUCT.READ, PERMISSIONS.ORDER.READ, PERMISSIONS.ORDER.CREATE] as const,
+    USER: [
+        PERMISSIONS.PRODUCT.READ,
+        PERMISSIONS.CART.READ,
+        PERMISSIONS.CART.CREATE,
+        PERMISSIONS.CART.UPDATE,
+        PERMISSIONS.CART.DELETE,
+        PERMISSIONS.ORDER.READ,
+        PERMISSIONS.ORDER.CREATE,
+    ] as const,
 };
 
 // ── Role Hierarchy ─────────────────────────────────────────
@@ -105,4 +114,5 @@ export type AppPermission = CollectKeys<typeof PERMISSIONS>;
 // → 'product:read' | 'product:create' | 'product:update' | 'product:delete'
 //   | 'product:manage-sub' | 'order:read' | 'order:create' | 'order:update'
 //   | 'order:delete' | 'shop:read' | ... | 'upload:create'
+
 
