@@ -318,43 +318,47 @@
 
 ---
 
-## Phase 6: Cart & Checkout [NOT STARTED]
+## Phase 6: Cart & Checkout [PARTIALLY DONE]
 
 > DEP: Phase 5
 > WHY: Core commerce flow. Schema da co (Cart, CartItem) nhung chua co service/controller
+> SCOPE 2026-04-25: làm 6.1 + 6.2 + 6.4 basic; 6.3 deferred; Payment + OutboxEvent defer sang Phase 7/8.
 
-### 6.1 Cart Service
-- [ ] **[NestJS] CartService**:
+### 6.1 Cart Service [DONE]
+- [x] **[NestJS] CartService**:
   - getOrCreateCart(userId) -> find active cart or create new
   - addItem(userId, skuId, quantity)
     - Validate: SKU exists, active, in-stock
-    - If item exists: update quantity
+    - If item exists: update quantity (optimistic lock qua `version`)
     - Snapshot: skuInfo, price, shopId, shopName, productImg at add time
-  - updateItemQuantity(userId, itemId, quantity)
-    - Re-validate stock availability
+  - updateItemQuantity(userId, itemId, quantity, expectedVersion)
+    - Re-validate stock availability + optimistic lock
   - removeItem(userId, itemId)
-  - toggleItemSelection(userId, itemId, isSelected)
+  - toggleItemSelection(userId, itemId, isSelected, expectedVersion)
   - getCartSummary(userId) -> items grouped by shop, totals
-  - clearCart(userId) -> remove all items or mark CONVERTED
-- [ ] **[NestJS] CartController**:
+  - clearCart(userId) -> remove all items, giữ cart ACTIVE
+- [x] **[NestJS] CartController**:
   - GET /cart (get current cart with items)
   - POST /cart/items (add item)
   - PATCH /cart/items/:id (update quantity)
   - DELETE /cart/items/:id (remove item)
   - PATCH /cart/items/:id/select (toggle selection)
+  - DELETE /cart (clear all — bonus, ngoài spec)
 
-### 6.2 Cart Validation (before checkout)
-- [ ] **[NestJS] CartValidationService**:
-  - validateCart(userId) -> check all selected items:
+### 6.2 Cart Validation (before checkout) [DONE]
+- [x] **[NestJS] CartValidationService**:
+  - validateCart(userId) -> check all selected items qua batch query:
     - SKU still exists and active
     - Product not deleted
     - Shop still active
-    - Price hasn't changed (warn user if changed)
-    - Stock available (quantity <= available stock)
-  - Return: { valid: boolean, changes: PriceChange[], unavailable: SkuId[] }
+    - Price hasn't changed (severity WARNING — không block)
+    - Stock available (severity BLOCKING)
+  - Return: { ok, blocking[], warnings[], latestPrices } với 7 issue kinds
+- [x] **[NestJS] GET /cart/validation** endpoint cho FE preview trước checkout
 
-### 6.3 Guest Cart Merge
+### 6.3 Guest Cart Merge [DEFERRED → sau Phase 8 Payment]
 > WHY: Guest add to cart -> login -> merge. Khong merge = mat conversion
+> Schema đã có infrastructure (Cart.userId nullable, sessionId index, expiresAt TTL) — chỉ thiếu CartMergeService logic.
 
 - [ ] **[NestJS] CartMergeService**:
   - mergeGuestCart(sessionId, userId)
@@ -364,27 +368,31 @@
     - Delete guest cart
   - Trigger: on login, if request has sessionId cookie
 
-### 6.4 Checkout Flow
+### 6.4 Checkout Flow [PARTIALLY DONE]
 > WHY: Cart -> split by shop -> create N orders + 1 payment
 
-- [ ] **[NestJS] CheckoutService**:
-  - checkout(userId, addressId, couponCode?)
-    1. Validate cart (CartValidationService)
-    2. Apply coupon if provided (CouponService.validate + apply)
-    3. Group selected items by shopId
-    4. Generate groupId (UUID) for batch payment
-    5. Calculate per-shop: subTotal, shippingFee, discount, totalPrice
-    6. $transaction([
-         INSERT Order x N (1 per shop, same groupId),
-         INSERT OrderItems x N,
-         INSERT Payment (groupId, total amount, status: PENDING, expiredAt: +15min),
-         INSERT OutboxEvent (order.placed x N),
-         UPDATE Cart status = CHECKOUT
-       ])
-    7. Return { orders[], payment: { id, amount, redirectUrl? } }
-- [ ] **[NestJS] CheckoutController**:
-  - POST /checkout { addressId, couponCode? }
-- [ ] **[NestJS] Address validation**: recipientName, phone, provinceCode, districtCode, wardCode required
+- [x] **[NestJS] CheckoutService** (basic, skip Payment + OutboxEvent):
+  - checkout(userId, dto, idempotencyKey từ header)
+    1. ✅ Idempotency check (findExistingByIdempotencyKey, replay cached result)
+    2. ✅ Validate cart (CartValidationService)
+    3. ❌ Apply coupon — DEFERRED (chỉ nhận `couponCode` làm metadata, chưa apply discount)
+    4. ✅ Group selected items by shopId
+    5. ✅ Generate groupId (UUID) for batch payment
+    6. ✅ Calculate per-shop: subTotal + shippingFee (hardcode 30k) + discount=0 → totalPrice
+    7. $transaction:
+       - ✅ Reserve inventory atomic (raw SQL UPDATE WHERE total >= reserved+qty)
+       - ✅ INSERT Order × N (1 per shop, same groupId, idempotencyKey suffix `_{shopId}`)
+       - ✅ INSERT OrderItems × N (createMany nested)
+       - ❌ INSERT Payment — DEFERRED → Phase 8
+       - ❌ INSERT OutboxEvent — DEFERRED → Phase 7.4
+       - ✅ DELETE selected CartItems (giữ cart ACTIVE thay vì mark CHECKOUT — phần trạng thái chờ Phase 8 enable)
+    8. ✅ Return { groupId, orders[], totalAmount } (chưa có payment object — Phase 8)
+- [x] **[NestJS] CheckoutController**:
+  - POST /checkout với header `Idempotency-Key` (required, max 255 chars) + body { shippingAddress, couponCode? }
+- [x] **[NestJS] Address validation**: ShippingAddressDto enforce recipientName, recipientPhone (regex VN), provinceCode, districtCode, wardCode, addressLine required + note optional
+- [x] **[Schema] Order.shippingAddress** — JSONB snapshot (migration 20260425014458_order_shipping_address)
+- [x] **[Schema] Cart optimistic lock + TTL** (migration 20260422160807_cart_optimistic_lock_and_ttl): CartItem.version, Cart.expiresAt + index, Cart.userId nullable
+- [x] **[Permissions]** thêm CART resource (cart:read/create/update/delete) cho USER role
 
 ---
 
