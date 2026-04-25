@@ -32,8 +32,10 @@ import { AuthzModule } from '@modules/authz/authz.module';
 import { SellerApplicationModule } from './modules/seller-application/seller-application.module';
 import { ShopModule } from './modules/shop/shop.module';
 import { CategoryModule } from './modules/category/category.module';
+import { CartModule } from './modules/cart/cart.module';
 import { HealthModule } from './health/health.module';
 import appConfig from '@config/app.config';
+import { CheckoutModule } from '@modules/checkout/checkout.module';
 
 @Module({
     imports: [
@@ -58,6 +60,8 @@ import appConfig from '@config/app.config';
         SellerApplicationModule,
         ShopModule,
         CategoryModule,
+        CartModule,
+        CheckoutModule,
         HealthModule,
     ],
     controllers: [],

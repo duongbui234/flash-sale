@@ -16,6 +16,9 @@ model Order {
   totalPrice   Decimal @map("total_price") @db.Decimal(19, 4)
   currencyCode String  @default("VND") @map("currency_code")
 
+  // SNAPSHOT thông tin giao hàng tại thời điểm checkout — KHÔNG FK vì user có thể sửa địa chỉ default
+  shippingAddress Json @map("shipping_address")
+
   status         OrderStatus @default(PENDING)
   appliedCoupon  String?     @map("applied_coupon")
   idempotencyKey String?     @unique @map("idempotency_key")
