@@ -5,6 +5,31 @@
 
 ---
 
+## Phase 6 — Cart & Checkout (2026-04-25)
+
+**Status**: 🟡 Partial — done 6.1 + 6.2 + 6.4 basic; skip 6.3 (Guest Cart Merge), defer Payment + Outbox sang Phase 7/8
+**Key deliverables**: Cart CRUD với optimistic locking (version field) + snapshot price/skuInfo/shopName, batch CartValidationService với severity BLOCKING/WARNING, multi-shop CheckoutService split 1 cart → N Orders cùng `groupId`, atomic stock reserve qua raw SQL, client-driven idempotency với per-shop key suffix
+**Critical files**:
+- `backend/src/modules/cart/cart.service.ts` — addItem/update/remove/toggle/clear, optimistic lock qua updateMany WHERE version
+- `backend/src/modules/cart/cart-validation.service.ts` — batch query, 6 issue kinds, latestPrices map cho FE refresh
+- `backend/src/modules/checkout/checkout.service.ts` — 8-step flow: validate → group by shop → tx (raw SQL reserve + create N orders + delete cart items)
+- `backend/prisma/models/trading/order.prisma` — thêm `shippingAddress Json` (JSONB snapshot)
+- `backend/prisma/models/trading/cart.prisma` — `version Int` optimistic lock + `expiresAt` TTL cho guest cart
+- 2 migrations: `20260422160807_cart_optimistic_lock_and_ttl`, `20260425014458_order_shipping_address`
+**Architectural decisions**:
+- **Snapshot vs FK** cho immutable contract: Order.shippingAddress + OrderItem.skuInfo/price snapshot tại checkout — user sửa địa chỉ default không ảnh hưởng đơn cũ
+- **Optimistic locking** trên CartItem.version: FE gửi `expectedVersion` từ GET cart, BE check qua `updateMany WHERE id AND version`, mismatch → 409. Tránh pessimistic lock nặng + race 2-tab
+- **Atomic stock reserve raw SQL**: `UPDATE inventories SET reserved_stock += qty WHERE sku_id AND total_stock >= reserved_stock + qty` — Prisma updateMany không compare 2 cột, raw SQL leverage Postgres row-level lock implicit
+- **Per-shop idempotency key suffix**: `${headerKey}_${shopId}` vì Order.idempotencyKey @unique, multi-shop checkout cần N keys; retry replay qua `findExistingByIdempotencyKey(startsWith ${key}_)`
+- **Multi-shop split** Shopee model: 1 cart N shops → N Orders cùng `groupId`, mỗi Order là contract per shop
+**Gotchas**:
+- Prisma `String` field maps Postgres TEXT, không phải UUID native → raw SQL bind không cần `::uuid` cast (lỗi `operator does not exist: uuid = text` nếu cast nhầm)
+- 150k seed orders chặn migration `NOT NULL` → fix bằng 2-step trong cùng SQL: `ADD COLUMN ... DEFAULT '{}'::jsonb` (backfill) rồi `DROP DEFAULT` (schema sạch, app layer enforce)
+- `prisma migrate dev` báo "already in sync" thì KHÔNG trigger generate → cần `prisma generate` riêng nếu đổi schema mà migration đã apply trước
+**Commit**: `1b4c3e2 feat(phase6): cart + checkout (6.1, 6.2, 6.4)`
+
+---
+
 ## Phase 5.4 — Category System (2026-04-19)
 
 **Status**: ✅ Done
