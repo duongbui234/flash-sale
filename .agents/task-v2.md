@@ -516,6 +516,40 @@
   - UPDATE Payment status = FAILED
   - Trigger order cancellation cascade
 
+### 8.6 **[NEW] Frontend — Cart + Checkout + Payment UI** [NOT STARTED]
+> DEP: Phase 6 backend ✅, Phase 7 Order Saga, Phase 8 Payment
+> WHY: Build full-stack commerce flow 1 lần sau khi backend stable. Tránh refactor FE 2 lần (lần 1 cho cart, lần 2 khi Payment ra).
+> SCOPE: tất cả page user-facing để hoàn tất flow "Browse → Cart → Checkout → Payment → Success/Fail".
+
+- [ ] **[Frontend] Cart Page** (`/cart`):
+  - useCartQuery (React Query) — fetch GET /cart, group by shop hiển thị
+  - Optimistic update cho PATCH quantity / toggle select / remove
+  - Hiển thị `selectedSubtotal` realtime, button "Tiến hành đặt hàng" disable nếu 0 selected
+  - Handle 409 VERSION_CONFLICT → reload cart + toast "Cart đã thay đổi từ tab khác"
+- [ ] **[Frontend] Checkout Page** (`/checkout`):
+  - Form shippingAddress validate qua Zod (mirror backend ShippingAddressDto)
+  - Cascading dropdown: Province → District → Ward (cần API địa phương VN)
+  - Pre-validate qua GET /cart/validation trước khi submit → show modal cho price changes
+  - Generate Idempotency-Key (UUID v4) phía client → gửi qua header
+  - Submit POST /checkout → redirect sang Payment page với groupId
+- [ ] **[Frontend] Payment Page** (`/payment/:groupId`):
+  - Hiển thị danh sách orders của groupId + totalAmount
+  - Chọn payment method (VNPay/MoMo/COD), submit → redirect provider
+  - Countdown 15p (sync với Phase 8.5 Payment Timeout)
+- [ ] **[Frontend] Payment Callback** (`/payment/return`):
+  - Parse return params từ provider, verify signature qua BE
+  - Route sang Success hoặc Fail page tùy status
+- [ ] **[Frontend] Success Page** (`/order-success/:groupId`):
+  - Hiển thị orders + tracking info
+  - Poll order status hoặc subscribe WebSocket (Phase 10) cho real-time
+- [ ] **[Frontend] Fail Page** (`/order-fail/:groupId`):
+  - Show lý do fail
+  - "Thử lại" button với cùng Idempotency-Key (replay) hoặc generate key mới
+- [ ] **[Frontend] Error Handling** common:
+  - 422 cart validation fail → highlight blocking items đỏ ở /cart
+  - 409 OUT_OF_STOCK at reserve → toast + remove item khỏi cart
+  - Network retry với cùng Idempotency-Key (idempotent replay)
+
 ---
 
 ## Phase 9: Flash Sale [NOT STARTED]
