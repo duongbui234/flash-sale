@@ -1,0 +1,53 @@
+// ============================================================================
+// Inventory Ledger — bảng AUDIT APPEND-ONLY mọi thay đổi tồn kho.
+// Bắt buộc cho hệ thống e-commerce dính tiền (đối soát tài chính, điều tra
+// oversell, dispute với supplier, tuân thủ kiểm toán).
+//
+// `inventories.reservedStock` / `totalStock` hiện tại chỉ là PROJECTION —
+// có thể replay SUM(delta) từ ledger này để verify projection khớp thực tế.
+//
+// Schema enforce append-only qua `REVOKE UPDATE, DELETE ON inventory_ledger`
+// trong migration (defense-in-depth — không tin tưởng app code).
+//
+// ID dùng BigInt autoincrement: bảng phình tuyến tính theo thời gian (10M+
+// row/năm), internal-only (không expose API), append-only time-series →
+// BigInt sequential giúp index efficient (no page split) + tiết kiệm 50%
+// storage so UUID (8 byte vs 16 byte).
+//
+// Tham khảo: https://martinfowler.com/eaaDev/EventSourcing.html
+// ============================================================================
+
+model InventoryLedger {
+  id          BigInt  @id @default(autoincrement())
+  skuId       String  @map("sku_id") @db.Uuid
+  warehouseId String? @map("warehouse_id") @db.Uuid // nullable: reserve cho multi-warehouse tương lai (Phase 14+)
+
+  changeType   LedgerChangeType @map("change_type")
+  delta        Int // signed: -qty cho RESERVE/COMMIT, +qty cho RELEASE/RESTOCK
+  balanceAfter Int              @map("balance_after") // available_stock = total - reserved SAU op này
+
+  orderId String? @map("order_id") @db.Uuid // null cho RESTOCK / ADJUST (không có order context)
+  actorId String  @map("actor_id") // userId UUID hoặc literal "SYSTEM" — nên giữ String (mixed values)
+  reason  String?
+
+  // Idempotency: hash(orderId + skuId + changeType) — INSERT fail nếu trùng.
+  // Cho phép retry consumer handler an toàn (RabbitMQ at-least-once).
+  idempotencyKey String @unique @map("idempotency_key")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([skuId, createdAt]) // replay time-series theo SKU
+  @@index([orderId]) // forensics theo order
+  @@map("inventory_ledger")
+  @@schema("catalog")
+}
+
+enum LedgerChangeType {
+  RESERVE // checkout: hold stock cho order PENDING
+  RELEASE // huỷ/hết hạn order: trả lại stock
+  COMMIT // order completed: chuyển reserved → sold
+  ADJUST // chỉnh tay từ seller (kiểm kê)
+  RESTOCK // supplier nhập thêm / khách trả hàng
+
+  @@schema("catalog")
+}

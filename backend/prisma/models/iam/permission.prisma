@@ -1,5 +1,9 @@
+// Permission là lookup table cố định (~50 row, ít thay đổi). Dùng INT autoincrement
+// thay vì UUID v7: tiết kiệm 75% storage index, JOIN nhanh hơn (4 byte inline trong
+// Postgres execution plan). Permission không bao giờ expose ID public, chỉ expose
+// `key` semantic (vd "product:create") nên không leak sequential ID.
 model Permission {
-  id          String   @id @default(uuid())
+  id          Int      @id @default(autoincrement())
   key         String   @unique // 'product:create', 'order:read'
   description String?
   createdAt   DateTime @default(now()) @map("created_at")
@@ -10,10 +14,13 @@ model Permission {
   @@schema("iam")
 }
 
+// Junction table giữa Role enum và Permission table. Dùng INT autoincrement vì là
+// internal table, không expose API. Composite unique constraint trên (role, permissionId)
+// giúp app idempotent khi seed.
 model RolePermission {
-  id           String   @id @default(uuid())
+  id           Int      @id @default(autoincrement())
   role         Role
-  permissionId String   @map("permission_id")
+  permissionId Int      @map("permission_id")
   createdAt    DateTime @default(now()) @map("created_at")
 
   permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)

@@ -1,9 +1,9 @@
 model AuditLog {
-  id            String   @id @default(uuid())
-  userId        String?  @map("user_id")
+  id            String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  userId        String?  @map("user_id") @db.Uuid
   action        String // "product.price.updated"
   entityType    String   @map("entity_type") // "Product", "Order"
-  entityId      String   @map("entity_id")
+  entityId      String   @map("entity_id") // soft polymorphic — entity có thể là UUID hoặc BigInt-as-string → giữ String
   oldValue      Json?    @map("old_value")
   newValue      Json?    @map("new_value")
   ipAddress     String?  @map("ip_address")

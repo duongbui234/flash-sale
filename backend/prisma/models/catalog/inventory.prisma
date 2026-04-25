@@ -1,6 +1,6 @@
 model Inventory {
-  id    String @id @default(uuid())
-  skuId String @unique @map("sku_id") // 1-1 với SKU (KHÔNG PHẢI Product nữa)
+  id    String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  skuId String @unique @map("sku_id") @db.Uuid // 1-1 với SKU (KHÔNG PHẢI Product nữa)
 
   // 1. Quản lý tồn kho bán thường
   totalStock    Int @default(0) @map("total_stock") // Tổng số trong kho thực tế

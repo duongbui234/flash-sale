@@ -1,0 +1,65 @@
+// ============================================================================
+// Outbox Pattern — giải quyết bài toán dual-write (DB + message queue atomicity).
+// Event được ghi vào bảng này TRONG cùng tx Postgres với business write.
+// Một background publisher poll các row PENDING qua SKIP LOCKED, publish lên
+// RabbitMQ, đánh dấu PUBLISHED. Đảm bảo at-least-once delivery.
+//
+// ID dùng BigInt autoincrement: bảng phình lớn (millions/tháng), internal-only
+// (không expose API), append-only time-series → BigInt sequential giúp index
+// efficient (no page split) + tiết kiệm 50% storage so UUID (8 byte vs 16 byte).
+//
+// Tham khảo: https://microservices.io/patterns/data/transactional-outbox.html
+// ============================================================================
+
+model OutboxEvent {
+  id            BigInt @id @default(autoincrement())
+  aggregateType String @map("aggregate_type") // "Order" | "Payment" | ...
+  aggregateId   String @map("aggregate_id") // soft-link, polymorphic — UUID hoặc BigInt-as-string → giữ String
+  eventType     String @map("event_type") // "order.placed" | "order.paid" | ...
+  payload       Json // body event (JSON-serializable)
+
+  // W3C Trace Context propagation — OutboxWriter capture context lúc ghi,
+  // Publisher re-inject vào AMQP header lúc publish. Bridge DB hop trong distributed trace.
+  traceContext Json? @map("trace_context")
+
+  status      OutboxStatus @default(PENDING)
+  retryCount  Int          @default(0) @map("retry_count")
+  maxRetries  Int          @default(5) @map("max_retries")
+  lastError   String?      @map("last_error")
+  nextRetryAt DateTime?    @map("next_retry_at") // mục tiêu exponential backoff
+  publishedAt DateTime?    @map("published_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([status, nextRetryAt]) // hot path của publisher
+  @@index([aggregateType, aggregateId]) // truy vấn replay event theo aggregate
+  @@map("outbox_events")
+  @@schema("platform")
+}
+
+enum OutboxStatus {
+  PENDING // mới ghi, chờ publish
+  PUBLISHED // publish lên RabbitMQ thành công
+  FAILED // hết retry — cần ops can thiệp tay
+
+  @@schema("platform")
+}
+
+// ============================================================================
+// Inbox Pattern — dedup phía consumer. RabbitMQ delivery at-least-once nên
+// handler có thể chạy 2 lần (mất ack). Trước khi xử lý, INSERT (eventId, consumer)
+// với ON CONFLICT DO NOTHING. Nếu conflict → đã xử lý rồi, skip.
+//
+// eventId giữ String (không phải BigInt) vì có thể dedup event từ nhiều nguồn:
+// OutboxEvent (BigInt), AMQP message message_id (String UUID), external systems...
+// ============================================================================
+
+model ProcessedEvent {
+  eventId     String   @map("event_id") // String để generic — accept BigInt-as-string hoặc UUID
+  consumer    String // "stock-reservation" | "seller-notification"
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([eventId, consumer]) // composite PK: cùng event N consumer xử lý độc lập
+  @@map("processed_events")
+  @@schema("platform")
+}

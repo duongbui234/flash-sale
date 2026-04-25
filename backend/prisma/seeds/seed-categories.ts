@@ -1,3 +1,4 @@
+import { v7 as uuidv7 } from 'uuid';
 import { createPrisma } from './shared.js';
 
 const prisma = createPrisma();
@@ -61,7 +62,7 @@ const tree: SeedNode[] = [
 ];
 
 async function insertNode(node: SeedNode, parentId: string | null, level: number, position: number): Promise<string> {
-    const id = crypto.randomUUID();
+    const id = uuidv7();
     await prisma.category.create({
         data: {
             id,
@@ -79,13 +80,14 @@ async function insertNode(node: SeedNode, parentId: string | null, level: number
         data: { ancestorId: id, descendantId: id, depth: 0 },
     });
 
-    // Copy parent's closures với depth+1 → ancestors của node mới
+    // Copy parent's closures với depth+1 → ancestors của node mới.
+    // Cast ::uuid bắt buộc vì column native UUID type — Postgres strict không tự cast text sang uuid trong assignment/comparison.
     if (parentId) {
         await prisma.$executeRaw`
             INSERT INTO "catalog"."category_closures" ("ancestor_id", "descendant_id", "depth")
-            SELECT "ancestor_id", ${id}, "depth" + 1
+            SELECT "ancestor_id", ${id}::uuid, "depth" + 1
             FROM "catalog"."category_closures"
-            WHERE "descendant_id" = ${parentId}
+            WHERE "descendant_id" = ${parentId}::uuid
         `;
     }
 

@@ -8,7 +8,7 @@
 // Mỗi file UNIQUE trên storage chỉ có 1 record
 // 2 user upload cùng file → Cùng checksum → Cùng 1 record
 model FileObject {
-  id       String @id @default(uuid())
+  id       String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   checksum String @unique // MD5/SHA256 — chống upload trùng
 
   // Storage location
@@ -45,16 +45,16 @@ model FileObject {
 // Mỗi entity (Product, Shop, User) trỏ tới 1 FileObject
 // Khi 2 seller upload cùng ảnh → 2 references, 1 object
 model FileReference {
-  id     String @id @default(uuid())
-  fileId String @map("file_id") // FK → FileObject
+  id     String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  fileId String @map("file_id") @db.Uuid // FK → FileObject
 
   // Entity mapping — file này gắn vào đâu
   entityType Int    @map("entity_type") // 1: product, 2: avatar, 3: shop_logo, 4: campaign_banner
-  entityId   String @map("entity_id") // ID của Product/Shop/User
+  entityId   String @map("entity_id") // ID của Product/Shop/User — soft polymorphic, giữ String
 
   // Audit
-  uploadedBy String  @map("uploaded_by") // userId — ai upload
-  deletedBy  String? @map("deleted_by") // userId — ai xóa
+  uploadedBy String  @map("uploaded_by") @db.Uuid // userId — ai upload
+  deletedBy  String? @map("deleted_by") @db.Uuid // userId — ai xóa
 
   // Soft delete
   deleted   Int       @default(0)

@@ -1,0 +1,45 @@
+// ============================================================================
+// Saga Orchestrator state — track multi-step distributed workflow.
+// Phase 7: chỉ có saga "OrderPlaced" với 1 step (record state).
+// Phase 8: thêm step "payment_charged" + chain compensation.
+// Phase 9: thêm step "flash_sale_verified".
+//
+// Pattern: persist state sau mỗi step. Khi crash recovery, orchestrator
+// đọc lại state và resume. Khi compensation, walk completedSteps[] ngược
+// và invoke inverse operation idempotent.
+//
+// Tham khảo: https://microservices.io/patterns/data/saga.html
+// ============================================================================
+
+model SagaState {
+  id          String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  sagaType    String @map("saga_type") // "OrderPlaced" | "FlashSaleCheckout"
+  aggregateId String @map("aggregate_id") @db.Uuid // orderId
+
+  currentStep String @map("current_step") // step đang pending
+  payload     Json // working state (mang qua các step)
+
+  status         SagaStatus @default(RUNNING)
+  completedSteps String[]   @map("completed_steps") // có thứ tự: ["order_placed", "stock_reserved", ...]
+  compensations  String[]   @map("compensations_run") // có thứ tự: ["release_stock", ...] cho partial rollback
+  lastError      String?    @map("last_error")
+
+  startedAt   DateTime  @default(now()) @map("started_at")
+  completedAt DateTime? @map("completed_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, updatedAt]) // recovery scan: tìm saga RUNNING bị stale
+  @@index([aggregateId])
+  @@map("saga_states")
+  @@schema("trading")
+}
+
+enum SagaStatus {
+  RUNNING // đang chạy
+  COMPLETED // mọi step xong
+  COMPENSATING // phát hiện lỗi, đang rollback
+  COMPENSATED // rollback xong
+  FAILED // không recover được (compensation cũng fail)
+
+  @@schema("trading")
+}
