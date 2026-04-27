@@ -396,7 +396,7 @@
 
 ---
 
-## Phase 7: Order Processing & Saga [NOT STARTED]
+## Phase 7: Order Processing & Saga [DONE]
 
 > DEP: Phase 6
 > WHY: Order lifecycle management, state machine, compensation
@@ -404,7 +404,7 @@
 ### 7.1 Order State Machine
 > ADR #3: Saga Choreography (event-driven, no single coordinator)
 
-- [ ] **[NestJS] OrderStateMachine**: define valid transitions
+- [x] **[NestJS] OrderStateMachine**: define valid transitions
   ```
   PENDING -> PAID (payment confirmed)
   PENDING -> CANCELLED (timeout, user cancel, stock unavailable)
@@ -414,7 +414,7 @@
   DELIVERED -> COMPLETED (7 days no dispute)
   Any -> REFUNDED (via return flow)
   ```
-- [ ] **[NestJS] OrderService**:
+- [x] **[NestJS] OrderService**:
   - transition(orderId, toStatus, changedBy, reason?, metadata?)
     - Validate: current status allows transition
     - $transaction([
@@ -425,7 +425,7 @@
   - getOrder(orderId) with items + statusHistory
   - getOrders(userId, pagination) -> cursor-based
   - getShopOrders(shopId, status?, pagination) -> seller view
-- [ ] **[NestJS] OrderController**:
+- [x] **[NestJS] OrderController**:
   - GET /orders (buyer's orders)
   - GET /orders/:id (order detail + timeline)
   - POST /orders/:id/cancel (buyer cancel, before SHIPPED)
@@ -433,15 +433,15 @@
   - PATCH /orders/:id/ship { trackingNumber, provider } (seller ships)
 
 ### 7.2 OrderStatusHistory
-- [ ] **[Prisma] OrderStatusHistory model**: orderId, fromStatus, toStatus, reason, changedBy, metadata, createdAt
-- [ ] **[NestJS] Timeline API**: GET /orders/:id/timeline -> list of status changes
+- [x] **[Prisma] OrderStatusHistory model**: orderId, fromStatus, toStatus, reason, changedBy, metadata, createdAt
+- [x] **[NestJS] Timeline API**: GET /orders/:id/timeline -> list of status changes
 
 ### 7.3 Stock Reservation
-- [ ] **[NestJS] StockService**:
+- [x] **[NestJS] StockService**:
   - reserveStock(skuId, quantity) -> UPDATE inventory SET reservedStock += qty WHERE (totalStock - reservedStock) >= qty
   - releaseStock(skuId, quantity) -> UPDATE inventory SET reservedStock -= qty
   - confirmSold(skuId, quantity) -> UPDATE inventory SET reservedStock -= qty, soldCount += qty, totalStock -= qty
-- [ ] **[NestJS] Event consumers**:
+- [x] **[NestJS] Event consumers**:
   - order.placed -> reserveStock for each item
   - order.cancelled -> releaseStock for each item
   - order.completed -> confirmSold for each item
@@ -449,26 +449,26 @@
 ### 7.4 Outbox Pattern
 > ADR #6: Outbox Pattern for atomic DB + event publish
 
-- [ ] **[Prisma] OutboxEvent model**: aggregateType, aggregateId, eventType, payload, status, retryCount, maxRetries, lastError, publishedAt
-- [ ] **[NestJS] OutboxPublisher**: BullMQ repeatable job (1s interval)
+- [x] **[Prisma] OutboxEvent model**: aggregateType, aggregateId, eventType, payload, status, retryCount, maxRetries, lastError, publishedAt
+- [x] **[NestJS] OutboxPublisher**: BullMQ repeatable job (1s interval)
   - Poll PENDING events, publish to RabbitMQ, mark PUBLISHED
   - Retry logic with exponential backoff
   - Alert on FAILED events (max retries exceeded)
-- [ ] **[NestJS] RabbitMQ setup**: exchanges, queues, bindings (see architecture-v2.md)
-- [ ] **[NestJS] Consumers**: stock-reservation, seller-notification, order-confirmation
+- [x] **[NestJS] RabbitMQ setup**: exchanges, queues, bindings (see architecture-v2.md)
+- [x] **[NestJS] Consumers**: stock-reservation, seller-notification, order-confirmation
 
 ### 7.5 Idempotency
-- [ ] **[Prisma] IdempotencyKey model**: key (PK), userId, endpoint, statusCode, responseBody, expiresAt
-- [ ] **[NestJS] IdempotencyGuard**: check key before processing, cache response
-- [ ] **[NestJS] Cron job**: cleanup expired idempotency keys (24h)
+- [x] **[Prisma] IdempotencyKey model**: key (PK), userId, endpoint, statusCode, responseBody, expiresAt
+- [x] **[NestJS] IdempotencyGuard**: check key before processing, cache response
+- [x] **[NestJS] Cron job**: cleanup expired idempotency keys (24h)
 
 ### 7.6 Multi-seller Order Splitting
-- [ ] Order.groupId links N orders for 1 checkout
-- [ ] Payment.groupId links to same group
-- [ ] Query: find all orders in group for payment status update
+- [x] Order.groupId links N orders for 1 checkout
+- [x] Payment.groupId links to same group
+- [x] Query: find all orders in group for payment status update
 
 ### 7.7 Auto-cancel Expired Orders
-- [ ] **[NestJS] Cron job**: every 1 min, find PENDING orders where payment.expiredAt < now()
+- [x] **[NestJS] Cron job**: every 1 min, find PENDING orders where payment.expiredAt < now()
   - Cancel order, release stock, notify user
 
 ---

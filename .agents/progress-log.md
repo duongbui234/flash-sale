@@ -5,6 +5,67 @@
 
 ---
 
+## Phase 7 — Order Processing & Saga (2026-04-27)
+
+**Status**: ✅ Done (commits: refactor `9307acc` + Phase 7 incremental commits per User nhịp riêng)
+**Key deliverables**:
+- ID strategy enterprise refactor: UUID v4 → UUID v7 (RFC 9562) + BigInt + Int + composite PK theo classification
+- Outbox pattern (SKIP LOCKED publisher + W3C trace context bridging) — at-least-once delivery
+- Inbox pattern (ProcessedEvent dedup + BaseConsumer abstract class) — consumer idempotent
+- Idempotency-Key Stripe spec (request hash + 30s soft lock + 24h TTL + cleanup cron)
+- StockService extracted với InventoryLedger append-only audit + sorted-SKU lock chống deadlock
+- OrderStateMachine pure function 8 states (+ COMPLETED enum) với 100% unit test coverage
+- OrderService.transition() atomic tx (optimistic version + history + outbox + EventBus emit)
+- Order REST API 7 endpoints + dev mark-paid stub + buyer/seller dual ownership
+- SagaOrchestrator + SagaState repo + @nestjs/cqrs @Saga RxJS handler
+- Order auto-cancel cron 15min30s grace + advisory lock pattern (Step 15)
+- BullMQ delayed job belt-and-suspenders với cron (Step 16)
+- OpenTelemetry SDK init load trước NestFactory (W3C traceparent propagation)
+- RabbitMQ Golevelup topology (orders.events topic + orders.dlx + queue stock-reservation.q + DLX retry)
+
+**Critical files**:
+- `backend/src/modules/order/order-state-machine.ts` — pure func transition map + assertTransition
+- `backend/src/modules/order/order.service.ts` — atomic transition() với optimistic version
+- `backend/src/modules/order/order-expiry.service.ts` — cron auto-cancel + grace period
+- `backend/src/modules/order/order.controller.ts` — 7 REST endpoints
+- `backend/src/modules/outbox/outbox-publisher.service.ts` — SKIP LOCKED + amqp.connected check
+- `backend/src/modules/outbox/outbox-writer.service.ts` — capture trace context vào JSONB
+- `backend/src/modules/messaging/consumers/base-consumer.ts` — Template Method dedup + tx + DLX
+- `backend/src/modules/messaging/consumers/stock-reservation.consumer.ts` — release stock async
+- `backend/src/modules/idempotency/idempotency.interceptor.ts` — Stripe spec full lifecycle
+- `backend/src/modules/stock/stock.service.ts` — reserve/release/confirmSold + ledger
+- `backend/src/modules/saga/order-saga.orchestrator.ts` — @Saga RxJS handler
+- `backend/src/modules/jobs/processors/reservation-expiry.processor.ts` — BullMQ delayed
+- `backend/src/observability/tracing.ts` — OTel SDK init (load trước NestFactory)
+- 1 fresh migration (729 dòng): `20260425234401_initial_schema_v7_uuid_bigint`
+- Migration bổ sung: `add_order_status_completed`
+
+**Architectural decisions**:
+- **UUID v7 native @db.Uuid** thay TEXT v4: 50% smaller index, sequential time-ordered no page split. Postgres 16 chưa có built-in `uuidv7()` → custom plpgsql function (RFC 9562 compliant), drop khi nâng PG 18+
+- **BigInt cho hot append-only tables** (OutboxEvent, InventoryLedger): tiết kiệm 50% storage so UUID, internal-only không expose API
+- **Int cho lookup table** (Permission/RolePermission): JOIN-heavy, 4 byte inline trong execution plan
+- **Outbox publisher SKIP LOCKED + @nestjs/schedule** thay BullMQ: multi-pod natively shard, không phụ thuộc Redis cho hot path, không split-brain
+- **Idempotency layer architecture**: Stripe-spec module (HTTP layer) + Order.idempotencyKey @unique (DB constraint Phase 6) — 2 layer chồng nhau scope khác
+- **Optimistic locking trên Order.version** thay SELECT FOR UPDATE: no raw SQL trong transition(), concurrent loser nhận 409 → client retry
+- **Side effects: CANCELLED async (consumer) + COMPLETED sync (inline tx)**: rate-driven decision, COMPLETED rare event (sau 7 ngày) tx ngắn OK
+- **Saga choreography qua @nestjs/cqrs @Saga**: in-process EventBus + Outbox cross-process. EventBus emit AFTER tx commit (tránh subscribe react với event mà DB rollback)
+- **Belt-and-suspenders cron + BullMQ**: cron periodic scan (DB-based, fail-safe), BullMQ time-precise (Redis-based, low-latency). Race-safe qua optimistic version
+- **Trace context bridge HTTP → DB column → AMQP header**: outbox.trace_context JSONB lưu W3C traceparent, publisher re-inject vào AMQP message → 1 trace tree end-to-end
+- **DLX policy**: queue declare `x-dead-letter-exchange='orders.dlx'`, consumer Nack(false) sau N retry → poison message vào DLX, defer alerting Phase 14
+
+**Gotchas**:
+- `amqp-connection-manager` auto-buffer khi broker disconnect: `publish()` Promise NEVER RESOLVES → `publishOne()` await forever → tx hold infinity → cron tick sau SKIP LOCKED skip locked rows → cron "không chạy". Fix: `if (!amqp.connected) return false` trước publish
+- Global guards/interceptors crash khi nhận AMQP message context: `request.headers` undefined trong RabbitMQ context. Fix: `if (context.getType() !== 'http') return true/next.handle()` ở 3 file (jwt-auth, rate-limit, logging)
+- `connectionInitOptions.wait: true + reject: true` → app crash boot khi RabbitMQ offline. Fix: `wait: false` cho dev resilience
+- `@nestjs/schedule` cron không tự stop khi Ctrl+C: thiếu `app.enableShutdownHooks()` trong main.ts. Fix: 1-line edit
+- OpenTelemetry `Resource` v2.x type-only: `new Resource(...)` fail. Fix: `resourceFromAttributes(...)`
+- Prisma raw SQL `INTERVAL '$1 minutes'` lỗi 42P18 — Postgres không bind parameter trong INTERVAL literal. Fix: compute Date ở app side, pass qua `${cutoff}` bind
+- DTO `@IsUUID('4')` reject UUID v7 từ seed mới. Fix: `@IsUUID('all')` — đã schedule audit agent 2026-05-04 (`trig_012W5Hbptsc4aXH6iumXet1f`)
+- ConsoleSpanExporter quá noisy dev: gate sau env `OTEL_DEV_TRACES=1`
+
+**Commit**: User commit theo nhịp riêng (mentor mode, không tự commit). Refactor commit `9307acc` đã ship; Phase 7 incremental commits TBD bởi User.
+
+
 ## Phase 6 — Cart & Checkout (2026-04-25)
 
 **Status**: 🟡 Partial — done 6.1 + 6.2 + 6.4 basic; skip 6.3 (Guest Cart Merge), defer Payment + Outbox sang Phase 7/8
