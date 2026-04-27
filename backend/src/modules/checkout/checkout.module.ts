@@ -1,10 +1,15 @@
 import { Module } from '@nestjs/common';
+import { CqrsModule } from '@nestjs/cqrs';
+
 import { CartModule } from '@modules/cart/cart.module';
-import { CheckoutService } from './checkout.service';
+import { OutboxModule } from '@modules/outbox/outbox.module';
+import { JobsModule } from '@modules/jobs/jobs.module';
+
 import { CheckoutController } from './checkout.controller';
+import { CheckoutService } from './checkout.service';
 
 @Module({
-    imports: [CartModule], // CartService + CartValidationService inject vào CheckoutService
+    imports: [CartModule, OutboxModule, CqrsModule, JobsModule], // CartService + CartValidationService inject vào CheckoutService
     controllers: [CheckoutController],
     providers: [CheckoutService],
     exports: [CheckoutService], // Phase 8 PaymentService có thể dùng

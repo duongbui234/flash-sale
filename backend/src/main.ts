@@ -1,3 +1,7 @@
+// PHẢI là dòng đầu tiên — OpenTelemetry SDK monkey-patch require cache lúc load.
+// Nếu đặt sau bất kỳ import nào khác, các module đã loaded sẽ không bị instrument.
+import './observability/tracing';
+
 import 'dotenv/config'; // ← Dòng này PHẢI ĐỨNG ĐẦU TIÊN
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
@@ -64,6 +68,7 @@ async function bootstrap() {
     //     }
     // }
 
+    // app.enableShutdownHooks();
     await app.listen(configService.getOrThrow<number>('PORT'));
     logger.log(`Application is running on: ${await app.getUrl()}`);
 }

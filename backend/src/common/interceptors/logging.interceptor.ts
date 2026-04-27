@@ -20,6 +20,10 @@ export class LoggingInterceptor implements NestInterceptor {
     ) {}
 
     intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+        // Skip non-HTTP context (RabbitMQ consumer, WebSocket, gRPC).
+        // Logging cho consumer được handle riêng trong BaseConsumer.dispatch.
+        if (context.getType() !== 'http') return next.handle();
+
         const request = context.switchToHttp().getRequest<Request>();
         const { method, url } = request;
         const correlationId = RequestContext.getCorrelationId();

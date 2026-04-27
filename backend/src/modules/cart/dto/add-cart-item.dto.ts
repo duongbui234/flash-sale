@@ -7,7 +7,7 @@ export class AddCartItemDto {
         example: '550e8400-e29b-41d4-a716-446655440000',
         description: 'UUID của ProductSku',
     })
-    @IsUUID('4', { message: 'skuId phải là UUID v4' })
+    @IsUUID('all', { message: 'skuId phải là UUID hợp lệ' })
     skuId!: string;
 
     @ApiProperty({

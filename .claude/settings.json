@@ -30,7 +30,9 @@
       "Bash(ls:*)",
       "Bash(kill -9 77213)",
       "Bash(git commit -m ' *)",
-      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:8000/products?limit=3 --max-time 3)"
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:8000/products?limit=3 --max-time 3)",
+      "Bash(lsof -ti:8000)",
+      "Bash(xargs -r kill -9)"
     ],
     "deny": [
       "Bash(rm -rf *)",

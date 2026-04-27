@@ -21,6 +21,11 @@ export class JwtAuthGuard implements CanActivate {
     ) {}
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
+        // Skip non-HTTP context (vd RabbitMQ message từ @RabbitSubscribe consumer,
+        // WebSocket gateway, gRPC). Global APP_GUARD áp lên mọi context, nhưng
+        // JWT chỉ có nghĩa với HTTP request — context khác trả true (no-op).
+        if (context.getType() !== 'http') return true;
+
         // H-13: skip JWT check cho các endpoint được đánh dấu @Public()
         const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
             context.getHandler(),

@@ -4,6 +4,7 @@ import { ConfigModule } from '@nestjs/config';
 import { WinstonModule } from 'nest-winston';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TerminusModule } from '@nestjs/terminus';
+import { ScheduleModule } from '@nestjs/schedule';
 
 // Core — Infrastructure modules
 import { RedisModule } from './core/cache/redis.module';
@@ -36,6 +37,13 @@ import { CartModule } from './modules/cart/cart.module';
 import { HealthModule } from './health/health.module';
 import appConfig from '@config/app.config';
 import { CheckoutModule } from '@modules/checkout/checkout.module';
+import { MessagingModule } from '@modules/messaging/messaging.module';
+import { OutboxModule } from './modules/outbox/outbox.module';
+import { StockModule } from './modules/stock/stock.module';
+import { IdempotencyModule } from '@modules/idempotency/idempotency.module';
+import { OrderModule } from '@modules/order/order.module';
+import { SagaModule } from '@modules/saga/saga.module';
+import { JobsModule } from '@modules/jobs/jobs.module';
 
 @Module({
     imports: [
@@ -47,6 +55,7 @@ import { CheckoutModule } from '@modules/checkout/checkout.module';
             load: [appConfig],
         }),
         EventEmitterModule.forRoot(),
+        ScheduleModule.forRoot(),
         TerminusModule,
         RedisModule,
         AuthModule,
@@ -61,7 +70,14 @@ import { CheckoutModule } from '@modules/checkout/checkout.module';
         ShopModule,
         CategoryModule,
         CartModule,
+        StockModule,
+        IdempotencyModule,
         CheckoutModule,
+        OrderModule,
+        SagaModule,
+        JobsModule,
+        OutboxModule,
+        MessagingModule,
         HealthModule,
     ],
     controllers: [],

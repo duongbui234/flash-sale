@@ -1,0 +1,214 @@
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { EventBus } from '@nestjs/cqrs';
+import { PrismaService } from 'src/core/database/prisma.service';
+import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
+import { StockService } from '@modules/stock/stock.service';
+import { OrderStatus, type Prisma } from 'src/generated/prisma/client';
+import { assertTransition } from './order-state-machine';
+import { OrderRepository } from './order.repository';
+import { OrderTransitionedEvent } from './events/order-transitioned.event';
+
+// ============================================================================
+// OrderService — atomic state machine transition + side effects coordination.
+//
+// transition() là entry point duy nhất thay đổi Order.status. Đảm bảo:
+//   1. Optimistic locking qua version (no raw SQL FOR UPDATE)
+//   2. Validate qua state machine (assertTransition)
+//   3. UPDATE order + INSERT history + INSERT outbox event ATOMIC trong 1 tx
+//   4. Side effects:
+//      - CANCELLED → outbox event "order.cancelled" → consumer Step 7 release stock async
+//      - COMPLETED → confirmSold inline trong tx (rare event, low volume)
+//   5. EventBus emit OrderTransitionedEvent → Saga (Step 14) listen RxJS
+// ============================================================================
+
+interface TransitionParams {
+    orderId: string;
+    toStatus: OrderStatus;
+    changedBy: string; // userId UUID hoặc literal "SYSTEM"
+    reason?: string;
+    metadata?: Record<string, unknown>;
+    /** Optional outer tx (cho cron Step 15 + Saga compensation). */
+    tx?: Prisma.TransactionClient;
+}
+
+@Injectable()
+export class OrderService {
+    private readonly logger = new Logger(OrderService.name);
+
+    constructor(
+        private readonly prisma: PrismaService,
+        private readonly repo: OrderRepository,
+        private readonly outboxWriter: OutboxWriterService,
+        private readonly stockService: StockService,
+        private readonly eventBus: EventBus,
+    ) {}
+
+    /**
+     * Atomic state transition cho Order.
+     *
+     * Throw NotFound nếu order không tồn tại.
+     * Throw BadRequest nếu transition invalid (state machine).
+     * Throw Conflict nếu concurrent transition (optimistic version mismatch).
+     */
+    async transition(params: TransitionParams) {
+        const { orderId, toStatus, changedBy, reason, metadata, tx: outerTx } = params;
+
+        const exec = async (tx: Prisma.TransactionClient) => {
+            // 1. Read current state (no lock — optimistic).
+            const order = await this.repo.findOneInTx(tx, orderId);
+            if (!order) {
+                throw new NotFoundException({
+                    code: 'ORDER_NOT_FOUND',
+                    orderId,
+                    message: `Order ${orderId} không tồn tại`,
+                });
+            }
+
+            // 2. Validate transition qua state machine — throw BadRequest nếu invalid.
+            assertTransition(order.status, toStatus);
+
+            // 3. UPDATE với optimistic version check — concurrent transition fail ở đây.
+            const updateResult = await tx.order.updateMany({
+                where: { id: orderId, version: order.version },
+                data: {
+                    status: toStatus,
+                    version: { increment: 1 },
+                },
+            });
+            if (updateResult.count === 0) {
+                throw new ConflictException({
+                    code: 'ORDER_VERSION_MISMATCH',
+                    orderId,
+                    message: 'Order đã bị thay đổi đồng thời — vui lòng retry',
+                });
+            }
+
+            // 4. INSERT status history.
+            await tx.orderStatusHistory.create({
+                data: {
+                    orderId,
+                    fromStatus: order.status,
+                    toStatus,
+                    reason: reason ?? null,
+                    changedBy,
+                    metadata: (metadata ?? null) as Prisma.InputJsonValue,
+                },
+            });
+
+            // 5. Side effect: COMPLETED → confirmSold inline.
+            // Lý do sync inline: COMPLETED rare (~1 lần/order, sau 7 ngày), tx ngắn OK.
+            // Phase 14 có thể tách async qua consumer "order.completed" nếu volume tăng.
+            if (toStatus === OrderStatus.COMPLETED) {
+                const sortedItems = [...order.items].sort((a, b) => a.skuId.localeCompare(b.skuId));
+                for (const item of sortedItems) {
+                    await this.stockService.confirmSold(tx, {
+                        skuId: item.skuId,
+                        qty: item.quantity,
+                        orderId,
+                        actorId: changedBy,
+                        reason: 'order.completed',
+                    });
+                }
+            }
+
+            // 6. INSERT outbox event — publisher (Step 5) sẽ publish AMQP.
+            // Routing key dùng dotted: order.cancelled, order.paid, ...
+            // Consumer Step 7 (StockReservationConsumer) subscribe order.cancelled.
+            const eventType = `order.${toStatus.toLowerCase()}`;
+            await this.outboxWriter.writeEvent(tx, {
+                aggregateType: 'Order',
+                aggregateId: orderId,
+                eventType,
+                payload: {
+                    orderId,
+                    orderNumber: order.orderNumber,
+                    fromStatus: order.status,
+                    toStatus,
+                    actorId: changedBy,
+                    reason: reason ?? null,
+                    items: order.items.map((i) => ({ skuId: i.skuId, qty: i.quantity })),
+                    metadata: metadata ?? null,
+                },
+            });
+
+            // 7. Emit in-process EventBus (Saga subscribe Step 14).
+            // Lưu ý: EventBus.publish KHÔNG persist — nếu app crash giữa tx và emit,
+            // EventBus event mất. Đó là OK vì Outbox (step 6) đã đảm bảo persistence.
+            // EventBus chỉ là tiện ích in-process cho RxJS reactive logic.
+            this.eventBus.publish(
+                new OrderTransitionedEvent({
+                    orderId,
+                    orderNumber: order.orderNumber,
+                    fromStatus: order.status,
+                    toStatus,
+                    changedBy,
+                    reason: reason ?? null,
+                    metadata: metadata ?? null,
+                    occurredAt: new Date(),
+                }),
+            );
+
+            this.logger.log(
+                `Order transition: ${order.orderNumber} ${order.status} → ${toStatus} by ${changedBy}` +
+                    (reason ? ` (${reason})` : ''),
+            );
+
+            return { orderId, fromStatus: order.status, toStatus, version: order.version + 1 };
+        };
+
+        // Compose vào outer tx nếu caller cung cấp, không thì wrap own tx.
+        return outerTx ? exec(outerTx) : this.prisma.$transaction(exec);
+    }
+
+    // ─── Read methods (delegate sang repo) ──────────────────────────
+
+    async getOrder(orderId: string, includeTimeline = false) {
+        const order = await this.repo.findOneWithItems(orderId, includeTimeline);
+        if (!order) {
+            throw new NotFoundException({
+                code: 'ORDER_NOT_FOUND',
+                orderId,
+                message: `Order ${orderId} không tồn tại`,
+            });
+        }
+        return order;
+    }
+
+    async getUserOrders(
+        userId: string,
+        params: { cursor?: { id: string; createdAt: Date } | null; limit: number; status?: OrderStatus },
+    ) {
+        return this.repo.findByUserCursor(userId, params);
+    }
+
+    async getShopOrders(
+        shopId: string,
+        params: { cursor?: { id: string; createdAt: Date } | null; limit: number; status?: OrderStatus },
+    ) {
+        return this.repo.findByShopCursor(shopId, params);
+    }
+
+    async getTimeline(orderId: string) {
+        // Verify order tồn tại trước (optional — tránh return empty array gây nhầm)
+        const order = await this.repo.findOneWithItems(orderId);
+        if (!order) {
+            throw new NotFoundException({
+                code: 'ORDER_NOT_FOUND',
+                orderId,
+                message: `Order ${orderId} không tồn tại`,
+            });
+        }
+        return this.repo.findTimelineByOrderId(orderId);
+    }
+
+    /**
+     * Load shop.ownerId — dùng cho ownership check trong controller.
+     * Cache đơn giản qua method, không Redis vì shop ít thay đổi.
+     */
+    async getShopOwner(shopId: string): Promise<{ ownerId: string } | null> {
+        return this.prisma.shop.findUnique({
+            where: { id: shopId },
+            select: { ownerId: true },
+        });
+    }
+}
