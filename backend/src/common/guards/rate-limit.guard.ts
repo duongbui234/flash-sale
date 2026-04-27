@@ -18,6 +18,10 @@ export class RateLimitGuard implements CanActivate {
     ) {}
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
+        // Skip non-HTTP context (RabbitMQ consumer, WebSocket, gRPC).
+        // Rate limit chỉ có nghĩa với HTTP request — bypass các context khác.
+        if (context.getType() !== 'http') return true;
+
         const request = context.switchToHttp().getRequest<Request>();
         const userId = (request.user as JwtUser | undefined)?.id;
         const ip = request.ip ?? 'unknown';

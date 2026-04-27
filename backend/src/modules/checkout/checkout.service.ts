@@ -1,4 +1,8 @@
 import { randomUUID } from 'crypto';
+import { EventBus } from '@nestjs/cqrs';
+import { v7 as uuidv7 } from 'uuid';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
 import {
     BadRequestException,
     ConflictException,
@@ -12,6 +16,11 @@ import { OrderStatus, Prisma } from 'src/generated/prisma/client';
 
 import { CartService } from '@modules/cart/cart.service';
 import { CartValidationService } from '@modules/cart/cart-validation.service';
+import { StockService } from '@modules/stock/stock.service';
+import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
+import { ORDER_ROUTING_KEYS } from '@modules/messaging/topology';
+import { OrderPlacedEvent } from '@modules/order/events/order-placed.event';
+import { RESERVATION_EXPIRY_QUEUE } from '@modules/jobs/jobs.module';
 
 import { CheckoutDto } from './dto/checkout.dto';
 import { CHECKOUT_ERROR_CODE, SHIPPING_FEE_FLAT } from './checkout.constants';
@@ -27,6 +36,10 @@ export class CheckoutService {
         private readonly audit: AuditService,
         private readonly cart: CartService,
         private readonly cartValidation: CartValidationService,
+        private readonly stockService: StockService,
+        private readonly outboxWriter: OutboxWriterService,
+        private readonly eventBus: EventBus,
+        @InjectQueue(RESERVATION_EXPIRY_QUEUE) private readonly expiryQueue: Queue,
     ) {}
 
     /**
@@ -82,20 +95,33 @@ export class CheckoutService {
             const created: OrderWithItems[] = [];
 
             for (const group of shopGroups) {
-                // 5a: Reserve inventory atomically PER ITEM (raw SQL — Prisma updateMany không support compare 2 columns)
-                for (const item of group.items) {
-                    const affected = await tx.$executeRaw`
-                        UPDATE catalog.inventories
-                        SET reserved_stock = reserved_stock + ${item.quantity}
-                        WHERE sku_id = ${item.skuId}
-                        AND total_stock >= reserved_stock + ${item.quantity}
-                    `;
-                    if (affected === 0) {
-                        throw new ConflictException({
-                            code: CHECKOUT_ERROR_CODE.OUT_OF_STOCK_AT_RESERVE,
-                            message: 'Có sản phẩm hết hàng tại bước reserve',
+                // Pre-generate Order ID — cần truyền vào reserveStock TRƯỚC khi Order.create.
+                // UUID v7 time-ordered → match DB DEFAULT (consistency).
+                const orderId = uuidv7();
+
+                // 5a: Reserve inventory ATOMIC qua StockService — sort skuId ASC chống deadlock.
+                // Mỗi item: conditional UPDATE inventories + INSERT inventory_ledger RESERVE row.
+                const sortedItems = [...group.items].sort((a, b) => a.skuId.localeCompare(b.skuId));
+                for (const item of sortedItems) {
+                    try {
+                        await this.stockService.reserveStock(tx, {
                             skuId: item.skuId,
+                            qty: item.quantity,
+                            orderId,
+                            actorId: userId,
+                            reason: 'checkout',
                         });
+                    } catch (err) {
+                        // Map StockService ConflictException → CHECKOUT_ERROR_CODE để giữ
+                        // backward compat API contract (Phase 6 client code không break).
+                        if (err instanceof ConflictException) {
+                            throw new ConflictException({
+                                code: CHECKOUT_ERROR_CODE.OUT_OF_STOCK_AT_RESERVE,
+                                message: 'Có sản phẩm hết hàng tại bước reserve',
+                                skuId: item.skuId,
+                            });
+                        }
+                        throw err;
                     }
                 }
 
@@ -108,9 +134,10 @@ export class CheckoutService {
                 const discount = new Prisma.Decimal(0); // Skip coupon proportional this phase
                 const totalPrice = subTotal.plus(shippingFee).minus(discount);
 
-                // 5c: Create Order + nested OrderItems
+                // 5c: Create Order + nested OrderItems với id pre-generated.
                 const order = await tx.order.create({
                     data: {
+                        id: orderId,
                         orderNumber: generateOrderNumber(),
                         groupId,
                         userId,
@@ -123,7 +150,6 @@ export class CheckoutService {
                         shippingAddress: dto.shippingAddress as unknown as Prisma.InputJsonValue,
                         status: OrderStatus.PENDING,
                         appliedCoupon: dto.couponCode ?? null,
-                        // Suffix _shopId vì Order.idempotencyKey là @unique → mỗi shop cần key riêng
                         idempotencyKey: `${idempotencyKey}_${group.shopId}`,
                         items: {
                             createMany: {
@@ -140,15 +166,78 @@ export class CheckoutService {
                     include: { items: true },
                 });
                 created.push(order);
+
+                // 5d: Outbox event "order.placed" — atomic với Order create.
+                // Publisher (Step 5) sẽ poll + publish lên RabbitMQ → consumer downstream
+                // (stock reservation, seller notification, payment trigger Phase 8) react async.
+                await this.outboxWriter.writeEvent(tx, {
+                    aggregateType: 'Order',
+                    aggregateId: orderId,
+                    eventType: ORDER_ROUTING_KEYS.PLACED,
+                    payload: {
+                        orderId,
+                        userId,
+                        shopId: group.shopId,
+                        shopName: group.shopName,
+                        totalPrice: totalPrice.toFixed(4),
+                        currencyCode: 'VND',
+                        items: group.items.map((i) => ({
+                            skuId: i.skuId,
+                            qty: i.quantity,
+                            price: new Prisma.Decimal(i.price).toFixed(4),
+                        })),
+                    },
+                });
             }
 
-            // 5d: Remove selected items khỏi cart (giữ unselected items lại)
+            // 5e: Remove selected items khỏi cart (giữ unselected items lại)
             await tx.cartItem.deleteMany({
                 where: { cartId: cart.id, isSelected: true },
             });
 
             return created;
         });
+
+        // ── Step 5.5: Emit EventBus AFTER tx commit ──
+        // Quan trọng: emit SAU khi tx commit để tránh subscribe react với event mà DB
+        // không persist (rollback case). Outbox đã ghi event "order.placed" inside tx
+        // → đảm bảo persistent flow qua AMQP. EventBus là in-process best-effort cho Saga.
+        for (const order of orders) {
+            this.eventBus.publish(
+                new OrderPlacedEvent({
+                    orderId: order.id,
+                    orderNumber: order.orderNumber,
+                    groupId: order.groupId,
+                    userId,
+                    shopId: order.shopId,
+                    shopName: order.shopName,
+                    totalPrice: order.totalPrice.toFixed(4),
+                    currencyCode: order.currencyCode,
+                    items: order.items.map((i) => ({ skuId: i.skuId, qty: i.quantity })),
+                    occurredAt: order.createdAt,
+                }),
+            );
+        }
+
+        // ── Step 5.6: Enqueue BullMQ delayed expiry job per order ──
+        // Time-precise expiry: fire chính xác 15min sau khi Order tạo.
+        // Belt-and-suspenders với Cron Step 15 (periodic scan) — 2 mechanisms chồng,
+        // race winner-takes-all qua optimistic version trong transition().
+        //
+        // jobId = "expire:<orderId>" → natural dedup nếu re-enqueue.
+        // Job processor (Step 16 ReservationExpiryProcessor) check Order.status trước
+        // transition, skip nếu đã PAID/CANCELLED.
+        const RESERVATION_TTL_MS = 15 * 60 * 1000 + 30 * 1000; // 30s grace period để gateway có thời gian xử lý thanh toán
+        for (const order of orders) {
+            await this.expiryQueue.add(
+                'expire',
+                { orderId: order.id },
+                {
+                    delay: RESERVATION_TTL_MS,
+                    jobId: `expire:${order.id}`,
+                },
+            );
+        }
 
         // ── Step 6: Audit (fire-and-forget, ngoài transaction) ──
         for (const order of orders) {
