@@ -1,8 +1,3 @@
 {
-    "mcpServers": {
-        "serena": {
-            "command": "serena",
-            "args": ["start-mcp-server", "--context", "claude-code", "--project", "/home/ddevtk/code/flash-sale"]
-        }
-    }
+    "mcpServers": {}
 }
