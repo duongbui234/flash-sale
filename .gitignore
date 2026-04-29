@@ -122,3 +122,5 @@ backend/prisma/**/*.js.map
 .claude/logs/
 .claude/*.log
 .gitnexus
+# GitNexus tự re-create nested folder skills (duplicate với .claude/skills/gitnexus-*/)
+.claude/skills/gitnexus/
