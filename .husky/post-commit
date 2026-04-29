@@ -1,0 +1,3 @@
+# Auto re-index GitNexus sau mỗi commit (background, silent)
+# Cập nhật knowledge graph để Claude/MCP query không bị stale
+npx gitnexus@latest analyze --skip-agents-md > /dev/null 2>&1 &
