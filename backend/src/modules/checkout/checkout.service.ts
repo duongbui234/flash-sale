@@ -63,18 +63,9 @@ export class CheckoutService {
             return cached;
         }
 
-        // ── Step 2: Validate cart ──
-        const validation = await this.cartValidation.validateCart(userId);
-        if (!validation.ok) {
-            // 422 — request hợp lệ về syntax nhưng business rule fail
-            throw new UnprocessableEntityException({
-                code: CHECKOUT_ERROR_CODE.CART_VALIDATION_FAILED,
-                message: 'Cart validation failed — see issues',
-                validation,
-            });
-        }
-
-        // ── Step 3: Load selected items ──
+        // ── Step 2: Load cart + selected items 1 LẦN — reuse cho cả validate lẫn create order ──
+        // Tránh round-trip DB trùng: trước đây gọi getOrCreateCart 2 lần (1 lần trong
+        // validateCart, 1 lần ở step 3 cũ). Giờ load 1 lần, pass preloaded vào validate.
         const cart = await this.cart.getOrCreateCart(userId);
         const selectedItems = await this.prisma.cartItem.findMany({
             where: { cartId: cart.id, isSelected: true },
@@ -83,6 +74,17 @@ export class CheckoutService {
             throw new BadRequestException({
                 code: CHECKOUT_ERROR_CODE.NO_SELECTED_ITEMS,
                 message: 'Không có sản phẩm nào được chọn',
+            });
+        }
+
+        // ── Step 3: Validate cart (re-check SKU/Stock/Shop/Product) — dùng preloaded ──
+        const validation = await this.cartValidation.validateCart(userId, { cart, selectedItems });
+        if (!validation.ok) {
+            // 422 — request hợp lệ về syntax nhưng business rule fail
+            throw new UnprocessableEntityException({
+                code: CHECKOUT_ERROR_CODE.CART_VALIDATION_FAILED,
+                message: 'Cart validation failed — see issues',
+                validation,
             });
         }
 

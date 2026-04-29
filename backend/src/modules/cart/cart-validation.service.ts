@@ -25,13 +25,23 @@ export class CartValidationService {
         private readonly cartService: CartService,
     ) {}
 
-    async validateCart(userId: string): Promise<ValidationResult> {
-        const cart = await this.cartService.getOrCreateCart(userId);
+    async validateCart(
+        userId: string,
+        preloaded?: {
+            cart: { id: string };
+            selectedItems: Array<{ id: string; skuId: string; quantity: number; price: Prisma.Decimal }>;
+        },
+    ): Promise<ValidationResult> {
+        // Cho phép caller (vd CheckoutService) preload cart + items để tránh round-trip trùng.
+        // Nếu không preload, fallback load từ DB như cũ — backward compat với cart preview endpoint.
+        const cart = preloaded?.cart ?? (await this.cartService.getOrCreateCart(userId));
 
         // Chỉ validate items đã tick — user đã "bỏ tick" những cái không muốn mua
-        const selectedItems = await this.prisma.cartItem.findMany({
-            where: { cartId: cart.id, isSelected: true },
-        });
+        const selectedItems =
+            preloaded?.selectedItems ??
+            (await this.prisma.cartItem.findMany({
+                where: { cartId: cart.id, isSelected: true },
+            }));
 
         if (selectedItems.length === 0) {
             // Không có gì để checkout — trả ok=false nhưng không issue cụ thể

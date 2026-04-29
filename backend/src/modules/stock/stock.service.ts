@@ -1,6 +1,6 @@
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import type { Prisma } from 'src/generated/prisma/client';
+import { LedgerChangeType, type Prisma } from 'src/generated/prisma/client';
 import type { StockOperationParams, StockOperationResult } from './dto/stock-operation.dto';
 
 // ============================================================================
@@ -55,7 +55,7 @@ export class StockService {
         // Insert ledger với idempotency key — consumer retry không double.
         const ledgerInserted = await this.appendLedger(tx, {
             skuId,
-            changeType: 'RESERVE',
+            changeType: LedgerChangeType.RESERVE,
             delta: -qty, // negative: trừ available
             balanceAfter,
             orderId,
@@ -138,7 +138,7 @@ export class StockService {
 
         const ledgerInserted = await this.appendLedger(tx, {
             skuId,
-            changeType: 'COMMIT',
+            changeType: LedgerChangeType.COMMIT,
             delta: -qty, // negative: trừ available (đã bán đứt)
             balanceAfter,
             orderId,
@@ -160,7 +160,7 @@ export class StockService {
         tx: Prisma.TransactionClient,
         params: {
             skuId: string;
-            changeType: 'RESERVE' | 'RELEASE' | 'COMMIT' | 'ADJUST' | 'RESTOCK';
+            changeType: LedgerChangeType;
             delta: number;
             balanceAfter: number;
             orderId: string;
