@@ -2,19 +2,21 @@ import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ReservationExpiryProcessor } from './processors/reservation-expiry.processor';
+import { OrderModule } from '@modules/order/order.module';
+import { RESERVATION_EXPIRY_QUEUE } from './jobs.constants';
 
 // ============================================================================
 // JobsModule — BullMQ delayed jobs cho reservation expiry + future business jobs.
 //
 // Global vì @InjectQueue cần available ở CheckoutService (enqueue khi tạo Order).
 //
-// Queue name constant export — caller import để @InjectQueue type-safe.
+// Queue name constant nằm trong jobs.constants.ts để tránh circular import
+// giữa module registration, producer và processor.
 // ============================================================================
-
-export const RESERVATION_EXPIRY_QUEUE = 'reservation-expiry';
 
 @Module({
     imports: [
+        OrderModule,
         // Connection global cho mọi BullMQ queue/worker.
         BullModule.forRootAsync({
             imports: [ConfigModule],

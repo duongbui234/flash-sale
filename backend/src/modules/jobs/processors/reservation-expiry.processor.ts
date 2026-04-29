@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { OrderService } from '@modules/order/order.service';
 import { OrderStatus } from 'src/generated/prisma/client';
-import { RESERVATION_EXPIRY_QUEUE } from '../jobs.module';
+import { RESERVATION_EXPIRY_QUEUE } from '../jobs.constants';
 
 // ============================================================================
 // ReservationExpiryProcessor — handler cho delayed job 15min sau khi Order tạo.

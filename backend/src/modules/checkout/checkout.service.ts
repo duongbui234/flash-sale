@@ -20,7 +20,7 @@ import { StockService } from '@modules/stock/stock.service';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { ORDER_ROUTING_KEYS } from '@modules/messaging/topology';
 import { OrderPlacedEvent } from '@modules/order/events/order-placed.event';
-import { RESERVATION_EXPIRY_QUEUE } from '@modules/jobs/jobs.module';
+import { RESERVATION_EXPIRY_QUEUE } from '@modules/jobs/jobs.constants';
 
 import { CheckoutDto } from './dto/checkout.dto';
 import { CHECKOUT_ERROR_CODE, SHIPPING_FEE_FLAT } from './checkout.constants';
