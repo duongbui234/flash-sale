@@ -121,3 +121,4 @@ backend/prisma/**/*.js.map
 .claude/settings.local.json
 .claude/logs/
 .claude/*.log
+.gitnexus
