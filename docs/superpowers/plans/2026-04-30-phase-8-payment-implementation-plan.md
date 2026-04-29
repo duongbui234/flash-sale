@@ -27,7 +27,7 @@ git status
 
 # 3. Confirm services running
 docker compose ps                    # All healthy
-curl http://localhost:3001/health    # Backend up
+curl http://localhost:3000/health    # Backend up
 
 # 4. Confirm Prisma can connect
 cd backend && pnpm prisma db pull --print
@@ -1663,7 +1663,7 @@ describe('VNPayProvider', () => {
     VNPAY_HASH_SECRET: 'TESTHASHSECRET12345678901234567890ABC',
     VNPAY_BASE_URL: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
     VNPAY_API_URL: 'https://sandbox.vnpayment.vn/merchant_webapi/api/transaction',
-    VNPAY_IPN_URL: 'http://localhost:3001/webhooks/vnpay/ipn',
+    VNPAY_IPN_URL: 'http://localhost:3000/webhooks/vnpay/ipn',
     VNPAY_RETURN_URL: 'http://localhost:3000/payment/result',
     VNPAY_API_TIMEOUT_MS: 30000,
     VNPAY_LOCALE: 'vn',
@@ -5478,12 +5478,12 @@ If error "Circular dependency", check `forwardRef(() => OrderModule)`.
 
 ```bash
 # Get JWT token first (via existing login)
-TOKEN=$(curl -s -X POST http://localhost:3001/auth/login \
+TOKEN=$(curl -s -X POST http://localhost:3000/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"buyer@test.com","password":"Test@123"}' | jq -r '.data.accessToken')
 
 # Test GET (should 404 since no payment yet)
-curl http://localhost:3001/payments/00000000-0000-0000-0000-000000000000 \
+curl http://localhost:3000/payments/00000000-0000-0000-0000-000000000000 \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -5568,12 +5568,12 @@ pnpm start:dev
 
 ```bash
 # Login
-TOKEN=$(curl -s -X POST http://localhost:3001/auth/login \
+TOKEN=$(curl -s -X POST http://localhost:3000/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"buyer@test.com","password":"Test@123"}' | jq -r '.data.accessToken')
 
 # Checkout (creates groupId)
-GROUP=$(curl -s -X POST http://localhost:3001/checkout \
+GROUP=$(curl -s -X POST http://localhost:3000/checkout \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Idempotency-Key: 11111111-1111-1111-1111-111111111111' \
   -H 'Content-Type: application/json' \
@@ -5590,7 +5590,7 @@ echo "groupId=$GROUP"
 - [ ] **Step 11.3.3: Create Mock payment**
 
 ```bash
-curl -s -X POST http://localhost:3001/payments \
+curl -s -X POST http://localhost:3000/payments \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Idempotency-Key: 22222222-2222-2222-2222-222222222222' \
   -H 'Content-Type: application/json' \
@@ -5608,7 +5608,7 @@ Expected: Response with `paymentId`, `paymentUrl` containing `mock-pending`, `ex
 ```bash
 sleep 4
 PAYMENT_ID=<paymentId from previous step>
-curl -s http://localhost:3001/payments/$PAYMENT_ID \
+curl -s http://localhost:3000/payments/$PAYMENT_ID \
   -H "Authorization: Bearer $TOKEN" | jq .
 ```
 
@@ -6095,7 +6095,7 @@ See `docs/superpowers/specs/2026-04-30-phase-8-payment-design.md` Section 2 for 
 1. Register: https://sandbox.vnpayment.vn → request merchant account
 2. Receive `vnp_TmnCode` + `vnp_HashSecret` via email
 3. Configure `.env.local` với credentials
-4. Use ngrok cho IPN URL: `ngrok http 3001` → set `VNPAY_IPN_URL=<ngrok-url>/webhooks/vnpay/ipn`
+4. Use ngrok cho IPN URL: `ngrok http 3000` → set `VNPAY_IPN_URL=<ngrok-url>/webhooks/vnpay/ipn`
 
 ### Mock Provider (Local Dev)
 Use `provider: 'MOCK'` trong POST /payments. Auto-confirm sau `MOCK_PAYMENT_DELAY_MS` (default 3s).
