@@ -45,6 +45,18 @@ export const PERMISSION_DEFS = {
             description: 'Upload files (presigned URL)',
         },
     },
+    PAYMENT: {
+        READ: { key: 'payment:read', description: 'View payment details' },
+        CREATE: { key: 'payment:create', description: 'Initiate payment for order group' },
+        REFUND: {
+            key: 'payment:refund',
+            description: 'Trigger full refund (admin only)',
+        },
+        AUDIT: {
+            key: 'payment:audit',
+            description: 'Access raw VNPay request/response payloads (PII risk)',
+        },
+    },
 } as const;
 
 // ── Frontend-friendly constants (just the key strings) ─────
@@ -92,6 +104,8 @@ export const ROLE_PERMISSIONS = {
         PERMISSIONS.CART.DELETE,
         PERMISSIONS.ORDER.READ,
         PERMISSIONS.ORDER.CREATE,
+        PERMISSIONS.PAYMENT.READ,
+        PERMISSIONS.PAYMENT.CREATE,
     ] as const,
 };
 
@@ -114,5 +128,7 @@ export type AppPermission = CollectKeys<typeof PERMISSIONS>;
 // → 'product:read' | 'product:create' | 'product:update' | 'product:delete'
 //   | 'product:manage-sub' | 'order:read' | 'order:create' | 'order:update'
 //   | 'order:delete' | 'shop:read' | ... | 'upload:create'
+
+
 
 
