@@ -15,6 +15,7 @@ model User {
   shops             Shop[]
   orders            Order[]
   carts             Cart[]
+  payments          Payment[]
   sellerApplication SellerApplication?
 
   @@map("users")

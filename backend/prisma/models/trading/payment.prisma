@@ -1,0 +1,118 @@
+// ════════════════════════════════════════════════════════════════════
+// Payment domain — 1 lượt thanh toán cho N Orders (cùng groupId)
+// ════════════════════════════════════════════════════════════════════
+
+model Payment {
+  id String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+
+  // Soft-link tới Order.groupId (1:N qua logical grouping, không FK entity)
+  groupId String @map("group_id") @db.Uuid
+
+  // FK tới iam.users (Phase 1.4 enforce). SetNull để giữ payment record sau user xoá account
+  userId String? @map("user_id") @db.Uuid
+
+  // Money — Decimal(19,4) per Phase 0 Money Policy
+  amount         Decimal @db.Decimal(19, 4)
+  refundedAmount Decimal @default(0) @map("refunded_amount") @db.Decimal(19, 4)
+  currencyCode   String  @default("VND") @map("currency_code")
+
+  // Provider info
+  provider      PaymentProvider
+  providerTxnId String?         @unique @map("provider_txn_id")
+
+  // Lifecycle
+  status     PaymentStatus @default(PENDING)
+  paidAt     DateTime?     @map("paid_at")
+  expiredAt  DateTime      @map("expired_at")
+  failedAt   DateTime?     @map("failed_at")
+  refundedAt DateTime?     @map("refunded_at")
+
+  // Audit / observability
+  metadata    Json?
+  failureCode String? @map("failure_code")
+
+  // Optimistic lock (consistent với Order.version)
+  version Int @default(0)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  user         User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  transactions PaymentTransaction[]
+
+  @@index([groupId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, expiredAt]) // Cron query: WHERE status=PENDING AND expiredAt < now()
+  @@map("payments")
+  @@schema("trading")
+}
+
+// ════════════════════════════════════════════════════════════════════
+// PaymentTransaction — Audit log mọi tương tác với gateway
+// ════════════════════════════════════════════════════════════════════
+
+model PaymentTransaction {
+  id        String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  paymentId String @map("payment_id") @db.Uuid
+
+  type   PaymentTransactionType
+  status PaymentTransactionStatus
+  amount Decimal @db.Decimal(19, 4)
+
+  // Provider's reference cho transaction này (vnp_TransactionNo cho webhook, refund_id cho refund)
+  // UNIQUE for webhook idempotency (Layer 2 of 3-layer defense)
+  providerRef  String? @map("provider_ref")
+  providerCode String? @map("provider_code")
+  errorMessage String? @map("error_message")
+
+  // Audit data — raw payload để debug dispute
+  rawRequest  Json? @map("raw_request")
+  rawResponse Json? @map("raw_response")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId, createdAt(sort: Desc)])
+  @@index([providerRef])
+  @@map("payment_transactions")
+  @@schema("trading")
+}
+
+// ════════════════════════════════════════════════════════════════════
+// Enums
+// ════════════════════════════════════════════════════════════════════
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  EXPIRED
+  REFUNDED
+
+  @@schema("trading")
+}
+
+enum PaymentProvider {
+  VNPAY
+  MOCK // Dev/test only — guard ở Service layer khi NODE_ENV=production
+
+  @@schema("trading")
+}
+
+enum PaymentTransactionType {
+  CHARGE  // Khi tạo URL thanh toán
+  WEBHOOK // Khi nhận IPN từ provider
+  REFUND  // Khi admin trigger refund
+
+  @@schema("trading")
+}
+
+enum PaymentTransactionStatus {
+  PENDING // In-flight (refund đang gọi VNPay API)
+  SUCCESS
+  FAILED
+
+  @@schema("trading")
+}
