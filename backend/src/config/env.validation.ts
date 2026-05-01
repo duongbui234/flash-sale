@@ -38,4 +38,24 @@ export const envValidationSchema = Joi.object({
 
     // Security
     BCRYPT_ROUNDS: Joi.number().min(10).max(14).default(12),
+
+    // Phase 8 — Payment service tuning
+    PAYMENT_TIMEOUT_MINUTES: Joi.number().integer().min(1).max(60).default(15),
+    PAYMENT_EXPIRY_BATCH_SIZE: Joi.number().integer().min(1).max(1000).default(100),
+    PAYMENT_EXPIRY_LOCK_TTL_SECONDS: Joi.number().integer().min(10).max(300).default(50),
+
+    // Phase 8 — VNPay (sandbox.vnpayment.vn)
+    VNPAY_TMN_CODE: Joi.string().optional().allow(''),
+    VNPAY_HASH_SECRET: Joi.string().optional().allow(''),
+    VNPAY_BASE_URL: Joi.string().uri().default('https://sandbox.vnpayment.vn/paymentv2/vpcpay.html'),
+    VNPAY_API_URL: Joi.string().uri().default('https://sandbox.vnpayment.vn/merchant_webapi/api/transaction'),
+    VNPAY_IPN_URL: Joi.string().uri().optional().allow(''),
+    VNPAY_RETURN_URL: Joi.string().uri().default('http://localhost:3000/payment/result'),
+    VNPAY_API_TIMEOUT_MS: Joi.number().integer().min(5000).max(60000).default(30000),
+    VNPAY_LOCALE: Joi.string().valid('vn', 'en').default('vn'),
+
+    // Phase 8 — Mock provider (dev/test only)
+    MOCK_PAYMENT_DELAY_MS: Joi.number().integer().min(0).max(60000).default(3000),
+    MOCK_PAYMENT_FAIL_RATE: Joi.number().min(0).max(1).default(0),
+    MOCK_HASH_SECRET: Joi.string().min(10).default('mock-dev-secret-not-for-production'),
 });

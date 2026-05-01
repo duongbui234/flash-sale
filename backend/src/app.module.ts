@@ -44,6 +44,7 @@ import { IdempotencyModule } from '@modules/idempotency/idempotency.module';
 import { OrderModule } from '@modules/order/order.module';
 import { SagaModule } from '@modules/saga/saga.module';
 import { JobsModule } from '@modules/jobs/jobs.module';
+import { PaymentModule } from '@modules/payment/payment.module';
 
 @Module({
     imports: [
@@ -76,6 +77,7 @@ import { JobsModule } from '@modules/jobs/jobs.module';
         OrderModule,
         SagaModule,
         JobsModule,
+        PaymentModule,
         OutboxModule,
         MessagingModule,
         HealthModule,

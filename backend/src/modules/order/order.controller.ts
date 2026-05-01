@@ -4,7 +4,6 @@ import {
     Controller,
     ForbiddenException,
     Get,
-    NotFoundException,
     Param,
     ParseUUIDPipe,
     Patch,
@@ -164,35 +163,8 @@ export class OrderController {
         });
     }
 
-    // ─── DEV-ONLY STUB ──────────────────────────────────────────────
-
-    /**
-     * Dev stub — Phase 8 Payment chưa wire, dùng endpoint này để E2E test transition.
-     * Trả 404 trong production — không leak attack surface.
-     */
-    @Post(':id/_dev/mark-paid')
-    @RequirePermissions('order:update')
-    @UseIdempotency()
-    @ApiOperation({ summary: '[DEV ONLY] Force PENDING → PAID — defer Phase 8 wire payment provider' })
-    async devMarkPaid(@Param('id', new ParseUUIDPipe({ version: undefined })) orderId: string, @Req() req: Request) {
-        if (process.env['NODE_ENV'] === 'production') {
-            throw new NotFoundException();
-        }
-        const user = req.user as AuthenticatedUser;
-        if (user.role !== 'ADMIN') {
-            throw new ForbiddenException({
-                code: 'DEV_STUB_ADMIN_ONLY',
-                message: 'Dev mark-paid chỉ admin được dùng',
-            });
-        }
-
-        return this.orderService.transition({
-            orderId,
-            toStatus: OrderStatus.PAID,
-            changedBy: 'SYSTEM:DEV',
-            reason: 'dev-stub-mark-paid',
-        });
-    }
+    // Phase 8: dev stub `_dev/mark-paid` đã removed. Dùng Mock provider qua POST /payments
+    // với { provider: 'MOCK' } để test PENDING → PAID flow đầy đủ end-to-end.
 
     // ─── Ownership helpers ──────────────────────────────────────────
     // Inline trong controller cho Step 13 đơn giản. Phase 14 có thể migrate
