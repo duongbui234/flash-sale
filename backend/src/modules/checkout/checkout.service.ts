@@ -236,7 +236,7 @@ export class CheckoutService {
                 { orderId: order.id },
                 {
                     delay: RESERVATION_TTL_MS,
-                    jobId: `expire:${order.id}`,
+                    jobId: `expire-${order.id}`,
                 },
             );
         }
