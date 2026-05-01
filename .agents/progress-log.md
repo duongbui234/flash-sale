@@ -5,6 +5,39 @@
 
 ---
 
+## Phase 8 — Payment Integration (2026-05-02)
+
+**Status**: ✅ Done backend (commits: `0aba2dc` schema → `5da79fb` constraints → `60fac68` permissions → `bc1cd91` interface → `9d94fd4` registry → `7a60046` core). Saga orchestrator + Frontend (8.6) defer.
+**Key deliverables**: Payment + PaymentTransaction schema (FK SetNull/Cascade + 4 enums + CHECK + partial unique `WHERE status=PENDING`), VNPayProvider (HMAC-SHA512 + amount × 100 + UTC+7 + 13 response codes) + MockProvider (BullMQ delayed auto-confirm + HMAC-SHA256 + fail rate config), PaymentService với 3-layer idempotent webhook (status check + providerRef UNIQUE + optimistic version) + atomic Payment+N Orders+N OutboxEvents trong cùng `$transaction` qua `OrderService.transition({tx})`, full refund flow (admin-only + VNPay refund pipe-delimited HMAC), 15-min timeout cron với Redis SETNX distributed lock + Lua atomic release.
+
+**Critical files**:
+- `backend/prisma/models/trading/payment.prisma` — Payment + PaymentTransaction + 4 native enums
+- `backend/src/modules/payment/payment.service.ts` — createPayment (split-tx) + handleWebhook (3-layer idempotent) + refund + expireSinglePayment
+- `backend/src/modules/payment/providers/vnpay/vnpay.signer.ts` — pure HMAC class (5 encoding rules) + UTC+7 formatVNDate
+- `backend/src/modules/payment/providers/mock/mock-confirm.processor.ts` — BullMQ worker auto-fire webhook, configurable fail rate distribution
+- `backend/src/modules/payment/payment-expiry.service.ts` — cron `@EVERY_MINUTE` + multi-instance lock
+- `backend/src/modules/payment/payment.module.ts` — conditional Mock registration (`NODE_ENV !== 'production'`)
+- 2 migrations: `20260430163500_add_payment_tables`, `20260430NNNNNN_add_payment_constraints`
+
+**Architectural decisions**:
+- **Payment ↔ Order direct coupling trong monolith**: `PaymentService` import `OrderService.transition({tx})` qua optional tx param — atomic cross-aggregate, không qua EventBus (race risk). Phase 18 microservice replace bằng gRPC, giữ pattern (ADR #17)
+- **Provider abstraction qua multi-injection Registry** thay Factory: thêm provider không sửa Registry class, conditional `useExisting` cho Mock chỉ ở dev (ADR #16). PaymentProviderRegistry constructor defensive — handle array vs single vs undefined (NestJS multi-injection edge case)
+- **3-layer idempotent webhook defense**: (1) `Idempotency-Key` HTTP header reuse Phase 7, (2) `PaymentTransaction.providerRef` UNIQUE catch P2002 → IdempotentReplayException, (3) optimistic `version` ở UPDATE Payment catch race với cron expire (ADR #18)
+- **Split-tx pattern cho createPayment**: provider call OUTSIDE `$transaction` (slow API ≤ 30s) → tránh long-running tx lock. Compensate FAILED nếu provider throw. Tx 2 ngắn cho audit + providerTxnId update
+- **`SkipResponseTransform` decorator** cho VNPay IPN return `{ RspCode, Message }` exact format (provider spec) — không wrap qua `ResponseDto` global interceptor
+- **Saga orchestrator defer** — Phase 7 `SagaState.aggregateId=orderId` không có groupId column, query JSONB phức tạp → Phase 12 revisit. Phase 8 chỉ emit CQRS events, saga state advance defer
+
+**Gotchas**:
+- Multi-TS version conflict: ts-jest dùng root TS 6.0.2 (yêu cầu `ignoreDeprecations: "6.0"`) còn `npx tsc` dùng backend TS 5.9.3 (chỉ accept `"5.0"`). Fix: `ignoreDeprecations: "5.0"` trong tsconfig + `diagnostics.ignoreCodes: [5101]` trong jest config
+- Prisma 7 generate ESM imports với `.js` extension → Jest không resolve → cần `moduleNameMapper: '^(\\.{1,2}/.*)\\.js$': '$1'`
+- @types/jest globals không pickup với `module: "nodenext"` → spec files phải explicit `import { describe, it, expect } from '@jest/globals'`
+- Prisma `updated_at` NOT NULL không có DEFAULT (Prisma `@updatedAt` app-level) → raw SQL INSERT bypass Prisma fail NOT NULL trước khi tới CHECK
+- ESLint `require-await` strict: provider methods sync-only (Mock/VNPay createPayment, getPaymentStatus) phải drop `async` keyword + return `Promise.resolve(...)`. Pattern này đụng 5 method
+- NestJS multi-injection Symbol token với `multi: true` → Provider type missing `multi` field ở @nestjs/common (TS narrowing issue) → cast `as Provider` workaround. Test dùng array `useValue: [...]` thay multi tránh hoàn toàn
+
+**Commit**: Main `7a60046 feat(phase8): payment integration backend` (44 files, +2248/-61). Plus 5 incremental commits cho schema/permissions/interface/registry. Spec + plan tại `docs/superpowers/specs/2026-04-30-phase-8-payment-design.md` + `docs/superpowers/plans/2026-04-30-phase-8-payment-implementation-plan.md`.
+
+
 ## Phase 7 — Order Processing & Saga (2026-04-27)
 
 **Status**: ✅ Done (commits: refactor `9307acc` + Phase 7 incremental commits per User nhịp riêng)

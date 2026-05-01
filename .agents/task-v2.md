@@ -473,48 +473,59 @@
 
 ---
 
-## Phase 8: Payment Integration [NOT STARTED]
+## Phase 8: Payment Integration [BACKEND DONE]
 
 > DEP: Phase 7
 > WHY: Revenue flow. Without payment, no business
+> Status 2026-05-02: backend 8.1-8.5 done. MoMo + Saga orchestrator + Frontend (8.6) defer Phase 12/8.6.
 
-### 8.1 Payment Models
-- [ ] **[Prisma] Payment model**: groupId, userId, amount, provider, providerTxnId, status, paidAt, expiredAt, metadata
-- [ ] **[Prisma] PaymentTransaction model**: paymentId, type (CHARGE/REFUND/WEBHOOK), amount, providerRef, rawRequest, rawResponse, status
+### 8.1 Payment Models [DONE]
+- [x] **[Prisma] Payment model**: groupId, userId, amount, refundedAmount, provider, providerTxnId, status, paidAt, failedAt, refundedAt, expiredAt, failureCode, version, metadata
+- [x] **[Prisma] PaymentTransaction model**: paymentId, type (CHARGE/REFUND/WEBHOOK), amount, providerRef (UNIQUE), providerCode, errorMessage, rawRequest, rawResponse, status (PENDING/SUCCESS/FAILED)
+- [x] CHECK constraints + partial unique `WHERE status='PENDING'` (Migration 2)
+- [x] Native enums: PaymentStatus, PaymentProvider, PaymentTransactionType, PaymentTransactionStatus
+- [x] Permissions seed: payment:create/read/refund/audit (USER read+create, ADMIN all)
 
-### 8.2 Payment Provider Abstraction
+### 8.2 Payment Provider Abstraction [DONE]
 > WHY: Switch VNPay <-> MoMo <-> ZaloPay without changing business code
 
-- [ ] **[NestJS] IPaymentProvider interface**: createPayment(), verifyWebhook(), refund(), getStatus()
-- [ ] **[NestJS] VNPayProvider**: implement IPaymentProvider
-  - createPayment() -> generate VNPay redirect URL
-  - verifyWebhook() -> verify HMAC signature
-  - refund() -> call VNPay refund API
-- [ ] **[NestJS] MoMoProvider**: implement IPaymentProvider (optional, Phase 2)
-- [ ] **[NestJS] PaymentProviderFactory**: select provider by config/order
+- [x] **[NestJS] IPaymentProvider interface**: createPayment(), verifyWebhook(), refund(), getPaymentStatus()
+- [x] **[NestJS] VNPayProvider**: implement IPaymentProvider
+  - createPayment() -> generate VNPay redirect URL (HMAC-SHA512 + amount × 100 + UTC+7)
+  - verifyWebhook() -> verify HMAC + 13 response codes mapping
+  - refund() -> call VNPay refund API (pipe-delimited HMAC)
+- [x] **[NestJS] MockProvider**: BullMQ delayed auto-confirm (3s default) + HMAC-SHA256 + fail rate config (replaces dev stub `_dev/mark-paid`)
+- [ ] **[NestJS] MoMoProvider**: defer Phase 8.7 (optional)
+- [x] **[NestJS] PaymentProviderRegistry**: multi-injection token pattern thay Factory (ADR #16)
 
-### 8.3 Payment Service
-- [ ] **[NestJS] PaymentService**:
-  - createPayment(groupId, amount, provider) -> generate payment URL
-  - handleWebhook(provider, payload) -> verify + process
-    - Idempotent: check providerTxnId uniqueness
-    - INSERT PaymentTransaction
-    - UPDATE Payment status
-    - Emit payment.confirmed or payment.failed
-  - refund(paymentId, amount, reason) -> call provider refund API
-  - getPaymentStatus(paymentId)
+### 8.3 Payment Service [DONE]
+- [x] **[NestJS] PaymentService**:
+  - createPayment(groupId, provider, returnUrl) -> generate payment URL (split-tx pattern)
+  - handleWebhook(provider, payload) -> verify HMAC + process atomic
+    - 3-layer idempotent: status check + providerRef UNIQUE + optimistic version (ADR #18)
+    - INSERT PaymentTransaction(WEBHOOK)
+    - UPDATE Payment status COMPLETED/FAILED + N Orders status PAID/CANCELLED + N OutboxEvents trong cùng `$transaction`
+    - Direct call OrderService.transition({tx}) cho cross-aggregate atomic (ADR #17)
+    - Emit PaymentConfirmedEvent/PaymentFailedEvent qua CQRS EventBus AFTER commit
+  - refund(paymentId, reason) -> call provider refund API + UPDATE Payment REFUNDED + N Orders REFUNDED + audit log
+  - expireSinglePayment(id, version) -> cron handler atomic
+  - getPaymentForUser(id, userId) với ownership check
 
-### 8.4 Webhook Controller
-- [ ] **[NestJS] WebhookController**:
-  - POST /webhooks/vnpay (VNPay IPN callback)
-  - POST /webhooks/momo (MoMo callback)
-  - Verify HMAC signature before processing
-  - Return proper response format per provider
+### 8.4 Webhook Controller [DONE]
+- [x] **[NestJS] VNPayWebhookController**:
+  - GET /webhooks/vnpay/ipn (server-to-server, HMAC verified, exact format `{ RspCode, Message }` qua `@SkipResponseTransform()`)
+  - GET /webhooks/vnpay/return (browser display only, không xử lý logic)
+  - Rate limit 100/s
+- [x] **[NestJS] MockWebhookController**: POST /webhooks/mock/ipn (dev only, manual trigger fallback)
+- [ ] **[NestJS] MoMoWebhookController**: defer Phase 8.7
+- [x] **[NestJS] RefundController**: POST /admin/payments/:id/refund + GET /admin/payments + /:id/transactions (ADMIN only)
+- [x] **[NestJS] PaymentController**: POST /payments + GET /payments/:id (USER, idempotent, rate-limited)
 
-### 8.5 Payment Timeout
-- [ ] **[NestJS] Cron job**: find payments WHERE status = PENDING AND expiredAt < now()
-  - UPDATE Payment status = FAILED
-  - Trigger order cancellation cascade
+### 8.5 Payment Timeout [DONE]
+- [x] **[NestJS] PaymentExpiryService**: cron `@EVERY_MINUTE` + Redis SETNX distributed lock + Lua atomic release
+  - Find payments WHERE status='PENDING' AND expiredAt < now() LIMIT 100
+  - Per-payment isolation: optimistic version + atomic UPDATE Payment EXPIRED + N Orders CANCELLED + N OutboxEvents
+  - Emit PaymentExpiredEvent
 
 ### 8.6 **[NEW] Frontend — Cart + Checkout + Payment UI** [NOT STARTED]
 > DEP: Phase 6 backend ✅, Phase 7 Order Saga, Phase 8 Payment
@@ -987,3 +998,6 @@
 | 13 | FK constraints | ON in monolith, OFF in microservices | 1 |
 | 14 | File dedup | Checksum + Reference counting | 5 |
 | 15 | Notification | Multi-channel dispatcher | 10 |
+| 16 | Payment Provider abstraction | Multi-injection Registry (vs Factory) | 8 |
+| 17 | Payment ↔ Order coupling | Direct call in $transaction (monolith) | 8 |
+| 18 | Payment idempotency | 3-layer defense (Idempotency-Key + DB unique × 2) | 8 |
