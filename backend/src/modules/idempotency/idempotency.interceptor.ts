@@ -12,7 +12,7 @@ import { firstValueFrom, Observable, of } from 'rxjs';
 import type { Request, Response } from 'express';
 import { hashRequestBody } from './canonicalize.util';
 import { IdempotencyService } from './idempotency.service';
-import { USE_IDEMPOTENCY_KEY, type UseIdempotencyOptions } from './decorators/use-idempotency.decorator';
+import { USE_IDEMPOTENCY_KEY, type UseIdempotencyOptions } from './idempotency.constants';
 
 interface JwtUser {
     id: string;

@@ -12,8 +12,11 @@ import { UnsupportedPaymentProviderException } from '../exceptions/unsupported-p
 export class PaymentProviderRegistry {
     private readonly providers = new Map<PaymentProviderEnum, IPaymentProvider>();
 
-    constructor(@Inject(PAYMENT_PROVIDER) providers: IPaymentProvider[]) {
-        for (const provider of providers) {
+    constructor(@Inject(PAYMENT_PROVIDER) providers: IPaymentProvider[] | IPaymentProvider) {
+        // NestJS multi-injection có thể trả về single instance nếu chỉ 1 provider
+        // hoặc undefined nếu không có. Defensive normalize → array.
+        const list = Array.isArray(providers) ? providers : providers ? [providers] : [];
+        for (const provider of list) {
             this.providers.set(provider.name, provider);
         }
     }

@@ -1,12 +1,8 @@
 import { applyDecorators, SetMetadata, UseInterceptors } from '@nestjs/common';
 import { IdempotencyInterceptor } from '../idempotency.interceptor';
+import { USE_IDEMPOTENCY_KEY, type UseIdempotencyOptions } from '../idempotency.constants';
 
-export const USE_IDEMPOTENCY_KEY = 'use-idempotency';
-
-export interface UseIdempotencyOptions {
-    /** True (default) → header bắt buộc, thiếu → 400. False → optional, thiếu thì pass-through. */
-    required?: boolean;
-}
+export { USE_IDEMPOTENCY_KEY, UseIdempotencyOptions };
 
 /**
  * Áp dụng cho HTTP mutation endpoint (POST/PATCH/DELETE) cần idempotency.

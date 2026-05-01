@@ -24,6 +24,7 @@
     "dependencies": {
         "@flash-sale/shared-types": "*",
         "@golevelup/nestjs-rabbitmq": "^9.0.0",
+        "@nestjs/axios": "^4.0.1",
         "@nestjs/bullmq": "^11.0.4",
         "@nestjs/common": "^11.0.1",
         "@nestjs/config": "^4.0.3",
@@ -43,6 +44,7 @@
         "@prisma/adapter-pg": "^7.5.0",
         "@prisma/client": "^7.5.0",
         "amqplib": "^1.0.3",
+        "axios": "^1.15.2",
         "bcrypt": "^6.0.0",
         "bullmq": "^5.76.2",
         "class-transformer": "^0.5.1",
@@ -109,7 +111,9 @@
                 "ts-jest",
                 {
                     "diagnostics": {
-                        "ignoreCodes": [5101]
+                        "ignoreCodes": [
+                            5101
+                        ]
                     }
                 }
             ]
