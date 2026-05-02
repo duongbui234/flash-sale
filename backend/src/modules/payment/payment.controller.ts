@@ -21,6 +21,7 @@ import { UseIdempotency } from '@modules/idempotency/decorators/use-idempotency.
 
 import { PaymentService } from './payment.service';
 import { CreatePaymentDto, CreatePaymentResponseDto } from './dto/create-payment.dto';
+import { PaymentProviderInfoDto } from './dto/payment-provider-info.dto';
 
 interface AuthenticatedUser {
     id: string;
@@ -69,6 +70,16 @@ export class PaymentController {
             provider: result.provider,
             expiredAt: result.expiredAt.toISOString(),
         };
+    }
+
+    // QUAN TRỌNG: route '/providers' phải đặt TRƯỚC '/:id' để NestJS không
+    // match 'providers' thành UUID param (sẽ fail ParseUUIDPipe).
+    @Get('providers')
+    @RequirePermissions('payment:read')
+    @RateLimit({ max: 60, windowMs: 60_000 })
+    @ApiOperation({ summary: 'List payment providers khả dụng' })
+    listProviders(): PaymentProviderInfoDto[] {
+        return this.paymentService.listProviders();
     }
 
     @Get(':id')

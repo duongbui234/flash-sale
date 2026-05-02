@@ -6,9 +6,9 @@ export class CreatePaymentDto {
     @IsUUID('all')
     groupId!: string;
 
-    @ApiProperty({ enum: ['VNPAY', 'MOCK'] })
-    @IsIn(['VNPAY', 'MOCK'])
-    provider!: 'VNPAY' | 'MOCK';
+    @ApiProperty({ enum: ['VNPAY', 'MOCK', 'MOMO'] })
+    @IsIn(['VNPAY', 'MOCK', 'MOMO'])
+    provider!: 'VNPAY' | 'MOCK' | 'MOMO';
 
     @ApiProperty({ description: 'URL FE redirect sau thanh toán' })
     @IsUrl({ require_tld: false })
@@ -33,7 +33,7 @@ export class CreatePaymentResponseDto {
     @ApiProperty()
     currencyCode!: string;
 
-    @ApiProperty({ enum: ['VNPAY', 'MOCK'] })
+    @ApiProperty({ enum: ['VNPAY', 'MOCK', 'MOMO'] })
     provider!: string;
 
     @ApiProperty({ format: 'date-time' })
