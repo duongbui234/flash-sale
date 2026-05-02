@@ -14,6 +14,7 @@ import { PrismaService } from 'src/core/database/prisma.service';
 import { PaymentRepository, AdminPaymentFilter } from './payment.repository';
 import { PaymentConfig } from './payment.config';
 import { PaymentProviderRegistry } from './providers/payment-provider.registry';
+import { PaymentProviderInfoDto } from './dto/payment-provider-info.dto';
 import { OrderService } from '@modules/order/order.service';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 
@@ -31,7 +32,7 @@ export interface CreatePaymentInput {
     userId: string;
     dto: {
         groupId: string;
-        provider: 'VNPAY' | 'MOCK';
+        provider: 'VNPAY' | 'MOCK' | 'MOMO';
         returnUrl: string;
         locale?: 'vn' | 'en';
     };
@@ -660,6 +661,22 @@ export class PaymentService {
         const payment = await this.repo.findById(paymentId);
         if (!payment) throw new NotFoundException(`Payment ${paymentId} not found`);
         return this.repo.getTransactionsForPayment(paymentId);
+    }
+
+    // Liệt kê các payment provider khả dụng cho FE — ẩn MOCK ở production
+    listProviders(): PaymentProviderInfoDto[] {
+        const isProd = process.env.NODE_ENV === 'production';
+        // Metadata hiển thị (displayName + logo) — keys khớp PaymentProvider enum
+        const PROVIDER_META: Record<PaymentProviderEnum, Omit<PaymentProviderInfoDto, 'name'>> = {
+            VNPAY: { displayName: 'VNPay', logoUrl: '/logos/vnpay.svg', enabled: true },
+            MOMO: { displayName: 'MoMo', logoUrl: '/logos/momo.svg', enabled: true },
+            MOCK: { displayName: 'Mock (Dev)', logoUrl: '/logos/mock.svg', enabled: true },
+        };
+
+        return this.registry
+            .available()
+            .filter((name) => !(isProd && name === 'MOCK'))
+            .map((name) => ({ name: name as PaymentProviderInfoDto['name'], ...PROVIDER_META[name] }));
     }
 
     // ─── Helpers ──────────────────────────────────────────────────

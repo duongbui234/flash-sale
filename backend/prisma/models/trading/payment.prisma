@@ -58,7 +58,7 @@ model PaymentTransaction {
 
   type   PaymentTransactionType
   status PaymentTransactionStatus
-  amount Decimal @db.Decimal(19, 4)
+  amount Decimal                  @db.Decimal(19, 4)
 
   // Provider's reference cho transaction này (vnp_TransactionNo cho webhook, refund_id cho refund)
   // UNIQUE for webhook idempotency (Layer 2 of 3-layer defense)
@@ -96,15 +96,16 @@ enum PaymentStatus {
 
 enum PaymentProvider {
   VNPAY
+  MOMO // Phase 8.7 — sandbox dùng shared credentials từ docs developers.momo.vn
   MOCK // Dev/test only — guard ở Service layer khi NODE_ENV=production
 
   @@schema("trading")
 }
 
 enum PaymentTransactionType {
-  CHARGE  // Khi tạo URL thanh toán
+  CHARGE // Khi tạo URL thanh toán
   WEBHOOK // Khi nhận IPN từ provider
-  REFUND  // Khi admin trigger refund
+  REFUND // Khi admin trigger refund
 
   @@schema("trading")
 }

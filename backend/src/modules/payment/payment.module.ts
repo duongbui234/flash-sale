@@ -24,6 +24,11 @@ import { PaymentProviderRegistry } from './providers/payment-provider.registry';
 import { VNPayProvider } from './providers/vnpay/vnpay.provider';
 import { VNPayConfig } from './providers/vnpay/vnpay.config';
 
+import { MoMoProvider } from './providers/momo/momo.provider';
+import { MoMoConfig } from './providers/momo/momo.config';
+import { MoMoSigner } from './providers/momo/momo.signer';
+import { MoMoWebhookController } from './webhooks/momo-webhook.controller';
+
 import { MockProvider } from './providers/mock/mock.provider';
 import { MOCK_CONFIRM_QUEUE } from './providers/mock/mock.constants';
 import { MockConfig } from './providers/mock/mock.config';
@@ -46,7 +51,13 @@ const mockControllers = isProd ? [] : [MockWebhookController];
 
 @Module({
     imports: [CqrsModule, HttpModule, OrderModule, OutboxModule, IdempotencyModule, AuditModule, ...mockImports],
-    controllers: [PaymentController, VNPayWebhookController, RefundController, ...mockControllers],
+    controllers: [
+        PaymentController,
+        VNPayWebhookController,
+        MoMoWebhookController,
+        RefundController,
+        ...mockControllers,
+    ],
     providers: [
         PaymentService,
         PaymentRepository,
@@ -56,6 +67,10 @@ const mockControllers = isProd ? [] : [MockWebhookController];
         VNPayConfig,
         VNPayProvider,
         { provide: PAYMENT_PROVIDER, useExisting: VNPayProvider, multi: true } as Provider,
+        MoMoConfig,
+        MoMoSigner,
+        MoMoProvider,
+        { provide: PAYMENT_PROVIDER, useExisting: MoMoProvider, multi: true } as Provider,
         ...mockProviders,
     ],
     exports: [PaymentService],
