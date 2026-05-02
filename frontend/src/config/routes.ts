@@ -8,6 +8,18 @@ export const ROUTES = {
         LIST: '/products',
         DETAIL: (id: string) => `/products/${id}`,
     },
+    CART: '/cart',
+    CHECKOUT: {
+        HOME: '/checkout',
+    },
+    PAYMENT: {
+        MOCK_PENDING: (paymentId: string) => `/payment/mock-pending?paymentId=${paymentId}`,
+        RESULT: '/payment/result',
+    },
+    ORDER: {
+        SUCCESS: (groupId: string) => `/order-success/${groupId}`,
+        FAIL: (groupId: string) => `/order-fail/${groupId}`,
+    },
     DASHBOARD: {
         HOME: '/dashboard/products',
         PRODUCTS: '/dashboard/products',
