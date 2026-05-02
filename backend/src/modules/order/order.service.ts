@@ -176,7 +176,12 @@ export class OrderService {
 
     async getUserOrders(
         userId: string,
-        params: { cursor?: { id: string; createdAt: Date } | null; limit: number; status?: OrderStatus },
+        params: {
+            cursor?: { id: string; createdAt: Date } | null;
+            limit: number;
+            status?: OrderStatus;
+            groupId?: string;
+        },
     ) {
         return this.repo.findByUserCursor(userId, params);
     }

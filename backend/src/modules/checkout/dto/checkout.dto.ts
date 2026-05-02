@@ -25,10 +25,14 @@ export class ShippingAddressDto {
     @IsNotEmpty()
     provinceCode!: string;
 
-    @ApiProperty({ example: '001', description: 'Mã quận/huyện' })
+    @ApiProperty({
+        example: '001',
+        description: 'Mã quận/huyện (deprecated từ 7/2025 — VN bỏ cấp huyện)',
+        required: false,
+    })
+    @IsOptional()
     @IsString()
-    @IsNotEmpty()
-    districtCode!: string;
+    districtCode?: string;
 
     @ApiProperty({ example: '00001', description: 'Mã phường/xã' })
     @IsString()

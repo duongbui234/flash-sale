@@ -14,6 +14,7 @@ interface CursorPaginationParams {
     cursor?: { id: string; createdAt: Date } | null;
     limit: number;
     status?: OrderStatus;
+    groupId?: string;
 }
 
 @Injectable()
@@ -52,6 +53,7 @@ export class OrderRepository {
         const where: Prisma.OrderWhereInput = {
             userId,
             ...(params.status ? { status: params.status } : {}),
+            ...(params.groupId ? { groupId: params.groupId } : {}),
         };
 
         // Composite cursor (createdAt, id) — phá tie-break.

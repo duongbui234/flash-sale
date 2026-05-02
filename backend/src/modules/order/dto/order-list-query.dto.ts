@@ -1,6 +1,6 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 import { OrderStatus } from 'src/generated/prisma/client';
 
 // ============================================================================
@@ -42,6 +42,11 @@ export class OrderListQueryDto {
     @IsEnum(OrderStatus, { message: 'status phải là 1 trong PENDING|PAID|PROCESSING|...' })
     @Transform(({ value }: { value: unknown }): unknown => (typeof value === 'string' ? value.toUpperCase() : value))
     status?: OrderStatus;
+
+    @ApiProperty({ format: 'uuid', required: false, description: 'Filter orders theo groupId (multi-shop checkout)' })
+    @IsOptional()
+    @IsUUID('all')
+    groupId?: string;
 }
 
 /**

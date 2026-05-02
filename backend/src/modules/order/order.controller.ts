@@ -58,6 +58,7 @@ export class OrderController {
             cursor,
             limit: query.limit ?? 20,
             status: query.status,
+            groupId: query.groupId,
         });
 
         return {

@@ -1,18 +1,24 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useProductDetailQuery, VariantSelector } from '@/modules/product';
 import type { ProductSku } from '@/modules/product';
+import { useAddCartItemMutation } from '@/modules/cart';
+import { ROUTES } from '@/config/routes';
 import { formatPrice, getPriceRange } from '@/shared/lib/utils/formatters';
 
 export default function ProductDetailPage() {
     const params = useParams();
+    const router = useRouter();
     const id = params.id as string;
 
     const { data: product, isPending, error } = useProductDetailQuery(id);
 
     const [selectedSku, setSelectedSku] = useState<ProductSku | null>(null);
+    const [quantity, setQuantity] = useState(1);
+
+    const addToCart = useAddCartItemMutation();
 
     // Auto-select single SKU khi product load xong và không có attributes (sản phẩm đơn)
     useEffect(() => {
@@ -38,6 +44,28 @@ export default function ProductDetailPage() {
         .reduce((sum, s) => sum + (s.inventory?.totalStock ?? 0), 0);
 
     const displayStock = selectedSku ? (selectedSku.inventory?.totalStock ?? 0) : totalInventoryCount;
+
+    const canBuy = !!selectedSku || product.attributes.length === 0;
+    const isAdding = addToCart.isPending;
+    
+    const decrementQty = () => setQuantity((q) => Math.max(1, q - 1));
+    const incrementQty = () => setQuantity((q) => Math.min(displayStock || 1, q + 1));
+
+    const handleAddToCart = async () => {
+        // Sản phẩm đơn (không có attributes) đã auto-select SKU; sản phẩm có biến thể buộc chọn
+        const sku = selectedSku ?? product.skus.find((s) => s.status === 1);
+        if (!sku) return;
+        await addToCart.mutateAsync({ skuId: sku.id, quantity });
+    };
+
+    const handleBuyNow = async () => {
+        try {
+            await handleAddToCart();
+            router.push(ROUTES.CART);
+        } catch {
+            // Mutation đã show toast lỗi qua useAddCartItemMutation; không redirect
+        }
+    };
 
     return (
         <div className="min-h-screen bg-gray-50 py-8">
@@ -93,17 +121,32 @@ export default function ProductDetailPage() {
                         <div className="mt-8 flex items-center gap-6 border-t border-gray-100 pt-6">
                             <span className="text-sm font-medium text-gray-700 w-24">Số Lượng</span>
                             <div className="flex items-center rounded-sm border border-gray-300">
-                                <button className="px-3 py-1 text-gray-600 hover:bg-gray-100 border-r border-gray-300">
+                                <button
+                                    type="button"
+                                    onClick={decrementQty}
+                                    disabled={quantity <= 1}
+                                    className="px-3 py-1 text-gray-600 hover:bg-gray-100 border-r border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
                                     -
                                 </button>
                                 <input
                                     type="number"
                                     className="w-12 text-center text-sm outline-none"
-                                    defaultValue="1"
-                                    min="1"
+                                    value={quantity}
+                                    min={1}
                                     max={displayStock}
+                                    onChange={(e) => {
+                                        const next = Number(e.target.value);
+                                        if (Number.isNaN(next) || next < 1) return;
+                                        setQuantity(Math.min(displayStock || 1, next));
+                                    }}
                                 />
-                                <button className="px-3 py-1 text-gray-600 hover:bg-gray-100 border-l border-gray-300">
+                                <button
+                                    type="button"
+                                    onClick={incrementQty}
+                                    disabled={quantity >= displayStock}
+                                    className="px-3 py-1 text-gray-600 hover:bg-gray-100 border-l border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
                                     +
                                 </button>
                             </div>
@@ -113,16 +156,21 @@ export default function ProductDetailPage() {
                         {/* Nút hành động */}
                         <div className="mt-8 flex gap-4">
                             <button
+                                type="button"
+                                onClick={handleAddToCart}
+                                disabled={!canBuy || isAdding || displayStock < 1}
                                 className="flex-1 rounded-sm border border-red-500 bg-red-50 py-3 text-red-600 hover:bg-red-100 transition disabled:opacity-50 disabled:cursor-not-allowed"
-                                disabled={!selectedSku && product.attributes.length > 0}
                             >
-                                Thêm Vào Giỏ Hàng
+                                {}
+                                {isAdding ? 'Đang thêm...' : 'Thêm Vào Giỏ Hàng'}
                             </button>
                             <button
+                                type="button"
+                                onClick={handleBuyNow}
+                                disabled={!canBuy || isAdding || displayStock < 1}
                                 className="flex-1 rounded-sm bg-red-600 py-3 text-white hover:bg-red-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
-                                disabled={!selectedSku && product.attributes.length > 0}
                             >
-                                Mua Ngay
+                                {isAdding ? 'Đang xử lý...' : 'Mua Ngay'}
                             </button>
                         </div>
 

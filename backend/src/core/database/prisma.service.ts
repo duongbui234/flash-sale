@@ -8,12 +8,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     private readonly logger = new Logger(PrismaService.name);
     constructor(private readonly configService: ConfigService) {
         const adapter = new PrismaPg({ connectionString: configService.getOrThrow<string>('DATABASE_URL') });
+        const isProduction = configService.getOrThrow<string>('NODE_ENV') === 'production';
+
         super({
             adapter,
-            log:
-                configService.getOrThrow<string>('NODE_ENV') === 'production'
-                    ? ['error']
-                    : ['query', 'info', 'warn', 'error'],
+            log: isProduction ? ['error'] : ['query', 'info', 'warn', 'error'],
+            ...(!isProduction
+                ? {
+                      transactionOptions: {
+                          timeout: 5 * 60 * 1000, // 5 phút để debug trong development
+                          maxWait: 10_000, // chờ tối đa 10s để bắt đầu transaction
+                      },
+                  }
+                : {}),
         });
     }
 
