@@ -9,7 +9,14 @@
 
 ---
 
-> **Legend:** `[ ]` chua lam | `[/]` dang lam | `[x]` xong
+> **Legend:** `[ ]` chưa làm | `[/]` đang làm | `[x]` xong (theo định nghĩa v3 bên dưới)
+>
+> **Status v3 (2026-05-02 — sau Phase 8.6 audit):** Phân biệt giữa "code đã viết" và "feature user dùng được":
+> - **`[x] DONE`** = feature usable end-to-end (BE + UI consume) HOẶC infra thuần (cron, event, provider call) không cần UI
+> - **`[~] BE-only`** = backend implemented nhưng KHÔNG UI nào gọi → business value chưa deliver. Note rõ phase tiếp theo phải build UI
+> - **`[ ]`** = chưa làm gì
+>
+> **Why v3:** Trước đây em tick `[x]` ngay khi BE compile + test pass → tạo ảo giác "Phase 7 done" nhưng thực tế seller không xử lý đơn được, buyer không cancel/track được. Antipattern "API in search of a UI" / "Build trap".
 > **Ky hieu:** `WHY` = ly do ky thuat/business | `DEP` = dependency | `ADR` = Architecture Decision Record
 
 ---
@@ -245,9 +252,10 @@
 - [x] Checksum dedup + reference counting
 - [x] confirmUpload() with statObject verification
 
-### 5.4 **[NEW] Category System** [DONE]
+### 5.4 **[NEW] Category System** [BE-only — UI gap]
 > WHY: San pham phai co phan loai de filter, search, navigation
 > ADR #11: Closure Table cho category tree
+> ⚠️ **UI GAP**: BE đầy đủ (CRUD + tree + breadcrumb) nhưng FE chưa consume — không có category filter trên `/products`, không có category navigation, không có category picker khi seller tạo product. Cần Phase 8.11 (xem cuối Phase 8) để build FE.
 
 - [x] **[Prisma] Category + CategoryClosure models**
   - Category: id, name, slug, iconUrl, level, position, parentId, isActive
@@ -396,10 +404,11 @@
 
 ---
 
-## Phase 7: Order Processing & Saga [DONE]
+## Phase 7: Order Processing & Saga [BE DONE — UI partial]
 
 > DEP: Phase 6
 > WHY: Order lifecycle management, state machine, compensation
+> **UI status 2026-05-02**: 7.3/7.4/7.5/7.6/7.7 internal infra ✅. 7.1 BE đầy đủ nhưng UI mới chỉ cover: buyer xem order qua `/order-success/[groupId]` (Phase 8.6). Còn thiếu UI cho **5 actions buyer/seller** + **timeline view** (xem Phase 8.8 + 8.9).
 
 ### 7.1 Order State Machine
 > ADR #3: Saga Choreography (event-driven, no single coordinator)
@@ -425,16 +434,16 @@
   - getOrder(orderId) with items + statusHistory
   - getOrders(userId, pagination) -> cursor-based
   - getShopOrders(shopId, status?, pagination) -> seller view
-- [x] **[NestJS] OrderController**:
-  - GET /orders (buyer's orders)
-  - GET /orders/:id (order detail + timeline)
-  - POST /orders/:id/cancel (buyer cancel, before SHIPPED)
-  - PATCH /orders/:id/confirm (seller confirms -> PROCESSING)
-  - PATCH /orders/:id/ship { trackingNumber, provider } (seller ships)
+- [x] **[NestJS] OrderController** [BE-only — 5 endpoints không UI]:
+  - [~] GET /orders (buyer's orders) — BE done, UI partial: chỉ /order-success liệt kê theo groupId, **chưa có /orders list page** → Phase 8.9
+  - [~] GET /orders/:id (order detail + timeline) — BE done, **chưa có /orders/[id] detail page** → Phase 8.9
+  - [~] POST /orders/:id/cancel (buyer cancel) — BE done, **chưa có nút cancel** ở UI → Phase 8.9
+  - [~] PATCH /orders/:id/confirm (seller confirms -> PROCESSING) — BE done, **chưa có dashboard seller** → Phase 8.8
+  - [~] PATCH /orders/:id/ship { trackingNumber, provider } — BE done, **chưa có form ship** → Phase 8.8
 
-### 7.2 OrderStatusHistory
+### 7.2 OrderStatusHistory [BE-only — Timeline UI gap]
 - [x] **[Prisma] OrderStatusHistory model**: orderId, fromStatus, toStatus, reason, changedBy, metadata, createdAt
-- [x] **[NestJS] Timeline API**: GET /orders/:id/timeline -> list of status changes
+- [~] **[NestJS] Timeline API**: GET /orders/:id/timeline → BE done. **UI gap**: không page nào render timeline. Cần component `OrderTimeline.tsx` cho cả buyer (Phase 8.9) và seller (Phase 8.8).
 
 ### 7.3 Stock Reservation
 - [x] **[NestJS] StockService**:
@@ -518,7 +527,7 @@
   - Rate limit 100/s
 - [x] **[NestJS] MockWebhookController**: POST /webhooks/mock/ipn (dev only, manual trigger fallback)
 - [ ] **[NestJS] MoMoWebhookController**: defer Phase 8.7
-- [x] **[NestJS] RefundController**: POST /admin/payments/:id/refund + GET /admin/payments + /:id/transactions (ADMIN only)
+- [~] **[NestJS] RefundController**: POST /admin/payments/:id/refund + GET /admin/payments + /:id/transactions (ADMIN only) — BE done, **chưa có admin UI** + **chưa có buyer flow yêu cầu refund** → Phase 8.10
 - [x] **[NestJS] PaymentController**: POST /payments + GET /payments/:id (USER, idempotent, rate-limited)
 
 ### 8.5 Payment Timeout [DONE]
@@ -560,6 +569,180 @@
   - 422 cart validation fail → highlight blocking items đỏ ở /cart
   - 409 OUT_OF_STOCK at reserve → toast + remove item khỏi cart
   - Network retry với cùng Idempotency-Key (idempotent replay)
+
+### 8.7 **[NEW] Additional Payment Providers** [DONE — 2026-05-02]
+> DEP: Phase 8 backend ✅
+> WHY: VNPay đủ cho VN market launch, nhưng MoMo coverage rộng hơn (mobile-first users)
+> SCOPE: thêm provider qua Registry pattern — KHÔNG sửa PaymentService/Controllers (Open/Closed via ADR #16)
+
+- [x] **[NestJS] MoMoProvider**: implements IPaymentProvider
+  - createPayment() -> POST `test-payment.momo.vn/v2/gateway/api/create` với HMAC-SHA256
+  - verifyWebhook() -> verify HMAC body POST JSON (khác VNPay GET query)
+  - refund() -> POST `/refund` endpoint, không throw (graceful)
+  - getPaymentStatus() -> POST `/query` endpoint (cho reconciliation Phase 13)
+- [x] **[NestJS] MoMoConfig**: 8 env vars (MOMO_PARTNER_CODE, ACCESS_KEY, SECRET_KEY, ENDPOINT, REFUND_ENDPOINT, QUERY_ENDPOINT, IPN_URL, REDIRECT_URL)
+- [x] **[NestJS] MoMoSigner**: 4 signing methods (createPayment / IPN verify / refund / query) + `crypto.timingSafeEqual` chống timing attack
+- [x] **[NestJS] MoMoWebhookController**: POST /webhooks/momo/ipn — body POST JSON, response `204 No Content` (MoMo retry nếu nhận 200/4xx/5xx)
+- [x] **[Prisma] PaymentProvider enum** add `MOMO` value (migration `20260501204348_add_momo_provider`)
+- [x] **[NestJS] GET /payments/providers**: endpoint list dynamic providers (filter MOCK ở prod)
+- [x] **[Frontend] PaymentMethodPicker**: refactor sang dynamic — `usePaymentProviders` hook (TanStack Query, 5min stale) thay hardcode VNPAY/MOCK
+- [x] **[Tests]** 36 tests pass (signer 16 + provider 11 + webhook 5 + registry 4)
+- [ ] **[ZaloPay]** future: cùng pattern, defer indefinite (VNPay + MoMo phủ đủ)
+- [ ] **[Manual E2E]** redirect tới `test-payment.momo.vn` được; click confirm cần MoMo Test app trên Android/iOS — defer cho khi có sandbox phone
+
+### 8.8 **[NEW] Seller Order Management — Vertical Slice** [NOT STARTED]
+> DEP: Phase 7 ✅, Phase 8.6 ✅
+> WHY: Phase 7 có sẵn `PATCH /confirm` + `/ship` cho seller, nhưng KHÔNG UI nào gọi → đơn thanh toán xong **kẹt vĩnh viễn ở PAID**. Phase 8.8 close gap này, là 1/2 phase cần để buyer hoàn tất flow đặt hàng (cùng Phase 8.9 buyer-side).
+> APPROACH: **Vertical slice user journey** thay vì horizontal layer (BE → FE). Mỗi slice = 1 user goal demo được, ship + thử trước slice tiếp.
+
+**User journey scope**: "Seller xem đơn → xác nhận → giao vận chuyển"
+
+#### Slice 1: Seller xem list đơn cần xác nhận (~3h)
+
+**User goal**: Seller login, vào dashboard, thấy đơn nào đang chờ xác nhận
+- [ ] **Wireframe** `/dashboard/orders`: tab status "Cần xác nhận" / "Đang xử lý" / "Đang giao" + bảng order list (orderNumber, buyer mask, total, createdAt, badge status)
+- [ ] **[BE] Extend `GET /orders`** thêm param `scope=seller|buyer` (default buyer cho backward compat)
+  - `scope=seller` → JOIN Shop WHERE ownerId = userId (multi-shop)
+  - `OrderRepository.findManyByShopOwner(ownerId, params)` query helper
+- [ ] **[FE] modules/order**: thêm `orderService.listForSeller()` + `useSellerOrdersQuery({status, cursor})` infinite query + barrel export
+- [ ] **[FE] /dashboard/orders/page.tsx**: replace placeholder, render tabs + table + empty state + pagination
+- [ ] **[FE] components/order/OrderStatusBadge.tsx**: 8 variants (PENDING/PAID/PROCESSING/SHIPPED/DELIVERED/COMPLETED/CANCELLED/REFUNDED)
+- [ ] **DONE**: seller account thật login, vào /dashboard/orders, thấy đơn của shop mình + filter tab work
+
+#### Slice 2: Seller xem detail + click "Xác nhận" (~2h)
+
+**User goal**: Seller bấm vào đơn → xem buyer info + items → click Confirm
+- [ ] **Wireframe** `/dashboard/orders/[id]`: header (orderNumber + status badge), buyer info, items list, timeline, action buttons
+- [ ] **[BE] ✅ Đã có**: GET /orders/:id (Phase 7), PATCH /orders/:id/confirm (Phase 7)
+- [ ] **[FE] modules/order**: `useOrderDetailQuery(id)` + `useOrderTimelineQuery(id)` + `useConfirmOrderMutation()` (kèm idempotency key)
+- [ ] **[FE] components/order/OrderTimeline.tsx**: vertical timeline render từ `getTimeline()` events
+- [ ] **[FE] /dashboard/orders/[id]/page.tsx**: detail page với button "Xác nhận đơn" hiện khi status=PAID
+- [ ] **DONE**: seller click confirm → status đổi PAID→PROCESSING + toast + timeline có entry mới
+
+#### Slice 3: Seller bàn giao đơn cho carrier (~2h)
+
+**User goal**: Seller nhập tracking number + provider, click Ship → đơn chuyển SHIPPED
+- [ ] **Wireframe**: form modal/inline với fields: trackingNumber (required), provider (dropdown GHN/GHTK/Viettel Post/JT Express), note (optional)
+- [ ] **[BE] ✅ Đã có**: PATCH /orders/:id/ship (Phase 7)
+- [ ] **[FE] components/order/ShipOrderForm.tsx**: react-hook-form + Zod (`trackingNumber` 1-50 chars, `provider` enum, note ≤500)
+- [ ] **[FE] /dashboard/orders/[id]**: button "Bàn giao vận chuyển" hiện khi status=PROCESSING → mở form
+- [ ] **[FE] useShipOrderMutation()**: PATCH /ship + invalidate detail + list query
+- [ ] **DONE**: seller submit form → status đổi PROCESSING→SHIPPED, tracking lưu trong metadata, hiển thị readonly trên detail
+
+#### Slice 4: Stats banner + polish (~1h, optional)
+
+**User goal**: Seller landing thấy ngay "5 đơn cần xác nhận"
+- [ ] **[BE] GET /orders/seller/stats**: count by status, cache Redis 60s (`stats:seller:{ownerId}`), invalidate khi order transition
+- [ ] **[FE] StatsCardsBanner**: 3 cards trên đầu /dashboard/orders (Cần xác nhận / Đang xử lý / Đang giao 7 ngày)
+- [ ] **DONE**: cards live update sau action confirm/ship
+
+#### E2E
+
+- [ ] **[Manual]** seller login → /dashboard/orders → click 1 PAID order → Confirm → tab "Đang xử lý" → click order → Ship form → submit → tab "Đang giao" → buyer ở /order-success thấy tracking number (subject to Phase 8.9 buyer detail page)
+
+### 8.9 **[NEW] Buyer Order History & Tracking — Vertical Slice** [NOT STARTED]
+> DEP: Phase 8.8 (seller mới đẩy được đơn qua các status)
+> WHY: Buyer hiện chỉ thấy đơn ngay sau checkout (`/order-success/[groupId]`). Sau đó **không có cách nào quay lại xem lại đơn cũ, track giao hàng, cancel, hoặc confirm đã nhận**. Đơn DELIVERED không tự đẩy được lên COMPLETED → flow không đóng.
+> APPROACH: vertical slice user journey
+
+**User journey scope**: "Buyer xem lại đơn → track giao hàng → confirm nhận hàng → đơn complete"
+
+#### Slice 1: Buyer xem list đơn của mình (~2h)
+
+- [ ] **Wireframe** `/orders`: list page với tabs status (Đang xử lý / Đang giao / Đã hoàn tất / Đã huỷ), card mỗi đơn (shop, totalPrice, status, createdAt)
+- [ ] **[BE] ✅ Đã có**: GET /orders với cursor pagination (Phase 7)
+- [ ] **[FE] modules/order**: `useMyOrdersQuery({status, cursor})` infinite query (khác `useOrdersByGroup` đã có cho /order-success)
+- [ ] **[FE] /(protected)/orders/page.tsx**: list + tabs + empty state, link mỗi card → /orders/[id]
+- [ ] **[FE] Header link "Đơn mua"**: thêm vào /(protected)/layout.tsx bên cạnh CartBadge
+- [ ] **DONE**: buyer login → click "Đơn mua" → thấy list đơn, filter theo status
+
+#### Slice 2: Buyer xem detail + tracking (~2h)
+
+- [ ] **Wireframe** `/orders/[id]`: order info, items, shipping address, **tracking section** (carrier + trackingNumber + link external nếu có), timeline status, action buttons
+- [ ] **[BE] ✅ Đã có**: GET /orders/:id, GET /orders/:id/timeline (Phase 7)
+- [ ] **[FE] /(protected)/orders/[id]/page.tsx**: render full detail, dùng `OrderTimeline` từ Phase 8.8
+- [ ] **[FE] TrackingDisplay component**: format trackingNumber + provider + link tracking website (GHN/GHTK pattern)
+- [ ] **DONE**: buyer xem được đơn đã ship, thấy tracking number, click vào tracking để open carrier site
+
+#### Slice 3: Buyer cancel đơn chưa SHIPPED (~1.5h)
+
+- [ ] **Wireframe**: button "Huỷ đơn" + modal lý do (textarea) → confirm
+- [ ] **[BE] ✅ Đã có**: POST /orders/:id/cancel (Phase 7) — restrict trước SHIPPED
+- [ ] **[FE] useCancelOrderMutation()**: POST /:id/cancel với idempotency key + reason
+- [ ] **[FE] /orders/[id]**: button "Huỷ đơn" hiện khi status PENDING|PAID, disabled với SHIPPED+
+- [ ] **DONE**: buyer huỷ được đơn PAID → status CANCELLED + stock release (đã có event handler Phase 7.3)
+
+#### Slice 4: Buyer confirm "đã nhận hàng" (~2h, NEW endpoint)
+
+- [ ] **Wireframe**: button "Xác nhận đã nhận hàng" hiện khi status SHIPPED
+- [ ] **[BE NEW] POST /orders/:id/confirm-delivered**: state SHIPPED → DELIVERED
+  - Reuse OrderStateMachine + OrderService.transition()
+  - Set `Order.deliveredAt = now()` (cần thêm field — migration nhỏ)
+  - Authz: only buyer của order
+- [ ] **[FE] useConfirmDeliveredMutation()**
+- [ ] **[FE] /orders/[id]**: button hiện khi SHIPPED + cảnh báo "Sau 7 ngày sẽ tự xác nhận"
+- [ ] **DONE**: buyer click → status SHIPPED → DELIVERED, deliveredAt timestamp
+
+#### Slice 5: Auto 7-day complete cron (~1.5h)
+
+- [ ] **[BE NEW] OrderAutoCompleteService**: cron `@EVERY_HOUR` find orders status=DELIVERED AND deliveredAt < now() - 7 days → transition COMPLETED
+- [ ] **[BE]** Emit `order.completed` event (Outbox) để trigger Phase 5.5 review eligibility
+- [ ] **[FE]** không cần thay đổi (status badge tự update qua existing query)
+- [ ] **DONE**: order DELIVERED đủ 7 ngày → tự COMPLETED, có thể test bằng cách set `deliveredAt = now() - 8 days` thủ công + chờ cron tick
+
+### 8.10 **[NEW] Refund Flow — Vertical Slice** [NOT STARTED]
+> DEP: Phase 8.9 (cần đơn ở status DELIVERED+ để refund)
+> WHY: Phase 8 có RefundController BE nhưng admin-only + không UI. Buyer muốn refund phải gọi support → giảm UX. Cần buyer self-service refund request flow + admin approval queue.
+> APPROACH: vertical slice user journey
+
+**User journey scope**: "Buyer yêu cầu refund → admin duyệt → tiền về"
+
+#### Slice 1: Buyer request refund (~2.5h)
+
+- [ ] **Wireframe**: button "Yêu cầu hoàn tiền" trên /orders/[id] khi status PAID/PROCESSING/SHIPPED/DELIVERED → form (lý do + ảnh chứng cứ optional)
+- [ ] **[BE NEW] RefundRequest model**: orderId, userId, reason, evidenceUrls[], status (PENDING/APPROVED/REJECTED), adminNote, createdAt, processedAt
+- [ ] **[BE NEW] POST /orders/:id/refund-request**: tạo RefundRequest record
+- [ ] **[BE NEW] GET /refund-requests/me**: buyer xem list request của mình
+- [ ] **[FE] modules/refund**: types/service/hooks/components
+- [ ] **[FE] /orders/[id]**: button "Yêu cầu hoàn tiền" + modal form
+- [ ] **DONE**: buyer submit → record PENDING + toast "Yêu cầu đã gửi, admin sẽ phản hồi"
+
+#### Slice 2: Admin xem queue + approve/reject (~3h)
+
+- [ ] **Wireframe** `/admin/refund-requests`: list pending + approved + rejected, click → modal detail + 2 button Approve/Reject
+- [ ] **[BE NEW] GET /admin/refund-requests**: list với filter status
+- [ ] **[BE NEW] PATCH /admin/refund-requests/:id/approve**: gọi existing `RefundController.refund()` + update RefundRequest.status=APPROVED
+- [ ] **[BE NEW] PATCH /admin/refund-requests/:id/reject**: update status=REJECTED + adminNote
+- [ ] **[FE] /admin/refund-requests/page.tsx**: list + actions
+- [ ] **DONE**: admin approve → tiền refund qua VNPay/MoMo API, order status REFUNDED, buyer nhận thông báo
+
+### 8.11 **[NEW] Category Browsing & Filter** [NOT STARTED]
+> DEP: Phase 5.4 BE ✅
+> WHY: Phase 5.4 build full category tree (CRUD + closure table) nhưng FE 0% consume. Khi store có 10k SKU không filter được → user bỏ. Cần tận dụng BE đã sẵn.
+> APPROACH: vertical slice user journey
+
+#### Slice 1: Browse theo category tree (~3h)
+
+- [ ] **Wireframe** `/products`: sidebar category tree (collapsible) + main list filtered theo category
+- [ ] **[BE] ✅ Đã có**: GET /categories/tree, GET /categories/:id/descendants
+- [ ] **[FE] modules/category**: types/service/hooks (`useCategoryTreeQuery`, `useCategoryDescendantsQuery`)
+- [ ] **[BE] Extend GET /products**: thêm param `categoryId` (filter products có categoryId hoặc descendants)
+- [ ] **[FE] /products/page.tsx**: thêm CategorySidebar component
+- [ ] **DONE**: user click "Điện thoại" → list lọc lại
+
+#### Slice 2: Breadcrumb + category page (~2h)
+
+- [ ] **Wireframe** `/categories/[slug]`: breadcrumb path + products under category
+- [ ] **[BE] ✅ Đã có**: GET /categories/:id/breadcrumb
+- [ ] **[FE] /categories/[slug]/page.tsx**: SEO-friendly URL + breadcrumb component
+- [ ] **DONE**: SEO-able URLs, breadcrumb navigation
+
+#### Slice 3: Seller chọn category khi tạo product (~1.5h)
+
+- [ ] **Wireframe**: trong /dashboard/products/new, thêm cascading category picker (dropdown 3 cấp hoặc tree dropdown)
+- [ ] **[FE] CategoryPicker component**: tree dropdown
+- [ ] **[FE] /dashboard/products/new**: integrate picker, set Product.categoryId on submit
+- [ ] **DONE**: seller tạo product có categoryId, list ở category page hiện đúng
 
 ---
 

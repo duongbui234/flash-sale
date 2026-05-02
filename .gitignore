@@ -124,3 +124,6 @@ backend/prisma/**/*.js.map
 .gitnexus
 # GitNexus tự re-create nested folder skills (duplicate với .claude/skills/gitnexus-*/)
 .claude/skills/gitnexus/
+
+# Superpowers brainstorm session artifacts (server pid, logs, generated HTML)
+.superpowers/

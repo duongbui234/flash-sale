@@ -5,6 +5,50 @@
 
 ---
 
+## Phase 8.7 — MoMo Payment Provider (2026-05-02)
+
+**Status**: ✅ Done (NOT committed — user review tổng diff cùng Phase 8.6).
+**Key deliverables**: MoMoProvider implements IPaymentProvider qua Registry pattern (Open/Closed — không sửa PaymentService/Controller); HMAC-SHA256 signer với 4 methods (createPayment/IPN verify/refund/query) + `crypto.timingSafeEqual`; MoMoWebhookController POST JSON IPN với `HttpCode(204)`; GET /payments/providers endpoint dynamic (filter MOCK ở prod); Frontend `PaymentMethodPicker` refactor dynamic dùng TanStack Query hook (`usePaymentProviders`, 5min stale).
+
+**Critical files (new)**:
+- `backend/prisma/migrations/20260501204348_add_momo_provider/migration.sql` — `ALTER TYPE ADD VALUE 'MOMO'`
+- `backend/src/modules/payment/providers/momo/momo.config.ts` — 8 env vars (shared sandbox credentials)
+- `backend/src/modules/payment/providers/momo/momo.signer.ts` + spec (16 tests, vector deterministic)
+- `backend/src/modules/payment/providers/momo/momo.provider.ts` + spec (11 tests, mock HttpService)
+- `backend/src/modules/payment/providers/momo/momo.types.ts`, `momo-response-codes.ts`
+- `backend/src/modules/payment/webhooks/momo-webhook.controller.ts` + spec (5 tests, HttpCode 204)
+- `backend/src/modules/payment/dto/payment-provider-info.dto.ts`
+- `frontend/src/modules/payment/hooks/usePaymentProviders.ts` (TanStack Query)
+
+**Critical files (modified)**:
+- `backend/prisma/models/trading/payment.prisma` — enum `PaymentProvider` thêm `MOMO`
+- `backend/src/modules/payment/payment.module.ts` — register MoMoConfig/Signer/Provider/WebhookController
+- `backend/src/modules/payment/payment.controller.ts` — thêm `GET /providers` (TRƯỚC `:id` để route order đúng)
+- `backend/src/modules/payment/payment.service.ts` — `listProviders()` + union type extend MOMO
+- `backend/src/modules/payment/dto/create-payment.dto.ts` — enum `['VNPAY', 'MOCK', 'MOMO']`
+- `frontend/src/modules/checkout/components/PaymentMethodPicker.tsx` — REFACTOR sang dynamic, fallback VNPAY khi API fail
+- `frontend/src/modules/payment/{services/payment.service.ts, types/payment.types.ts, schemas/create-payment.schema.ts, index.ts}`
+
+**Architectural decisions**:
+- **Registry pattern reuse** — MoMoProvider register qua `{ provide: PAYMENT_PROVIDER, useExisting: MoMoProvider, multi: true }`, không cần sửa Registry class hay PaymentService (Open/Closed via ADR #16)
+- **MoMo signature khác hoàn toàn VNPay**: HMAC-SHA256 (vs SHA512), raw string (vs query string), POST JSON IPN (vs GET query). Signer pure function, secretKey nhận qua param — không bind vào DI config
+- **HTTP 204 cho IPN** — MoMo spec: 204 = ACK; 200/4xx/5xx → MoMo retry với backoff. Body parser default JSON OK (signature tính trên field values, không cần raw body như VNPay)
+- **Dynamic provider list** — BE expose `GET /payments/providers`; FE dùng TanStack Query (5min stale) thay vì hardcode. Fallback VNPAY-only khi API fail (graceful degrade)
+- **Frontend TanStack Query thay RTK Query** — codebase không có Redux, dùng `@tanstack/react-query` consistent. User ban đầu yêu cầu RTK Query nhưng đó là nhầm lẫn tên thư viện
+- **Defensive guard `INVALID_TXN_ID`** trong refund — MoMo API yêu cầu transId integer, parse fail → return `RefundResult { success: false }` không throw (đúng spec interface)
+- **Locale conversion** — `CreatePaymentRequest.locale: 'vn' | 'en'` (VNPay convention) → MoMo `lang: 'vi' | 'en'`. Map `vn → vi`
+
+**Gotchas**:
+- `IPaymentProvider.verifyWebhook(payload: Record<string, string>)` — interface signature giữ `string`, controller phải convert mọi field IPN (number, null) sang string trước khi pass: `Object.fromEntries(...).map([k,v] => [k, v == null ? '' : String(v)])`
+- Route order BẮT BUỘC `GET /providers` TRƯỚC `GET /:id` — nếu để sau, NestJS match `:id = 'providers'` → ParseUUIDPipe fail
+- `PaymentProvider` enum trong Prisma generate trả `PaymentProviderEnum[]` (Prisma type), không phải string union — phải cast khi assign vào DTO type
+- Plan ban đầu list `crypto.randomUUID()` cho requestId — Node 20+ built-in, không cần `uuid` package
+- Frontend `PaymentMethod` type alias = `PaymentProviderName` qua re-export — không break Phase 8.6 page logic vì `'MOCK'` check vẫn còn, MOMO redirect qua `paymentUrl` chung path
+
+**Commit**: KHÔNG commit — user review tổng diff cùng Phase 8.6 changes (per workflow rule).
+
+---
+
 ## Phase 8 — Payment Integration (2026-05-02)
 
 **Status**: ✅ Done backend (commits: `0aba2dc` schema → `5da79fb` constraints → `60fac68` permissions → `bc1cd91` interface → `9d94fd4` registry → `7a60046` core). Saga orchestrator + Frontend (8.6) defer.
