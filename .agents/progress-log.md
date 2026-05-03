@@ -5,6 +5,44 @@
 
 ---
 
+## Phase 8.8 + 8.9 — Order Management (2026-05-04)
+
+**Status**: ✅ Done (commit `86e9d90`).
+**Key deliverables**: Đóng vòng buyer ↔ seller cho lifecycle PAID → PROCESSING → SHIPPED → DELIVERED → COMPLETED. Seller dashboard `/dashboard/orders` (list + tabs + StatsCardsBanner Redis-cached + detail + confirm + ship dialog 4 carriers). Buyer flow `/orders` (list 5 tabs) + `/orders/[id]` (detail + TrackingDisplay + cancel modal + confirm-delivered button) + header link "Đơn mua". BE thêm 1 endpoint mới `POST /orders/:id/confirm-delivered`, 1 cron auto-complete 7 ngày, 1 stats endpoint Redis 60s, multi-status filter `statuses=PAID,PROCESSING`.
+
+**Critical files (new)**:
+- `backend/prisma/migrations/20260503190155_add_order_delivered_at/migration.sql` — `delivered_at TIMESTAMP(3) NULL`
+- `backend/src/modules/order/order-stats.service.ts` + spec — Redis-cached counts (PAID/PROCESSING/SHIPPED7d) + invalidate hook
+- `backend/src/modules/order/order-auto-complete.service.ts` + spec — `@Cron(EVERY_HOUR)` + Redis SETNX distrib lock, batch 100
+- `frontend/src/app/(protected)/orders/[id]/page.tsx` — buyer detail + tracking + cancel + confirm-delivered (3-branch loading/error/render)
+- `frontend/src/app/(dashboard)/dashboard/orders/[id]/page.tsx` — seller detail + ShipOrderForm dialog
+- `frontend/src/modules/order/components/{TrackingDisplay,CancelOrderModal,OrderCard,OrderTimeline,OrderStatusBadge,ShipOrderForm,StatsCardsBanner}.tsx`
+- `frontend/src/modules/order/types/tracking-providers.ts` — 4 carriers + `buildTrackingUrl()` với `default` fallback
+
+**Critical files (modified)**:
+- `backend/prisma/models/trading/order.prisma` — thêm `deliveredAt DateTime?`
+- `backend/src/modules/order/dto/order-list-query.dto.ts` — `OrderListScope` + `statuses[]` (comma-separated)
+- `backend/src/modules/order/order.controller.ts` — branch seller scope + GET `/seller/stats` (role-guarded) + POST `/:id/confirm-delivered`
+- `backend/src/modules/order/order.repository.ts` — `findManyByShopOwner()` + ưu tiên `statuses` trước `status`
+- `backend/src/modules/order/order.service.ts` — `transition()` set `deliveredAt` atomic khi DELIVERED + invalidate stats post-commit best-effort
+
+**Architectural decisions**:
+- **`deliveredAt` set inline trong `transition()` tx** — tránh 2-write gap khiến cron auto-complete không pick up (review I1 caught). Pattern giống COMPLETED → confirmSold ở step 6.
+- **Multi-status filter `statuses=PAID,PROCESSING`** — buyer tab "Đang xử lý" gộp 2 status. BE DTO dùng `@Transform` split comma; repository ưu tiên `statuses` hơn `status`. Không break backward compat.
+- **Stats banner cache invalidation post-commit best-effort** — invalidate trong `try/catch` SAU `$transaction` commit, không block tx. Idempotency layer protect duplicate transitions.
+- **FE 409 gate trên `e.response?.status` không phải `code`** — BE exception filter strip `code` field, chỉ message reach FE. Pattern áp dụng cho mọi mutation hook (confirm/ship/cancel).
+- **Role guard cho `/seller/stats`** — `RequirePermissions('order:read')` không đủ (buyer cũng có); thêm explicit `user.role !== 'SELLER' && user.role !== 'ADMIN'` → 403.
+
+**Gotchas**:
+- `@base-ui/react/button` không có `asChild` — dùng `<a className={buttonVariants()}>` cho link styled-as-button. Dialog dùng `open`/`onOpenChange` controlled pattern (không phải Radix `asChild` trigger).
+- `RedisService` chỉ expose `getClient()` → `cron.processBatch` dùng `redis.getClient().set/del`. Test mock cũng phải `{ getClient: () => fakeRedis }`.
+- Spec files cần `import { describe, it, expect, jest, beforeEach } from '@jest/globals'` để pre-commit ESLint pass — global jest globals bị `@typescript-eslint/no-unsafe-call` block.
+- Template literal `${err}` với `err: unknown` bị eslint `restrict-template-expressions` reject → cast `String(err)`.
+
+**Commit**: `86e9d90` feat(phase8.8-8.9): seller order management + buyer order history & tracking.
+
+---
+
 ## Phase 8.7 — MoMo Payment Provider (2026-05-02)
 
 **Status**: ✅ Done (NOT committed — user review tổng diff cùng Phase 8.6).
