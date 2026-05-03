@@ -85,61 +85,15 @@ Dự án có Serena MCP server configured (`.mcp.json`). Khi cần hiểu code:
 <claude-mem-context>
 # Memory Context
 
-# [flash-sale] recent context, 2026-05-03 2:35am GMT+7
+# [flash-sale] recent context, 2026-05-04 2:33am GMT+7
 
 Legend: 🎯session 🔴bugfix 🟣feature 🔄refactor ✅change 🔵discovery ⚖️decision 🚨security_alert 🔐security_note
 Format: ID TIME TYPE TITLE
 Fetch details: get_observations([IDs]) | Search: mem-search skill
 
-Stats: 50 obs (21,569t read) | 1,128,338t work | 98% savings
+Stats: 50 obs (20,021t read) | 1,491,679t work | 99% savings
 
-### May 2, 2026
-120 12:38p 🔵 Frontend API client uses dual axios instances — apiClient with interceptors and rawClient for token refresh
-121 " 🔵 Cart API confirmed working — GET /api/v1/cart returns empty active cart with full security headers
-122 " 🔵 Frontend implements JWT refresh with queue-based retry and lazy store import to avoid circular dependency
-123 " 🔵 Product service uses cursor-based pagination with shared ResponseDto and CursorPaginatedData types
-124 " 🔵 Cart service implements optimistic concurrency control via expectedVersion on item updates
-125 12:39p 🔄 cart.service.ts refactored with unwrap&lt;T&gt; helper to correctly handle interceptor response unwrapping
-126 " 🔵 Checkout service sends Idempotency-Key header and returns grouped order structure with per-shop breakdown
-127 12:40p 🔄 payment.service.ts refactored with unwrap() helper; order and payment service architecture documented
-128 " 🔄 unwrap() pattern applied to all service files — order.service.ts refactored and TypeScript clean
-129 12:48p 🔵 Backend order management API fully implemented for seller workflow
-130 " 🔵 Seller dashboard orders page is a stub placeholder — not yet implemented
-S28 Review phases 3–7 in task-v2.md to identify incomplete or missed work items in the flash-sale project (May 2, 12:49 PM)
-131 12:51p 🔵 Flash-sale task-v2.md Phase Status Review (Phases 3–7)
-132 " 🔵 Flash-sale Project: Remaining Incomplete Work in Phases 3–7
-S29 User requested "thêm task cho phase 8.8 vào" — add Phase 8.8 Seller Order Management tasks to task-v2.md (May 2, 12:52 PM)
-133 12:53p 🔵 Order Controller Missing Seller View Endpoint; Dashboard Orders Page is Stub
-134 12:58p 🔵 Project task tracker task-v2.md is 1023 lines with ADR index documenting 18 architectural decisions
-135 " 🔵 Phase 8 task structure in task-v2.md — phases 8.6 and 8.7 status, Phase 8.8 insertion point found
-136 " ✅ Phase 8.8 Seller Order Management Dashboard added to task-v2.md
-S30 Phase 3-8 audit of task-v2.md tick accuracy + gap analysis, then write Phase 8.8 Seller Order Management implementation plan (May 2, 12:59 PM)
-137 1:00p ⚖️ User prefers UI-first development workflow over backend-first
-138 " ✅ UI-first workflow preference saved to project memory
-S31 User expressed UI-first development philosophy preference; Claude delivered full Phase 3-8 audit showing stale ticks and real gaps (May 2, 1:00 PM)
-S34 User chose option 2 (keep task-v2.md + create screen-first plan markdown); prior turn also included deep discussion on senior engineering thinking patterns (vertical slice, contract-first, risk-driven, domain-first) (May 2, 1:06 PM)
-S32 User expressed UI-first development philosophy; primary session saved it to project memory and updated MEMORY.md index (May 2, 1:06 PM)
-S33 User feedback on UI-first vs BE-first planning; session explained the root cause, saved memory, and proposed 3 options for Phase 8.8 plan organization (May 2, 1:06 PM)
-139 1:06p 🔵 Root cause of feature incompleteness: DDD backend built without matching UI to close each loop
-S35 User diagnosed root cause: DDD domain-first backend without matching UI leaves business flows unfinished (e.g., buyer pays but seller has no UI to process the order); discussion on senior engineering thinking modes and vertical slice approach (May 2, 1:07 PM)
-S36 User diagnosed "Code-complete ≠ Feature-complete" antipattern: Phase 7 marked DONE but 5/6 steps of buyer-to-seller order lifecycle have no UI — business value is only 16% (May 2, 1:18 PM)
-140 1:22p 🔵 Audit of UI consumers for backend features across Phases 0-8
-141 " ✅ Task tracking status definition v3 — distinguish code-complete from feature-complete
-S37 Audit all phases 0-8 to identify "code-complete" vs "feature-complete" features using Status v3 system (BE-only vs DONE), and refactor Phase 8.8 from horizontal architecture-first to vertical-slice user-journey organization (May 2, 1:23 PM)
-142 11:42p 🔵 TypeScript Error TS2882 for CSS Side-Effect Import
-143 " 🔵 Flash-Sale Monorepo Project Architecture and Current State
-144 " 🔵 TypeScript TS2882 CSS Import Error Investigation — File Locations Confirmed
-145 11:43p 🔵 Root Cause of TS2882: TypeScript 5.9.3 Activates noUncheckedSideEffectImports Under strict Mode
-146 " 🔵 Flash-Sale Frontend Phase 8.7 — Significant Uncommitted Work in Progress
-148 " 🔵 New Debug Issue: PATCH /api/v1/cart/items/:id Returns 500 After >30s — Timeout Investigation Needed
-147 11:44p 🔵 TypeScript 5.9 Breaking Change: noUncheckedSideEffectImports Default Changed to true
 ### May 3, 2026
-149 12:19a 🔵 NestJS Backend Has No Global Request Timeout — Cart PATCH 500 Source Narrowed to Prisma Transaction
-150 12:21a 🔵 TanStack React Query — user asked for explanation of cart hooks
-151 12:43a 🔵 flash-sale project phase status: v3 tracking system, Phases 0–8.6 done
-152 " 🔵 senior-mentor skill: strict rules preventing AI from generating code without explicit command
-153 12:44a 🔵 Cart frontend: TanStack React Query architecture with optimistic updates and version-conflict handling
-154 1:26a 🔵 PATCH /cart/items/:id fires inside mutationFn — after onMutate optimistic update completes
 155 2:18a 🔵 Flash-Sale Project Architecture Overview from Progress Log
 156 " 🔵 Checkout → Payment Two-Step Sequential Flow in CheckoutPage
 157 " 🔵 Frontend Checkout and Payment Service Layer Structure
@@ -155,6 +109,81 @@ S37 Audit all phases 0-8 to identify "code-complete" vs "feature-complete" featu
 167 2:21a 🔵 Backend NestJS Bootstrap: Global Prefix api/v1, Trust Proxy, OpenTelemetry First Import
 168 " 🔵 Order Success Page Fetches All Orders in Group After Payment Confirmation
 169 " 🔵 Checkout and Payment DTOs: Validation Parity Between Frontend Zod and Backend class-validator
+170 2:35a 🔵 ORDER_ROUTING_KEYS.PLACED — In-Process Saga Handler EXISTS, RabbitMQ Consumer Does NOT
+171 8:38p 🔵 Flash-Sale Project Phase Status Overview (task-v2.md)
+172 " 🔵 Phase 8 Remaining Sub-Tasks: 8.6, 8.8, 8.9, 8.10, 8.11 All NOT STARTED
+173 " 🔵 Phases 9–12 and Stage 2 (13–17) All NOT STARTED — Full Spec Available
+174 8:42p ⚖️ Day Plan Selected: Hướng B — 8.8 Full + 8.9 Slices 1–2
+175 9:08p ⚖️ Scope Expanded: Complete All of Phase 8.8 + Phase 8.9 (All Slices)
+176 9:13p 🔵 Prisma Schema Split Into Domain-Specific Model Files
+177 " 🔵 OrderController Has Inline Ownership Guards; User→Shop Is 1:1
+179 " ⚖️ Implementation Approach 1 Selected: Strict Vertical Slice Order per task-v2.md
+178 9:14p 🔵 Order Schema Lacks deliveredAt Field; User.shops Is Array Despite 1:1 Constraint
+### May 4, 2026
+180 12:06a 🔵 OrderStateMachine Confirms SHIPPED→DELIVERED Transition Exists
+181 12:08a ✅ Created docs/superpowers/specs/ Directory for Design Spec Documents
+183 " ✅ Spec Doc Refined: StatsCardsBanner "Đang Giao" Filter Clarified
+S50 Review phases 3-8 of flash-sale task-v2.md → plan and design Phase 8.8 (Seller Order Management) + Phase 8.9 (Buyer Order History & Tracking) as 9 vertical slices (May 4, 12:08 AM)
+S51 Phase 8.8 + 8.9 Order Management design spec — post-spec recon + writing-plans prep (May 4, 12:10 AM)
+182 12:10a ✅ Phase 8.8+8.9 Design Spec Document Written to docs/superpowers/specs/
+S52 Complete implementation of Phase 8.8 (Seller Order Management) + Phase 8.9 (Buyer Order History & Tracking) for flash-sale project — full 9-slice vertical slice plan execution (May 4, 12:16 AM)
+184 12:22a ⚖️ User approved Phase 8.8 + 8.9 design spec, writing-plans skill invoked
+186 " ⚖️ Execution approach: subagent-driven-development chosen for Phase 8.8+8.9
+S54 Execute Phase 8.8 + 8.9 order management via subagent-driven-development — blocked by Agent SDK environment (no Bash/Agent tools) (May 4, 12:22 AM)
+185 " 🟣 Phase 8.8 + 8.9 implementation plan written — 9 vertical slices A1→B5
+S55 Observer monitoring Phase 8.8-8.9 (B1-B5 order management) — final verification batch with all post-review fixes applied and tsc/test confirmation (May 4, 12:34 AM)
+S53 Execute Phase 8.8 + 8.9 (Seller Order Management + Buyer Order History) using subagent-driven-development — blocked by wrong environment (May 4, 12:34 AM)
+187 12:39a 🟣 B1 Buyer Order List — useMyOrdersQuery + OrderCard + /orders page complete
+188 " 🔵 B2 dispatch failed — rate limit hit; session paused at task 6 in_progress
+189 1:55a 🔵 Primary session confirmed reading B2-B5 plan after second B2 rate-limit failure
+190 " 🔵 B3 plan template has two code bugs that WILL need fixing during implementation
+191 " 🔵 B5 plan template uses wrong RedisService API — getClient() pattern required
+S56 Phase 8.8-8.9 order management — final verification pass (idempotent re-application of all 4 post-review fixes) + confirmation all tests/tsc clean + deferred issues S2/S3 explained to user (May 4, 1:56 AM)
+S57 Phase 8.8-8.9 order management — post-review fix confirmation + deferred issues S2/S3 identified + primary session awaiting user decision on fast-follow vs fix-now (May 4, 2:12 AM)
+S58 Observer monitoring Phase 8.8-8.9 flash-sale order management — S3 multi-status filter re-application and final TypeScript verification (May 4, 2:17 AM)
+192 2:18a 🟣 Phase 8.8 + 8.9 Order Management – Staged for Commit
+193 2:25a 🔴 Jest Globals Import Added to Order Module Spec Files
+194 2:26a 🔵 Jest Scan Pattern Requires Spec Files Colocated in src/, Not test/
+195 " 🟣 OrderStatsService – Redis-Cached Seller Stats with 4-Case Test Coverage
+196 " ✅ ESLint Passes Clean on All Three New Order Spec Files
+197 2:27a 🔵 TypeScript `jest.Mock` From `@jest/globals` Infers `mockResolvedValue` Arg as `never`
+198 " 🔵 Backend tsconfig.json Includes Spec Files in TypeScript Compilation
+199 " 🔵 lint-staged Runs Only ESLint on Commit – TypeScript Errors Not Caught by Pre-commit Hook
+200 " 🔴 TypeScript Strict `catch` Error Coercion in OrderAutoCompleteService
+201 " 🟣 Phase 8.8 + 8.9 Order Management Committed to Repository
+202 " 🔴 String(err) Fix Re-Applied to order-auto-complete.service.ts Post-Commit
+203 2:29a 🔵 flash-sale Project Uses `.agents/progress-log.md` for Cross-Session Continuity
+204 " ✅ Phase 8.8+8.9 Entry Appended to .agents/progress-log.md
+S59 Commit Phase 8.8+8.9 order management code to repository (May 4, 2:30 AM)
+**Investigated**: - Working tree status: 34 modified/untracked files across backend order module and frontend order pages
+    - Recent commit history to determine commit message style (conventional commits, Vietnamese mixed)
+    - tsconfig.json: confirmed spec files ARE included in TypeScript compilation (include: ["src"], no exclusions)
+    - Root package.json lint-staged config: only runs ESLint, NOT tsc — TypeScript errors not blocked at commit time
+    - Existing payment spec files as reference pattern for @jest/globals imports and spec structure
+    - .agents/progress-log.md: cross-session continuity mechanism, reverse-chronological phase entries
 
-Access 1128k tokens of past work via get_observations([IDs]) or mem-search skill.
+**Learned**: - Jest requires explicit `import { describe, it, expect, jest, beforeEach } from '@jest/globals'` in all spec files — global Jest globals are blocked by `@typescript-eslint/no-unsafe-call` ESLint rule
+    - `jest.Mock` without type parameters causes `mockResolvedValue`/`mockResolvedValueOnce` argument type to infer as `never` under strict TypeScript — requires parameterized mock types or `as unknown` casts
+    - TypeScript catch-block `err` is typed as `unknown` in strict mode — template literal `${err}` fails `restrict-template-expressions` ESLint rule; fix with `String(err)`
+    - Backend `tsconfig.json` includes all `src/**` including spec files — `tsc --noEmit` must pass on spec files before committing
+    - lint-staged only runs ESLint on commit, not tsc — TypeScript errors bypass the pre-commit hook silently
+    - Jest scan pattern is `src/**/*.spec.ts` — spec files placed in `test/order/` would be silently ignored; must be colocated with source
+    - `RedisService` only exposes `getClient()` — both production code and test mocks must use `redis.getClient().set/del` pattern
+    - `@base-ui/react/button` has no `asChild` prop — use `<a className={buttonVariants()}>` for link-as-button styling
+    - FE error handling must check `e.response?.status` not `e.code` — BE exception filter strips `code` field from error responses
+    - `RequirePermissions('order:read')` is insufficient for seller-only endpoints — buyers also have that permission; explicit role check required
+    - `deliveredAt` must be set INSIDE the `transition()` transaction to avoid a 2-write gap that prevents auto-complete cron from picking up DELIVERED orders
+
+**Completed**: - Fixed missing `@jest/globals` imports in all 3 new order spec files: `order.repository.spec.ts`, `order-stats.service.spec.ts`, `order-auto-complete.service.spec.ts`
+    - Fixed TypeScript strict-mode violation in `order-auto-complete.service.ts`: `${err}` → `${String(err)}`
+    - Staged all 38 Phase 8.8+8.9 files (2087 insertions, 119 deletions)
+    - Committed as `86e9d90 feat(phase8.8-8.9): seller order management + buyer order history & tracking`
+    - Appended Phase 8.8+8.9 entry to `.agents/progress-log.md` with full architectural decisions, critical files, gotchas, and commit hash
+    - Commit covers: seller dashboard orders (list/stats/confirm/ship), buyer orders flow (list 5 tabs/detail/cancel/confirm-delivered/TrackingDisplay), OrderAutoCompleteService (cron + Redis distributed lock), OrderStatsService (Redis-cached), `deliveredAt` migration
+
+**Next Steps**: - Updating `.agents/task-v2.md` task tracker to mark Phase 8.8/8.9 tasks as complete (grep showed line 641 has an unchecked manual test item)
+    - Session appeared to be wrapping up after the progress-log update — no further implementation work was queued
+
+
+Access 1492k tokens of past work via get_observations([IDs]) or mem-search skill.
 </claude-mem-context>
