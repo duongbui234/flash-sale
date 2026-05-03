@@ -8,7 +8,12 @@ import {
     ServiceUnavailableException,
 } from '@nestjs/common';
 import { EventBus } from '@nestjs/cqrs';
-import { PaymentProvider as PaymentProviderEnum, PaymentStatus, Prisma } from 'src/generated/prisma/client';
+import {
+    OrderStatus,
+    PaymentProvider as PaymentProviderEnum,
+    PaymentStatus,
+    Prisma,
+} from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 
 import { PaymentRepository, AdminPaymentFilter } from './payment.repository';
@@ -48,6 +53,24 @@ export interface CreatePaymentOutput {
     currencyCode: string;
     provider: PaymentProviderEnum;
     expiredAt: Date;
+}
+
+export interface RefundPaymentInput {
+    paymentId: string;
+    adminUserId: string;
+    reason: string;
+    clientIp: string;
+    /**
+     * Default false keeps the legacy admin override behavior: full refund is
+     * blocked after shipping. RefundRequest workflow sets true for approved
+     * post-delivery return/refund cases.
+     */
+    allowFulfilledOrders?: boolean;
+    /**
+     * Optional order to mark REFUNDED when full group payment is refunded for
+     * the Phase 8.10 full-order MVP. Money movement remains payment-level.
+     */
+    targetOrderId?: string;
 }
 
 @Injectable()
@@ -432,7 +455,7 @@ export class PaymentService {
     // refund — Admin trigger, full refund, atomic
     // ═══════════════════════════════════════════════════════════════
 
-    async refund(input: { paymentId: string; adminUserId: string; reason: string; clientIp: string }): Promise<{
+    async refund(input: RefundPaymentInput): Promise<{
         success: boolean;
         refundTransactionId: string;
         providerRefundId: string | null;
@@ -458,18 +481,34 @@ export class PaymentService {
             throw new BadRequestException('Missing providerTxnId — cannot trigger refund');
         }
 
-        // Reject if any order shipped/delivered
+        // Legacy admin override rejects shipped/delivered groups. RefundRequest
+        // workflow explicitly opts into fulfilled-order refund after validation.
         const orders = await this.prisma.order.findMany({
             where: { groupId: payment.groupId },
             select: { id: true, status: true, version: true },
         });
         const shipped = orders.filter((o) => ['SHIPPED', 'DELIVERED', 'COMPLETED'].includes(o.status));
-        if (shipped.length > 0) {
+        if (shipped.length > 0 && !input.allowFulfilledOrders) {
             throw new BadRequestException({
                 code: 'CANNOT_FULL_REFUND',
                 message: `${shipped.length} orders đã ship — cần Return Flow (Phase 12)`,
                 shippedOrderIds: shipped.map((o) => o.id),
             });
+        }
+        if (input.allowFulfilledOrders) {
+            const target = orders.find((o) => o.id === input.targetOrderId);
+            if (!target) {
+                throw new BadRequestException({
+                    code: 'REFUND_TARGET_ORDER_NOT_FOUND',
+                    message: 'Target order không thuộc payment group',
+                });
+            }
+            if (!([OrderStatus.DELIVERED, OrderStatus.COMPLETED] as OrderStatus[]).includes(target.status)) {
+                throw new BadRequestException({
+                    code: 'REFUND_TARGET_ORDER_NOT_FULFILLED',
+                    message: `Target order status=${target.status} không đủ điều kiện refund workflow`,
+                });
+            }
         }
 
         // Pre-record PaymentTransaction(REFUND, status=PENDING)
@@ -529,7 +568,11 @@ export class PaymentService {
                     throw new ConcurrentModificationException(`Payment ${payment.id} modified during refund`);
                 }
 
-                for (const order of orders.filter((o) => ['PAID', 'PROCESSING'].includes(o.status))) {
+                const ordersToRefund = input.targetOrderId
+                    ? orders.filter((o) => o.id === input.targetOrderId)
+                    : orders.filter((o) => ['PAID', 'PROCESSING'].includes(o.status));
+
+                for (const order of ordersToRefund) {
                     await this.orderService.transition({
                         orderId: order.id,
                         toStatus: 'REFUNDED',
