@@ -6,6 +6,7 @@ import { StockService } from '@modules/stock/stock.service';
 import { OrderStatus, type Prisma } from 'src/generated/prisma/client';
 import { assertTransition } from './order-state-machine';
 import { OrderRepository } from './order.repository';
+import { OrderStatsService } from './order-stats.service';
 import { OrderTransitionedEvent } from './events/order-transitioned.event';
 
 // ============================================================================
@@ -41,6 +42,7 @@ export class OrderService {
         private readonly outboxWriter: OutboxWriterService,
         private readonly stockService: StockService,
         private readonly eventBus: EventBus,
+        private readonly orderStatsService: OrderStatsService,
     ) {}
 
     /**
@@ -95,7 +97,17 @@ export class OrderService {
                 },
             });
 
-            // 5. Side effect: COMPLETED → confirmSold inline.
+            // 5. Side effect: DELIVERED → set deliveredAt atomically trong cùng tx.
+            // Nếu tách ra 2 writes ngoài tx, crash giữa 2 bước khiến order DELIVERED
+            // mãi có deliveredAt=null → cron auto-complete không bao giờ pick up được.
+            if (toStatus === OrderStatus.DELIVERED) {
+                await tx.order.update({
+                    where: { id: orderId },
+                    data: { deliveredAt: new Date() },
+                });
+            }
+
+            // 6. Side effect: COMPLETED → confirmSold inline.
             // Lý do sync inline: COMPLETED rare (~1 lần/order, sau 7 ngày), tx ngắn OK.
             // Phase 14 có thể tách async qua consumer "order.completed" nếu volume tăng.
             if (toStatus === OrderStatus.COMPLETED) {
@@ -153,11 +165,38 @@ export class OrderService {
                     (reason ? ` (${reason})` : ''),
             );
 
-            return { orderId, fromStatus: order.status, toStatus, version: order.version + 1 };
+            return {
+                orderId,
+                fromStatus: order.status,
+                toStatus,
+                version: order.version + 1,
+                shopId: order.shopId,
+            };
         };
 
         // Compose vào outer tx nếu caller cung cấp, không thì wrap own tx.
-        return outerTx ? exec(outerTx) : this.prisma.$transaction(exec);
+        const result = outerTx ? await exec(outerTx) : await this.prisma.$transaction(exec);
+
+        // Side effect post-commit: invalidate stats cache cho seller — best-effort.
+        // Đặt sau tx (cả outer lẫn own) để cache không bị xoá oan nếu tx rollback.
+        // Nếu invalidate fail (Redis down) thì log warning rồi nuốt — cache sẽ tự
+        // expire sau TTL 60s, không impact correctness của transition.
+        try {
+            const shop = await this.getShopOwner(result.shopId);
+            if (shop) {
+                await this.orderStatsService.invalidateSellerStats(shop.ownerId);
+            }
+        } catch (err) {
+            this.logger.warn(`Stats cache invalidation failed for order ${orderId}: ${String(err)}`);
+        }
+
+        // Trả shape public như cũ (bỏ shopId — chỉ dùng nội bộ cho cache invalidate).
+        return {
+            orderId: result.orderId,
+            fromStatus: result.fromStatus,
+            toStatus: result.toStatus,
+            version: result.version,
+        };
     }
 
     // ─── Read methods (delegate sang repo) ──────────────────────────
@@ -180,6 +219,7 @@ export class OrderService {
             cursor?: { id: string; createdAt: Date } | null;
             limit: number;
             status?: OrderStatus;
+            statuses?: OrderStatus[];
             groupId?: string;
         },
     ) {
@@ -191,6 +231,14 @@ export class OrderService {
         params: { cursor?: { id: string; createdAt: Date } | null; limit: number; status?: OrderStatus },
     ) {
         return this.repo.findByShopCursor(shopId, params);
+    }
+
+    /** Seller scope — list orders thuộc shop của user. Empty nếu user không có shop. */
+    async getOrdersByShopOwner(
+        ownerId: string,
+        params: { cursor: { id: string; createdAt: Date } | null; limit: number; status?: OrderStatus },
+    ) {
+        return this.repo.findManyByShopOwner(ownerId, params);
     }
 
     async getTimeline(orderId: string) {
@@ -215,5 +263,27 @@ export class OrderService {
             where: { id: shopId },
             select: { ownerId: true },
         });
+    }
+
+    /**
+     * Buyer xác nhận đã nhận hàng — SHIPPED → DELIVERED.
+     * deliveredAt được set atomically bên trong transition() khi toStatus === DELIVERED
+     * để tránh gap giữa 2 writes riêng biệt.
+     */
+    async confirmDelivered(orderId: string, changedBy: string): Promise<{ orderId: string; deliveredAt: Date }> {
+        await this.transition({
+            orderId,
+            toStatus: OrderStatus.DELIVERED,
+            changedBy,
+            reason: 'buyer-confirm-delivered',
+        });
+
+        // Đọc lại deliveredAt sau transition để trả về cho FE.
+        const order = await this.prisma.order.findUniqueOrThrow({
+            where: { id: orderId },
+            select: { id: true, deliveredAt: true },
+        });
+
+        return { orderId: order.id, deliveredAt: order.deliveredAt! };
     }
 }

@@ -5,6 +5,8 @@ import { OrderService } from './order.service';
 import { OrderRepository } from './order.repository';
 import { OrderController } from './order.controller';
 import { OrderExpiryService } from './order-expiry.service';
+import { OrderStatsService } from './order-stats.service';
+import { OrderAutoCompleteService } from './order-auto-complete.service';
 
 // ============================================================================
 // OrderModule — Order business logic + state machine + repository.
@@ -20,7 +22,7 @@ import { OrderExpiryService } from './order-expiry.service';
 @Module({
     imports: [CqrsModule, OutboxModule],
     controllers: [OrderController],
-    providers: [OrderService, OrderRepository, OrderExpiryService],
-    exports: [OrderService],
+    providers: [OrderService, OrderRepository, OrderExpiryService, OrderStatsService, OrderAutoCompleteService],
+    exports: [OrderService, OrderStatsService],
 })
 export class OrderModule {}

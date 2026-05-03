@@ -13,7 +13,10 @@ import type { OrderStatus, Prisma } from 'src/generated/prisma/client';
 interface CursorPaginationParams {
     cursor?: { id: string; createdAt: Date } | null;
     limit: number;
+    /** Single-status filter. Nếu `statuses` có giá trị thì `statuses` ưu tiên. */
     status?: OrderStatus;
+    /** Multi-status filter (OR). Dùng cho buyer tab "Đang xử lý" = PAID + PROCESSING. */
+    statuses?: OrderStatus[];
     groupId?: string;
 }
 
@@ -50,9 +53,14 @@ export class OrderRepository {
 
     /** Cursor pagination buyer's orders. */
     async findByUserCursor(userId: string, params: CursorPaginationParams) {
+        const statusFilter = params.statuses?.length
+            ? { status: { in: params.statuses } }
+            : params.status
+              ? { status: params.status }
+              : {};
         const where: Prisma.OrderWhereInput = {
             userId,
-            ...(params.status ? { status: params.status } : {}),
+            ...statusFilter,
             ...(params.groupId ? { groupId: params.groupId } : {}),
         };
 
@@ -86,9 +94,14 @@ export class OrderRepository {
 
     /** Cursor pagination seller's orders by shop. */
     async findByShopCursor(shopId: string, params: CursorPaginationParams) {
+        const statusFilter = params.statuses?.length
+            ? { status: { in: params.statuses } }
+            : params.status
+              ? { status: params.status }
+              : {};
         const where: Prisma.OrderWhereInput = {
             shopId,
-            ...(params.status ? { status: params.status } : {}),
+            ...statusFilter,
         };
 
         if (params.cursor) {
@@ -115,6 +128,16 @@ export class OrderRepository {
                 : null;
 
         return { data, hasMore, nextCursor };
+    }
+
+    /** Resolve ownerId → shopId rồi delegate findByShopCursor. Empty list nếu user không có shop. */
+    async findManyByShopOwner(ownerId: string, params: CursorPaginationParams) {
+        const shop = await this.prisma.shop.findUnique({
+            where: { ownerId },
+            select: { id: true },
+        });
+        if (!shop) return { data: [], hasMore: false, nextCursor: null };
+        return this.findByShopCursor(shop.id, params);
     }
 
     /** Timeline — list status transitions sorted by createdAt. */

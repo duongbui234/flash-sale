@@ -26,8 +26,9 @@ model Order {
   // Optimistic concurrency control cho state machine transition (Phase 7)
   version Int @default(0)
 
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deliveredAt DateTime? @map("delivered_at")
 
   user  User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
   shop  Shop        @relation(fields: [shopId], references: [id], onDelete: Restrict)

@@ -22,9 +22,10 @@ import { UseIdempotency } from '@modules/idempotency/decorators/use-idempotency.
 import { OrderStatus } from 'src/generated/prisma/client';
 
 import { OrderService } from './order.service';
+import { OrderStatsService } from './order-stats.service';
 import { CancelOrderDto } from './dto/cancel-order.dto';
 import { ShipOrderDto } from './dto/ship-order.dto';
-import { OrderListQueryDto, decodeCursor, encodeCursor } from './dto/order-list-query.dto';
+import { OrderListQueryDto, OrderListScope, decodeCursor, encodeCursor } from './dto/order-list-query.dto';
 
 interface AuthenticatedUser {
     id: string;
@@ -36,13 +37,16 @@ interface AuthenticatedUser {
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PoliciesGuard)
 export class OrderController {
-    constructor(private readonly orderService: OrderService) {}
+    constructor(
+        private readonly orderService: OrderService,
+        private readonly orderStatsService: OrderStatsService,
+    ) {}
 
     // ─── BUYER ENDPOINTS ────────────────────────────────────────────
 
     @Get()
     @RequirePermissions('order:read')
-    @ApiOperation({ summary: 'List orders của buyer (cursor pagination)' })
+    @ApiOperation({ summary: 'List orders — scope=buyer (default) hoặc scope=seller' })
     @ApiResponse({ status: 200, description: '{ items, nextCursor, hasMore }' })
     async getMyOrders(@Query() query: OrderListQueryDto, @Req() req: Request) {
         const user = req.user as AuthenticatedUser;
@@ -54,18 +58,39 @@ export class OrderController {
             });
         }
 
-        const result = await this.orderService.getUserOrders(user.id, {
-            cursor,
-            limit: query.limit ?? 20,
-            status: query.status,
-            groupId: query.groupId,
-        });
+        const limit = query.limit ?? 20;
+        // Branch theo scope — seller xem đơn của shop mình, buyer xem đơn của chính mình.
+        const result =
+            query.scope === OrderListScope.SELLER
+                ? await this.orderService.getOrdersByShopOwner(user.id, { cursor, limit, status: query.status })
+                : await this.orderService.getUserOrders(user.id, {
+                      cursor,
+                      limit,
+                      status: query.status,
+                      statuses: query.statuses,
+                      groupId: query.groupId,
+                  });
 
         return {
             items: result.data,
             hasMore: result.hasMore,
             nextCursor: result.nextCursor ? encodeCursor(result.nextCursor) : null,
         };
+    }
+
+    @Get('seller/stats')
+    @RequirePermissions('order:read')
+    @ApiOperation({ summary: 'Stats counts cho seller dashboard (cache 60s)' })
+    @ApiResponse({
+        status: 200,
+        description: '{ paid: number, processing: number, shipped7d: number }',
+    })
+    async getSellerStats(@Req() req: Request) {
+        const user = req.user as AuthenticatedUser;
+        if (user.role !== 'SELLER' && user.role !== 'ADMIN') {
+            throw new ForbiddenException({ code: 'SELLER_ONLY', message: 'Chỉ seller được truy cập stats' });
+        }
+        return this.orderStatsService.getSellerStats(user.id);
     }
 
     @Get(':id')
@@ -162,6 +187,25 @@ export class OrderController {
                 note: dto.note,
             },
         });
+    }
+
+    @Post(':id/confirm-delivered')
+    @RequirePermissions('order:update')
+    @UseIdempotency()
+    @ApiOperation({ summary: 'Buyer xác nhận đã nhận hàng (SHIPPED → DELIVERED)' })
+    @ApiResponse({ status: 200, description: '{ orderId, deliveredAt }' })
+    @ApiResponse({ status: 400, description: 'Status không phải SHIPPED' })
+    @ApiResponse({ status: 403, description: 'Chỉ buyer của đơn hoặc admin được confirm' })
+    @ResponseMessage('Đã xác nhận nhận hàng')
+    async confirmDelivered(
+        @Param('id', new ParseUUIDPipe({ version: undefined })) orderId: string,
+        @Req() req: Request,
+    ) {
+        const user = req.user as AuthenticatedUser;
+        const order = await this.orderService.getOrder(orderId);
+        this.assertIsBuyerOrAdmin(order, user);
+
+        return this.orderService.confirmDelivered(orderId, user.id);
     }
 
     // Phase 8: dev stub `_dev/mark-paid` đã removed. Dùng Mock provider qua POST /payments
