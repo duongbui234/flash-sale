@@ -10,7 +10,8 @@ import { OrderStatus } from 'src/generated/prisma/client';
 //     coverage (trivially 100%), visibility (grep ORDER_TRANSITIONS).
 //   - Strict no self-loop: PENDING → PENDING throws. Idempotency là việc của
 //     IdempotencyKey module, không phải state machine.
-//   - Terminal states (CANCELLED, COMPLETED, REFUNDED): empty allowed array
+//   - Terminal states (CANCELLED, REFUNDED): empty allowed array.
+//     COMPLETED can still move to REFUNDED inside the 7-day refund window.
 //     → mọi transition từ terminal đều fail.
 //
 // Tham khảo: https://martinfowler.com/bliki/StateMachine.html
@@ -27,16 +28,12 @@ export const ORDER_TRANSITIONS: Readonly<Record<OrderStatus, ReadonlyArray<Order
     [OrderStatus.SHIPPED]: [OrderStatus.DELIVERED],
     [OrderStatus.DELIVERED]: [OrderStatus.COMPLETED, OrderStatus.REFUNDED],
     [OrderStatus.CANCELLED]: [], // terminal
-    [OrderStatus.COMPLETED]: [], // terminal
+    [OrderStatus.COMPLETED]: [OrderStatus.REFUNDED],
     [OrderStatus.REFUNDED]: [], // terminal
 } as const;
 
 /** Set các trạng thái terminal — không thể transition khỏi. */
-export const TERMINAL_STATUSES: ReadonlySet<OrderStatus> = new Set([
-    OrderStatus.CANCELLED,
-    OrderStatus.COMPLETED,
-    OrderStatus.REFUNDED,
-]);
+export const TERMINAL_STATUSES: ReadonlySet<OrderStatus> = new Set([OrderStatus.CANCELLED, OrderStatus.REFUNDED]);
 
 /**
  * Kiểm tra transition (from → to) hợp lệ không.

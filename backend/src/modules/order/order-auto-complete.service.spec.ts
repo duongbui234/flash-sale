@@ -7,9 +7,9 @@ import { RedisService } from 'src/core/cache/redis.service';
 
 describe('OrderAutoCompleteService', () => {
     let service: OrderAutoCompleteService;
-    let orderService: { transition: jest.Mock };
-    let prisma: { order: { findMany: jest.Mock } };
-    let redisClient: { set: jest.Mock; del: jest.Mock };
+    let orderService: { transition: ReturnType<typeof jest.fn> };
+    let prisma: { order: { findMany: ReturnType<typeof jest.fn> } };
+    let redisClient: { set: ReturnType<typeof jest.fn>; del: ReturnType<typeof jest.fn> };
 
     beforeEach(async () => {
         orderService = { transition: jest.fn() };

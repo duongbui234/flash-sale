@@ -9,9 +9,13 @@ import { RedisService } from 'src/core/cache/redis.service';
 // fakeRedis.getClient() trả về object có get/setex/del.
 describe('OrderStatsService', () => {
     let service: OrderStatsService;
-    let prisma: { shop: { findUnique: jest.Mock }; order: { count: jest.Mock } };
-    let redisClient: { get: jest.Mock; setex: jest.Mock; del: jest.Mock };
-    let redis: { getClient: jest.Mock };
+    let prisma: { shop: { findUnique: ReturnType<typeof jest.fn> }; order: { count: ReturnType<typeof jest.fn> } };
+    let redisClient: {
+        get: ReturnType<typeof jest.fn>;
+        setex: ReturnType<typeof jest.fn>;
+        del: ReturnType<typeof jest.fn>;
+    };
+    let redis: { getClient: ReturnType<typeof jest.fn> };
 
     beforeEach(async () => {
         prisma = {
@@ -23,7 +27,8 @@ describe('OrderStatsService', () => {
             setex: jest.fn(),
             del: jest.fn(),
         };
-        redis = { getClient: jest.fn().mockReturnValue(redisClient) };
+        redis = { getClient: jest.fn() };
+        redis.getClient.mockReturnValue(redisClient);
 
         const moduleRef = await Test.createTestingModule({
             providers: [

@@ -1,0 +1,48 @@
+model RefundRequest {
+  id      String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  userId  String @map("user_id") @db.Uuid
+
+  reasonCode   RefundReasonCode @map("reason_code")
+  reasonText   String           @map("reason_text")
+  evidenceUrls String[]         @default([]) @map("evidence_urls")
+
+  status      RefundRequestStatus @default(PENDING)
+  adminNote   String?             @map("admin_note")
+  adminUserId String?             @map("admin_user_id") @db.Uuid
+
+  paymentId        String?  @map("payment_id") @db.Uuid
+  refundedAmount   Decimal? @map("refunded_amount") @db.Decimal(19, 4)
+  providerRefundId String?  @map("provider_refund_id")
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+  processedAt DateTime? @map("processed_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, status], map: "uniq_refund_request_active", name: "orderId_status")
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Desc)])
+  @@map("refund_requests")
+  @@schema("trading")
+}
+
+enum RefundReasonCode {
+  WRONG_ITEM
+  DAMAGED
+  NOT_AS_DESCRIBED
+  QUALITY_ISSUE
+  OTHER
+
+  @@schema("trading")
+}
+
+enum RefundRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+
+  @@schema("trading")
+}

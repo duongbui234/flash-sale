@@ -8,7 +8,7 @@ import { PrismaService } from 'src/core/database/prisma.service';
 // scan src/**/*.spec.ts.
 describe('OrderRepository.findManyByShopOwner', () => {
     let repo: OrderRepository;
-    let prisma: { shop: { findUnique: jest.Mock }; order: { findMany: jest.Mock } };
+    let prisma: { shop: { findUnique: ReturnType<typeof jest.fn> }; order: { findMany: ReturnType<typeof jest.fn> } };
 
     beforeEach(async () => {
         prisma = {

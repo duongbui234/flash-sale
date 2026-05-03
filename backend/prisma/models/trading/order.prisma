@@ -36,6 +36,7 @@ model Order {
 
   // Relation tới history (Phase 7 — timeline)
   statusHistories OrderStatusHistory[]
+  refundRequests  RefundRequest[]
 
   @@index([userId, createdAt])
   @@index([shopId]) // Cực quan trọng để làm cái "Kênh Người Bán" (Danh sách đơn của Cửa hàng X)
