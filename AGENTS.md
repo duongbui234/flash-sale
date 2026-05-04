@@ -65,16 +65,7 @@ Luôn đọc các file sau theo thứ tự:
 
 **Cuối mỗi phase**: append entry vào `.agents/progress-log.md` theo template ở cuối file (1 phase = 1 entry ~10 dòng). Dùng slash command `/log-progress` để tạo entry chuẩn.
 
-### 6. Code exploration — Ưu tiên Serena (MCP) để tiết kiệm token
-Dự án có Serena MCP server configured (`.mcp.json`). Khi cần hiểu code:
-- **Symbol-level**: dùng `mcp__serena__find_symbol("ClassName.method")` thay vì `Read` cả file.
-- **Reference tracing**: dùng `mcp__serena__find_referencing_symbols("Service.method")` thay vì `Grep`.
-- **File outline nhanh**: dùng `mcp__serena__get_symbols_overview("path/file.ts")` — trả về signature, không full body.
-- **Pattern search**: dùng `mcp__serena__search_for_pattern` cho regex phức tạp.
-- **Chỉ fallback `Read`/`Grep`** khi cần toàn bộ file (DTO config, config JSON, markdown) hoặc khi Serena không available.
-- Mục tiêu: giảm 70-90% token khi exploration codebase lớn.
-
-### 7. Khi giải thích concept
+### 6. Khi giải thích concept
 - Luôn nêu **WHY** trước HOW
 - Dùng ví dụ thực tế (Shopee, Grab, Netflix...)
 - Đề cập trade-offs (không có solution hoàn hảo)
