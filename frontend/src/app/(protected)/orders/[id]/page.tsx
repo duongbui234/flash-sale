@@ -18,6 +18,11 @@ import {
     CancelOrderModal,
 } from '@/modules/order';
 import type { ShippingProvider } from '@/modules/order';
+import {
+    RefundRequestModal,
+    RefundRequestStatusBadge,
+    useMyRefundRequestsQuery,
+} from '@/modules/refund';
 
 interface PageProps {
     params: Promise<{ id: string }>;
@@ -31,7 +36,9 @@ export default function BuyerOrderDetailPage({ params }: PageProps) {
     const { data: order, isLoading, error } = useOrderDetailQuery(id);
     const { data: timeline } = useOrderTimelineQuery(id);
     const confirmDeliveredMutation = useConfirmDeliveredMutation(id);
+    const { data: refundList } = useMyRefundRequestsQuery();
     const [cancelOpen, setCancelOpen] = useState(false);
+    const [refundOpen, setRefundOpen] = useState(false);
 
     if (isLoading) {
         return (
@@ -61,6 +68,12 @@ export default function BuyerOrderDetailPage({ params }: PageProps) {
         shipEvent?.metadata && typeof shipEvent.metadata === 'object'
             ? (shipEvent.metadata as { trackingNumber?: string; provider?: ShippingProvider })
             : null;
+    const orderRefund = refundList?.items.find((item) => item.orderId === order.id && item.status !== 'CANCELLED');
+    const isRefundEligible =
+        !orderRefund &&
+        (order.status === 'DELIVERED' || order.status === 'COMPLETED') &&
+        !!order.deliveredAt &&
+        Date.now() - new Date(order.deliveredAt).getTime() <= 7 * 86_400_000;
 
     return (
         <div className="max-w-[800px] mx-auto p-4 space-y-4">
@@ -172,6 +185,27 @@ export default function BuyerOrderDetailPage({ params }: PageProps) {
                     </p>
                 </div>
             )}
+
+            {orderRefund ? (
+                <Card>
+                    <CardContent className="p-4">
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                            <span className="text-muted-foreground">Yêu cầu hoàn tiền:</span>
+                            <RefundRequestStatusBadge status={orderRefund.status} />
+                            {orderRefund.adminNote && (
+                                <span className="text-muted-foreground">Ghi chú: {orderRefund.adminNote}</span>
+                            )}
+                        </div>
+                    </CardContent>
+                </Card>
+            ) : isRefundEligible ? (
+                <>
+                    <Button variant="outline" className="w-full" onClick={() => setRefundOpen(true)}>
+                        Yêu cầu hoàn tiền
+                    </Button>
+                    <RefundRequestModal orderId={order.id} open={refundOpen} onOpenChange={setRefundOpen} />
+                </>
+            ) : null}
 
             {/* Link về nhóm đơn cùng đặt (multi-shop checkout) */}
             {order.groupId && (

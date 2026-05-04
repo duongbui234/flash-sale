@@ -690,7 +690,7 @@
 - [x] **[FE]** không cần thay đổi (status badge tự update qua existing query)
 - [x] **DONE**: order DELIVERED đủ 7 ngày → tự COMPLETED, có thể test bằng cách set `deliveredAt = now() - 8 days` thủ công + chờ cron tick
 
-### 8.10 **[NEW] Refund Flow — Vertical Slice** [NOT STARTED]
+### 8.10 **[NEW] Refund Flow — Vertical Slice** [DONE]
 > DEP: Phase 8.9 (cần đơn ở status DELIVERED+ để refund)
 > WHY: Phase 8 có RefundController BE nhưng admin-only + không UI. Buyer muốn refund phải gọi support → giảm UX. Cần buyer self-service refund request flow + admin approval queue.
 > APPROACH: vertical slice user journey
@@ -699,22 +699,22 @@
 
 #### Slice 1: Buyer request refund (~2.5h)
 
-- [ ] **Wireframe**: button "Yêu cầu hoàn tiền" trên /orders/[id] khi status PAID/PROCESSING/SHIPPED/DELIVERED → form (lý do + ảnh chứng cứ optional)
-- [ ] **[BE NEW] RefundRequest model**: orderId, userId, reason, evidenceUrls[], status (PENDING/APPROVED/REJECTED), adminNote, createdAt, processedAt
-- [ ] **[BE NEW] POST /orders/:id/refund-request**: tạo RefundRequest record
-- [ ] **[BE NEW] GET /refund-requests/me**: buyer xem list request của mình
-- [ ] **[FE] modules/refund**: types/service/hooks/components
-- [ ] **[FE] /orders/[id]**: button "Yêu cầu hoàn tiền" + modal form
-- [ ] **DONE**: buyer submit → record PENDING + toast "Yêu cầu đã gửi, admin sẽ phản hồi"
+- [x] **Wireframe**: button "Yêu cầu hoàn tiền" trên /orders/[id] khi status DELIVERED/COMPLETED trong 7 ngày → form (lý do + ảnh chứng cứ optional)
+- [x] **[BE NEW] RefundRequest model**: orderId, userId, reason, evidenceUrls[], status (PENDING/APPROVED/REJECTED), adminNote, createdAt, processedAt
+- [x] **[BE NEW] POST /orders/:id/refund-request**: tạo RefundRequest record
+- [x] **[BE NEW] GET /refund-requests/me**: buyer xem list request của mình
+- [x] **[FE] modules/refund**: types/service/hooks/components
+- [x] **[FE] /orders/[id]**: button "Yêu cầu hoàn tiền" + modal form
+- [x] **DONE**: buyer submit → record PENDING + toast "Yêu cầu đã gửi, admin sẽ phản hồi"
 
 #### Slice 2: Admin xem queue + approve/reject (~3h)
 
-- [ ] **Wireframe** `/admin/refund-requests`: list pending + approved + rejected, click → modal detail + 2 button Approve/Reject
-- [ ] **[BE NEW] GET /admin/refund-requests**: list với filter status
-- [ ] **[BE NEW] PATCH /admin/refund-requests/:id/approve**: gọi existing `RefundController.refund()` + update RefundRequest.status=APPROVED
-- [ ] **[BE NEW] PATCH /admin/refund-requests/:id/reject**: update status=REJECTED + adminNote
-- [ ] **[FE] /admin/refund-requests/page.tsx**: list + actions
-- [ ] **DONE**: admin approve → tiền refund qua VNPay/MoMo API, order status REFUNDED, buyer nhận thông báo
+- [x] **Wireframe** `/dashboard/refund-requests`: list pending + approved + rejected, click → modal detail + 2 button Approve/Reject
+- [x] **[BE NEW] GET /admin/refund-requests**: list với filter status
+- [x] **[BE NEW] PATCH /admin/refund-requests/:id/approve**: gọi `PaymentService.refund()` workflow path + update RefundRequest.status=APPROVED
+- [x] **[BE NEW] PATCH /admin/refund-requests/:id/reject**: update status=REJECTED + adminNote
+- [x] **[FE] /dashboard/refund-requests/page.tsx**: list + actions
+- [x] **DONE**: admin approve → tiền refund qua VNPay/MoMo/Mock API, order status REFUNDED, buyer thấy status trên UI
 
 ### 8.11 **[NEW] Category Browsing & Filter** [DONE]
 > DEP: Phase 5.4 BE ✅
