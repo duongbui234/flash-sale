@@ -84,5 +84,5 @@ const shutdown = async (): Promise<void> => {
     }
 };
 
-process.on('SIGTERM', () => void shutdown());
-process.on('SIGINT', () => void shutdown());
+process.once('SIGTERM', () => void shutdown());
+process.once('SIGINT', () => void shutdown());
