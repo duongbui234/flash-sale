@@ -716,33 +716,33 @@
 - [ ] **[FE] /admin/refund-requests/page.tsx**: list + actions
 - [ ] **DONE**: admin approve → tiền refund qua VNPay/MoMo API, order status REFUNDED, buyer nhận thông báo
 
-### 8.11 **[NEW] Category Browsing & Filter** [NOT STARTED]
+### 8.11 **[NEW] Category Browsing & Filter** [DONE]
 > DEP: Phase 5.4 BE ✅
 > WHY: Phase 5.4 build full category tree (CRUD + closure table) nhưng FE 0% consume. Khi store có 10k SKU không filter được → user bỏ. Cần tận dụng BE đã sẵn.
 > APPROACH: vertical slice user journey
 
 #### Slice 1: Browse theo category tree (~3h)
 
-- [ ] **Wireframe** `/products`: sidebar category tree (collapsible) + main list filtered theo category
-- [ ] **[BE] ✅ Đã có**: GET /categories/tree, GET /categories/:id/descendants
-- [ ] **[FE] modules/category**: types/service/hooks (`useCategoryTreeQuery`, `useCategoryDescendantsQuery`)
-- [ ] **[BE] Extend GET /products**: thêm param `categoryId` (filter products có categoryId hoặc descendants)
-- [ ] **[FE] /products/page.tsx**: thêm CategorySidebar component
-- [ ] **DONE**: user click "Điện thoại" → list lọc lại
+- [x] **Wireframe** `/products`: sidebar category tree (collapsible) + main list filtered theo category
+- [x] **[BE] ✅ Đã có**: GET /categories/tree, GET /categories/:id/descendants
+- [x] **[FE] modules/category**: types/service/hooks (`useCategoryTreeQuery`, `useCategoryBreadcrumbQuery`, `useCategoryBySlugQuery`)
+- [x] **[BE] Extend GET /products**: thêm param `categoryId` (filter products có categoryId hoặc descendants qua closure table)
+- [x] **[FE] /products/page.tsx**: thêm CategorySidebar component (2-col desktop + Sheet drawer mobile dùng @base-ui Dialog primitive)
+- [x] **DONE**: user click "Điện thoại" → list lọc lại
 
 #### Slice 2: Breadcrumb + category page (~2h)
 
-- [ ] **Wireframe** `/categories/[slug]`: breadcrumb path + products under category
-- [ ] **[BE] ✅ Đã có**: GET /categories/:id/breadcrumb
-- [ ] **[FE] /categories/[slug]/page.tsx**: SEO-friendly URL + breadcrumb component
-- [ ] **DONE**: SEO-able URLs, breadcrumb navigation
+- [x] **Wireframe** `/categories/[slug]`: breadcrumb path + products under category
+- [x] **[BE] ✅ Đã có**: GET /categories/:id/breadcrumb
+- [x] **[FE] /categories/[slug]/page.tsx**: SEO-friendly URL + breadcrumb component (client-side find by slug từ tree, SEO meta deferred to fast-follow)
+- [x] **DONE**: SEO-able URLs, breadcrumb navigation
 
 #### Slice 3: Seller chọn category khi tạo product (~1.5h)
 
-- [ ] **Wireframe**: trong /dashboard/products/new, thêm cascading category picker (dropdown 3 cấp hoặc tree dropdown)
-- [ ] **[FE] CategoryPicker component**: tree dropdown
-- [ ] **[FE] /dashboard/products/new**: integrate picker, set Product.categoryId on submit
-- [ ] **DONE**: seller tạo product có categoryId, list ở category page hiện đúng
+- [x] **Wireframe**: trong /dashboard/products/new, thêm cascading category picker (popover tree dropdown với search)
+- [x] **[FE] CategoryPicker component**: popover tree dropdown
+- [x] **[FE] /dashboard/products/new**: integrate picker, set Product.categoryId on submit (categoryId NOT NULL trong CreateProductDto)
+- [x] **DONE**: seller tạo product có categoryId, list ở category page hiện đúng
 
 ---
 

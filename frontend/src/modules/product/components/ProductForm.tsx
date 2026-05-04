@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { productService } from '../services/product.service';
 import { AttributeBuilder } from './AttributeBuilder';
 import { SkuMatrixTable } from './SkuMatrixTable';
+import { CategoryPicker } from '@/modules/category';
 import type { AttributeFormData, SkuFormData } from '../types/product.types';
 
 export function ProductForm() {
@@ -15,6 +16,7 @@ export function ProductForm() {
     // Thông tin cơ bản
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
+    const [categoryId, setCategoryId] = useState<string>('');
 
     // State được quản lý bởi component con, nhưng "nâng lên" đây (Lifting State Up)
     const [attributes, setAttributes] = useState<AttributeFormData[]>([]);
@@ -23,13 +25,21 @@ export function ProductForm() {
     const handleSubmit = useCallback(
         async (e: React.FormEvent) => {
             e.preventDefault();
-            setLoading(true);
             setError('');
+
+            // Validate trước khi gọi BE — categoryId bắt buộc theo Phase 8.11.
+            if (!categoryId) {
+                setError('Vui lòng chọn danh mục cho sản phẩm');
+                return;
+            }
+
+            setLoading(true);
 
             try {
                 const payload = {
                     name,
                     description,
+                    categoryId,
                     attributes: attributes
                         .filter((a) => a.name.trim() && a.values.length > 0)
                         .map((attr, attrIdx) => ({
@@ -60,7 +70,7 @@ export function ProductForm() {
                 setLoading(false);
             }
         },
-        [name, description, attributes, skus, router],
+        [name, description, categoryId, attributes, skus, router],
     );
 
     return (
@@ -95,6 +105,14 @@ export function ProductForm() {
                                 onChange={(e) => setDescription(e.target.value)}
                                 className="w-full border border-gray-300 rounded-md px-4 py-2 focus:border-red-500 focus:outline-none"
                                 placeholder="Mô tả chi tiết..."
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Danh mục *</label>
+                            <CategoryPicker
+                                value={categoryId}
+                                onChange={(id) => setCategoryId(id)}
+                                placeholder="Chọn danh mục cho sản phẩm"
                             />
                         </div>
                     </section>

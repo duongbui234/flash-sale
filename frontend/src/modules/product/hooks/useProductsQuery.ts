@@ -6,17 +6,32 @@ import type { CursorPaginatedData } from '@flash-sale/shared-types';
 export const productKeys = {
     all: ['products'] as const,
     lists: () => [...productKeys.all, 'list'] as const,
-    list: (limit: number) => [...productKeys.lists(), { limit }] as const,
+    list: (limit: number, categoryId?: string | null) =>
+        [...productKeys.lists(), { limit, categoryId: categoryId ?? null }] as const,
     details: () => [...productKeys.all, 'detail'] as const,
     detail: (id: string) => [...productKeys.details(), id] as const,
 };
 
-export function useProductsQuery(limit: number = 20) {
+interface UseProductsQueryOptions {
+    limit?: number;
+    categoryId?: string | null;
+}
+
+export function useProductsQuery(arg: number | UseProductsQueryOptions = 20) {
+    // Backward-compat: useProductsQuery(20) vẫn hoạt động.
+    const opts: UseProductsQueryOptions = typeof arg === 'number' ? { limit: arg } : arg;
+    const limit = opts.limit ?? 20;
+    const categoryId = opts.categoryId ?? null;
+
     return useInfiniteQuery<CursorPaginatedData<Product>>({
-        queryKey: productKeys.list(limit),
+        queryKey: productKeys.list(limit, categoryId),
         initialPageParam: undefined as string | undefined,
         queryFn: async ({ pageParam }) => {
-            const res = await productService.getAll({ cursor: pageParam as string | undefined, limit });
+            const res = await productService.getAll({
+                cursor: pageParam as string | undefined,
+                limit,
+                categoryId: categoryId ?? undefined,
+            });
             return res.data;
         },
         getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
