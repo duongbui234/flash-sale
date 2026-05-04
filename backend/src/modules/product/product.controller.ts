@@ -5,7 +5,7 @@ import { UpdateProductDto } from './dto/update-product.dto';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
-import { CursorPaginationDto } from 'src/shared/dto/cursor-pagination.dto';
+import { ListProductsDto } from './dto/list-products.dto';
 import { UpdateSkuDto } from './dto/update-sku.dto';
 import type { Request } from 'express';
 import { PoliciesGuard } from '@modules/authz/guards/policies.guard';
@@ -34,7 +34,7 @@ export class ProductController {
     @ApiOperation({ summary: 'Lấy danh sách sản phẩm (cursor pagination)' })
     @ResponseMessage('Lấy danh sách sản phẩm thành công')
     @ApiResponse({ status: 200, description: 'Lấy danh sách sản phẩm thành công' })
-    async findAll(@Query() query: CursorPaginationDto) {
+    async findAll(@Query() query: ListProductsDto) {
         return this.productService.findAllCursor(query);
     }
 

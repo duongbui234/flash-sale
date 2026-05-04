@@ -8,6 +8,7 @@ import {
     IsObject,
     IsOptional,
     IsString,
+    IsUUID,
     Min,
     ValidateNested,
 } from 'class-validator';
@@ -61,7 +62,11 @@ export class CreateSkuDto {
 
 // DTO chính
 export class CreateProductDto {
-    @ApiProperty({ example: 'shop-uuid', description: 'Chỉ ADMIN cần truyền, SELLER tự resolve từ JWT', required: false })
+    @ApiProperty({
+        example: 'shop-uuid',
+        description: 'Chỉ ADMIN cần truyền, SELLER tự resolve từ JWT',
+        required: false,
+    })
     @IsString()
     @IsOptional()
     shopId?: string;
@@ -74,6 +79,13 @@ export class CreateProductDto {
     @IsString()
     @IsOptional()
     description?: string;
+
+    // Bắt buộc theo Phase 8.11 — seller phải gán product vào 1 category leaf để hỗ trợ
+    // browse + filter. UUID tham chiếu Category.id (đã có sẵn từ Phase 5.4).
+    @ApiProperty({ example: 'cat-uuid', description: 'Category UUID (bắt buộc)' })
+    @IsUUID('all', { message: 'categoryId phải là UUID hợp lệ' })
+    @IsNotEmpty({ message: 'Vui lòng chọn danh mục cho sản phẩm' })
+    categoryId!: string;
 
     @ApiProperty({ type: [CreateAttributeDto] })
     @IsArray()

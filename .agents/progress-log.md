@@ -5,6 +5,51 @@
 
 ---
 
+## Phase 8.11 — Category Browsing & Filter (2026-05-04)
+
+**Status**: ✅ Done (chưa commit — user review tổng diff rồi tự commit theo memory rule "phase work: KHÔNG commit từng task").
+**Key deliverables**: Frontend consumption cho category tree đã có sẵn ở backend từ Phase 5.4. 1 BE extension nhỏ (`GET /products?categoryId=` filter qua closure table) + module `frontend/src/modules/category/` mới với 6 components: `CategorySidebar` (recursive tree, auto-expand path), `CategoryTreeNode`, `CategorySidebarSkeleton`, `CategoryBreadcrumb` (browse/filter mode), `CategoryPicker` (popover search + flat tree), `CategoryPickerSkeleton`. 3 hooks (`useCategoryTreeQuery`, `useCategoryBreadcrumbQuery`, `useCategoryBySlugQuery`). Page `/categories/[slug]` mới + extend `/products` 2-col layout + mobile drawer + integrate `CategoryPicker` vào ProductForm với required validation. `categoryId` thành required field trên `CreateProductDto`.
+
+**Critical files (new)**:
+- `backend/src/modules/product/dto/list-products.dto.ts` — extends `CursorPaginationDto` + `categoryId?: string` UUID
+- `frontend/src/modules/category/{types,services,hooks,components}/*` — module hoàn chỉnh
+- `frontend/src/app/(protected)/categories/[slug]/page.tsx` — landing page + sub-category grid + product list
+
+**Critical files (modified)**:
+- `backend/src/modules/category/category.service.ts` — thêm `getDescendantIds(rootId): Promise<string[]>` cho cross-module filter
+- `backend/src/modules/product/product.service.ts` — inject `CategoryService`, `findAllCursor` nhận `ListProductsDto`, expand descendants qua closure
+- `backend/src/modules/product/product.repository.ts` — `findAllCursor(cursor, limit, { categoryIds })` + `create` persist `categoryId`
+- `backend/src/modules/product/dto/create-product.dto.ts` — `categoryId` required UUID (`UpdateProductDto` auto inherit optional qua PartialType)
+- `backend/src/modules/product/product.module.ts` — import `CategoryModule`
+- `frontend/src/modules/product/services/product.service.ts` + `hooks/useProductsQuery.ts` — `categoryId` query param, queryKey include `categoryId` để cache invalidate đúng. Hook backward-compat (`useProductsQuery(20)` vẫn ok).
+- `frontend/src/app/(protected)/products/page.tsx` — 2-col + sidebar + drawer mobile (Dialog primitive override left-anchored) + breadcrumb mini
+- `frontend/src/modules/product/components/ProductForm.tsx` — thêm CategoryPicker field + required validation
+
+**Architectural decisions**:
+- **Closure table descendant resolve trong service layer, không trong repo** — ProductService gọi `categoryService.getDescendantIds()` rồi pass `categoryIds: string[]` xuống repo. Repo chỉ biết Prisma `where: { in: [...] }`, không biết khái niệm "category tree". Tách concerns sạch.
+- **`useCategoryBySlugQuery` client-side find từ tree, không thêm BE endpoint** — tree size nhỏ (vài chục → vài trăm node), staleTime 10 phút → request 1 lần. Tránh thêm `GET /categories/by-slug/:slug` không cần thiết. SEO meta deferred (page là `'use client'`).
+- **`expandedIds` derived state thay vì useEffect+setState** — React 19 lint rule `react-hooks/set-state-in-effect` block pattern setState-trong-effect. Tách `ancestorIds` (useMemo từ breadcrumb) + `userExpanded` (useState), union khi render. Trade-off: user không collapse được auto-expanded ancestor — chấp nhận MVP.
+- **Mobile drawer dùng @base-ui Dialog primitive trực tiếp** — project không có Sheet component, không muốn add abstraction speculative. Inline drawer dùng `<DialogPrimitive.Popup>` với class override `fixed top-0 left-0 h-full w-72` thay vì wrapper `Dialog` (centered). Local-only, sẽ extract thành reusable Sheet khi có use case thứ 2.
+- **`categoryId` required (NOT NULL) trên CreateProductDto** — theo spec brainstorming, mọi product mới bắt buộc có category để hỗ trợ browse + filter. Nếu cần migrate legacy → tạo "uncategorized" root.
+- **CategoryPicker flatten tree với label "A > B > C"** — search-as-you-type filter trên label, click leaf hoặc intermediate đều OK. Đơn giản hơn cascading 3-level dropdown.
+
+**Gotchas**:
+- Plan paths sai (`@/shared/components/ui/sheet`, `@/shared/lib/utils`) — project thực tế dùng `@/components/ui/*` và `@/lib/utils`. Không có Sheet component.
+- Project dùng `@base-ui/react` (không phải Radix UI). Popover API hơi khác — `PopoverContent` width dùng `--anchor-width` thay vì `--radix-popover-trigger-width`.
+- TS strict mode reject arity mismatch `(id: string) => void` cho callback signature `(id, slug) => void` — phải giữ cả 2 param. Dùng `void _slug` để suppress unused-vars warning vì project lint config không auto-ignore underscore prefix.
+- `ProductForm` dùng plain `useState` (không react-hook-form/Zod như plan giả định) — adapt sang manual validation `if (!categoryId)`.
+
+**Smoke test pending** (per spec "no unit tests"):
+- Click sidebar "Điện thoại" → list filter qua descendants
+- Direct URL `/products?categoryId=xyz` → sidebar auto-expand path
+- Mobile drawer trigger → chọn category → drawer đóng
+- `/categories/<slug>` load + breadcrumb + sub-category grid
+- Seller form: bỏ trống category → error "Vui lòng chọn danh mục"
+
+**Commit**: TBD (user tự commit).
+
+---
+
 ## Phase 8.8 + 8.9 — Order Management (2026-05-04)
 
 **Status**: ✅ Done (commit `86e9d90`).

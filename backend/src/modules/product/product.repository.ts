@@ -17,6 +17,7 @@ export class ProductRepository {
         return this.prisma.product.create({
             data: {
                 shopId: shopId,
+                categoryId: data.categoryId,
                 name: data.name,
                 description: data.description,
                 attributes: {
@@ -81,9 +82,13 @@ export class ProductRepository {
         return { data, total };
     }
 
-    async findAllCursor(cursor: CursorPayload | null, limit: number) {
+    async findAllCursor(cursor: CursorPayload | null, limit: number, filters?: { categoryIds?: string[] }) {
         // Keyset pagination: (createdAt DESC, id DESC). Composite key để stable khi trùng createdAt.
         const baseWhere: Prisma.ProductWhereInput = { deleted: 0, shop: { status: 1 } };
+        if (filters?.categoryIds?.length) {
+            baseWhere.categoryId = { in: filters.categoryIds };
+        }
+
         const where: Prisma.ProductWhereInput = cursor
             ? {
                   AND: [
