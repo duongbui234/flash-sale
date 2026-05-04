@@ -68,7 +68,7 @@ async function bootstrap() {
     //     }
     // }
 
-    // app.enableShutdownHooks();
+    app.enableShutdownHooks();
     await app.listen(configService.getOrThrow<number>('PORT'));
     logger.log(`Application is running on: ${await app.getUrl()}`);
 }

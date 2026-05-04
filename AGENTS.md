@@ -76,105 +76,75 @@ Luôn đọc các file sau theo thứ tự:
 <claude-mem-context>
 # Memory Context
 
-# [flash-sale] recent context, 2026-05-04 2:33am GMT+7
+# [flash-sale] recent context, 2026-05-04 9:08pm GMT+7
 
 Legend: 🎯session 🔴bugfix 🟣feature 🔄refactor ✅change 🔵discovery ⚖️decision 🚨security_alert 🔐security_note
 Format: ID TIME TYPE TITLE
 Fetch details: get_observations([IDs]) | Search: mem-search skill
 
-Stats: 50 obs (20,021t read) | 1,491,679t work | 99% savings
+Stats: 50 obs (16,134t read) | 250,830t work | 94% savings
 
-### May 3, 2026
-155 2:18a 🔵 Flash-Sale Project Architecture Overview from Progress Log
-156 " 🔵 Checkout → Payment Two-Step Sequential Flow in CheckoutPage
-157 " 🔵 Frontend Checkout and Payment Service Layer Structure
-158 " 🔵 Checkout → Payment Backend Design: Task Spec Reveals Full Flow and UI Gaps
-159 2:19a 🔵 Frontend API Client: Dual Axios Instances with Token-Refresh Queue and Response Unwrap
-160 " 🔵 Backend CheckoutService: Full 7-Step Flow with Idempotency, Atomic Stock Reserve, Outbox, and BullMQ Expiry
-161 " 🔵 Backend PaymentService: Split-Tx Pattern and 3-Layer Idempotent Webhook Processing
-162 " 🔵 VNPay Provider: Amount × 100 Unit Conversion and HMAC-Signed Redirect URL
-163 " 🔵 Mock Payment Provider: BullMQ Delayed Auto-Confirm Job with Idempotent jobId
-164 " 🔵 Payment Result Page: Two-Phase Verification then Redirect to Order Success/Fail
-165 " 🔵 Backend Cart Validation: Single Batch Query with 6 Issue Kinds and Preload Optimization
-166 " 🔵 Backend Idempotency Module: Stripe-Spec Lifecycle with DB-Backed Key Store and Hourly Cleanup
-167 2:21a 🔵 Backend NestJS Bootstrap: Global Prefix api/v1, Trust Proxy, OpenTelemetry First Import
-168 " 🔵 Order Success Page Fetches All Orders in Group After Payment Confirmation
-169 " 🔵 Checkout and Payment DTOs: Validation Parity Between Frontend Zod and Backend class-validator
-170 2:35a 🔵 ORDER_ROUTING_KEYS.PLACED — In-Process Saga Handler EXISTS, RabbitMQ Consumer Does NOT
-171 8:38p 🔵 Flash-Sale Project Phase Status Overview (task-v2.md)
-172 " 🔵 Phase 8 Remaining Sub-Tasks: 8.6, 8.8, 8.9, 8.10, 8.11 All NOT STARTED
-173 " 🔵 Phases 9–12 and Stage 2 (13–17) All NOT STARTED — Full Spec Available
-174 8:42p ⚖️ Day Plan Selected: Hướng B — 8.8 Full + 8.9 Slices 1–2
-175 9:08p ⚖️ Scope Expanded: Complete All of Phase 8.8 + Phase 8.9 (All Slices)
-176 9:13p 🔵 Prisma Schema Split Into Domain-Specific Model Files
-177 " 🔵 OrderController Has Inline Ownership Guards; User→Shop Is 1:1
-179 " ⚖️ Implementation Approach 1 Selected: Strict Vertical Slice Order per task-v2.md
-178 9:14p 🔵 Order Schema Lacks deliveredAt Field; User.shops Is Array Despite 1:1 Constraint
 ### May 4, 2026
-180 12:06a 🔵 OrderStateMachine Confirms SHIPPED→DELIVERED Transition Exists
-181 12:08a ✅ Created docs/superpowers/specs/ Directory for Design Spec Documents
-183 " ✅ Spec Doc Refined: StatsCardsBanner "Đang Giao" Filter Clarified
-S50 Review phases 3-8 of flash-sale task-v2.md → plan and design Phase 8.8 (Seller Order Management) + Phase 8.9 (Buyer Order History & Tracking) as 9 vertical slices (May 4, 12:08 AM)
-S51 Phase 8.8 + 8.9 Order Management design spec — post-spec recon + writing-plans prep (May 4, 12:10 AM)
-182 12:10a ✅ Phase 8.8+8.9 Design Spec Document Written to docs/superpowers/specs/
-S52 Complete implementation of Phase 8.8 (Seller Order Management) + Phase 8.9 (Buyer Order History & Tracking) for flash-sale project — full 9-slice vertical slice plan execution (May 4, 12:16 AM)
-184 12:22a ⚖️ User approved Phase 8.8 + 8.9 design spec, writing-plans skill invoked
-186 " ⚖️ Execution approach: subagent-driven-development chosen for Phase 8.8+8.9
-S54 Execute Phase 8.8 + 8.9 order management via subagent-driven-development — blocked by Agent SDK environment (no Bash/Agent tools) (May 4, 12:22 AM)
-185 " 🟣 Phase 8.8 + 8.9 implementation plan written — 9 vertical slices A1→B5
-S55 Observer monitoring Phase 8.8-8.9 (B1-B5 order management) — final verification batch with all post-review fixes applied and tsc/test confirmation (May 4, 12:34 AM)
-S53 Execute Phase 8.8 + 8.9 (Seller Order Management + Buyer Order History) using subagent-driven-development — blocked by wrong environment (May 4, 12:34 AM)
-187 12:39a 🟣 B1 Buyer Order List — useMyOrdersQuery + OrderCard + /orders page complete
-188 " 🔵 B2 dispatch failed — rate limit hit; session paused at task 6 in_progress
-189 1:55a 🔵 Primary session confirmed reading B2-B5 plan after second B2 rate-limit failure
-190 " 🔵 B3 plan template has two code bugs that WILL need fixing during implementation
-191 " 🔵 B5 plan template uses wrong RedisService API — getClient() pattern required
-S56 Phase 8.8-8.9 order management — final verification pass (idempotent re-application of all 4 post-review fixes) + confirmation all tests/tsc clean + deferred issues S2/S3 explained to user (May 4, 1:56 AM)
-S57 Phase 8.8-8.9 order management — post-review fix confirmation + deferred issues S2/S3 identified + primary session awaiting user decision on fast-follow vs fix-now (May 4, 2:12 AM)
-S58 Observer monitoring Phase 8.8-8.9 flash-sale order management — S3 multi-status filter re-application and final TypeScript verification (May 4, 2:17 AM)
-192 2:18a 🟣 Phase 8.8 + 8.9 Order Management – Staged for Commit
-193 2:25a 🔴 Jest Globals Import Added to Order Module Spec Files
-194 2:26a 🔵 Jest Scan Pattern Requires Spec Files Colocated in src/, Not test/
-195 " 🟣 OrderStatsService – Redis-Cached Seller Stats with 4-Case Test Coverage
-196 " ✅ ESLint Passes Clean on All Three New Order Spec Files
-197 2:27a 🔵 TypeScript `jest.Mock` From `@jest/globals` Infers `mockResolvedValue` Arg as `never`
-198 " 🔵 Backend tsconfig.json Includes Spec Files in TypeScript Compilation
-199 " 🔵 lint-staged Runs Only ESLint on Commit – TypeScript Errors Not Caught by Pre-commit Hook
-200 " 🔴 TypeScript Strict `catch` Error Coercion in OrderAutoCompleteService
-201 " 🟣 Phase 8.8 + 8.9 Order Management Committed to Repository
-202 " 🔴 String(err) Fix Re-Applied to order-auto-complete.service.ts Post-Commit
-203 2:29a 🔵 flash-sale Project Uses `.agents/progress-log.md` for Cross-Session Continuity
-204 " ✅ Phase 8.8+8.9 Entry Appended to .agents/progress-log.md
-S59 Commit Phase 8.8+8.9 order management code to repository (May 4, 2:30 AM)
-**Investigated**: - Working tree status: 34 modified/untracked files across backend order module and frontend order pages
-    - Recent commit history to determine commit message style (conventional commits, Vietnamese mixed)
-    - tsconfig.json: confirmed spec files ARE included in TypeScript compilation (include: ["src"], no exclusions)
-    - Root package.json lint-staged config: only runs ESLint, NOT tsc — TypeScript errors not blocked at commit time
-    - Existing payment spec files as reference pattern for @jest/globals imports and spec structure
-    - .agents/progress-log.md: cross-session continuity mechanism, reverse-chronological phase entries
+243 1:56p 🔵 Frontend Structure Revealed — Next.js App with Module Pattern, No Category Module Yet
+244 " 🔵 Frontend apiClient Pattern and Module Barrel Structure Confirmed
+245 " 🟣 Task 2 — Category Module Skeleton Started: Types, Service, Tree Hook Created
+246 1:57p 🟣 Task 2 Complete — Category Module Skeleton with 3 Hooks and Barrel Export
+247 " 🔵 UI Primitives (Sheet, Popover, Input) Not Found via find — Path Context Issue from /frontend Working Dir
+248 " 🔵 Frontend UI Component Inventory — No Sheet Component, cn at /lib/utils.ts
+249 " 🔵 Frontend Uses @base-ui/react Not @radix-ui — Major Architecture Difference for Component Building
+250 1:58p 🔵 Base UI Component APIs Confirmed — data-open/data-closed Attributes, Positioner Pattern for Popover
+251 " 🟣 Task 3 — CategoryTreeNode and CategorySidebarSkeleton Components Created
+252 " 🟣 Task 3 Complete — CategorySidebar with Auto-Expand Path and Barrel Updated
+253 " 🔵 Product Page Paths Confirmed — Public /products and Seller Dashboard Both Found
+254 1:59p 🔵 Products Page Source Confirmed — Uses useProductsQuery with Infinite Scroll, No Sidebar Yet
+255 " 🔵 useProductsQuery Only Accepts limit — Must Be Extended to Include categoryId in Params and Cache Key
+257 " 🟣 productService.getAll() Extended with Optional categoryId Parameter
+256 " 🔵 productService.getAll() Uses Manual URLSearchParams — Adding categoryId is a One-Line Extension
+258 " 🟣 useProductsQuery Extended with Backward-Compatible categoryId — Overloaded Arg Signature
+259 2:00p 🟣 CategoryBreadcrumb Component Created — Dual Mode (Browse/Filter) Navigation
+261 " 🟣 Task 4 Complete — /products Page Redesigned with 2-Column Layout, URL Sync, and Mobile Drawer
+260 " 🟣 CategoryBreadcrumb Added to Category Module Barrel Export
+262 " 🟣 Tasks 4 and 5 Completed — Frontend Type-Check Passes with Zero Errors
+263 2:01p 🔵 ROUTES Config Has No CATEGORIES Entry — /categories/[slug] Route Does Not Exist Yet
+264 " 🟣 Task 6 — /categories/[slug] Landing Page Created with Breadcrumb, Sub-Category Grid, and Product List
+S93 Kiểm tra quyền của SELLER trong permissions.ts - phát hiện thiếu quyền ORDER.UPDATE (May 4, 2:07 PM)
+S94 Thêm quyền ORDER.UPDATE vào SELLER role trong permissions.ts - đã hoàn thành (May 4, 4:50 PM)
+265 4:51p 🔴 SELLER role missing ORDER.UPDATE permission - now fixed
+S95 Làm rõ sự khác biệt giữa hủy đơn và trả hàng/hoàn tiền trong Phase 8.10 refund flow (May 4, 4:51 PM)
+S96 Xác nhận UI gap: không có button yêu cầu hoàn tiền sau khi nhận hàng - Phase 8.10 sẽ lấp lỗ hổng này (May 4, 5:03 PM)
+S97 Audit code hiện tại so với Phase 8.10 plan - xác nhận toàn bộ refund flow chưa được implement (May 4, 5:09 PM)
+266 5:13p 🔵 Refund module does not exist in either backend or frontend
+267 " 🔵 Refund feature gap confirmed: no Prisma model, no migration, no frontend route
+268 " 🔵 payment:refund permission exists but RefundRequest Prisma model and UI are absent
+S98 Check git status trước khi commit - phân tích 45 files thay đổi và đề xuất tách thành 3 commits (May 4, 5:14 PM)
+269 5:16p 🔵 Large uncommitted working tree includes partial Phase 8.11 category feature and product module refactor
+270 " 🔵 Scratch test files reveal ListProductsDto categoryId validation was being debugged
+S99 Commit 45 files of pending work vào 3 atomic commits trước khi bắt đầu Phase 8.10 refund (May 4, 5:16 PM)
+271 5:17p ✅ Serena MCP and gitnexus tooling removed from project configuration
+272 " ✅ Scratch debug files backend/test-pipe.js and backend/test-val.js removed or gitignored
+273 " ✅ Tooling cleanup commit staged: gitnexus, Serena MCP, order specs, formatting fixes (19 files)
+274 5:18p 🔵 list-products.dto.ts is a new untracked file, not a modification of an existing file
+275 5:19p ✅ All 13 Phase 8.11 category frontend files unstaged - cleanup commit now isolated
+276 " ✅ Tooling cleanup committed: gitnexus, Serena MCP, obsolete specs removed (commit 09b632c)
+278 " 🟣 ListProductsDto supports category filter via closure table descendant lookup
+277 " ✅ Phase 8.11 category browsing files staged for second commit (26 files, 923 insertions)
+279 " 🔴 Pre-commit TypeScript fixes: unused Matches import removed and Transform decorator typed
+280 5:20p 🟣 Phase 8.11 category browsing & filter shipped to master
+281 " ✅ All 3 planned commits landed - working tree clean (commits 09b632c, aee3e49, 2013b07)
+S100 Kiểm tra nhánh feature/phase-8-10-refund-flow - phát hiện Phase 8.10 đã được implement đầy đủ và sẵn sàng merge (May 4, 5:21 PM)
+282 5:21p 🔵 feature/phase-8-10-refund-flow branch already exists in remote
+283 " 🔵 Phase 8.10 refund flow fully implemented on feature branch with 3 commits ahead of master
+284 5:22p 🔵 Phase 8.10 branch diverged from master at 4c3fe40 - needs rebase before merge
+285 " 🟣 Phase 8.10 refund request workflow fully implemented in commit 4df18de (42 files, 2744 insertions)
+286 " 🔵 Merge conflicts on feature/phase-8-10-refund-flow merge: 4 files conflict
+S101 Merge feature/phase-8-10-refund-flow vào master và xác minh kết quả (May 4, 5:22 PM)
+287 5:23p 🔵 Phase 8.10 progress-log reveals key architectural decisions and gotchas for refund implementation
+288 " 🔵 permissions.ts auto-merge confirmed correct: both ORDER.UPDATE (master) and REFUND.MANAGE (feature) preserved
+289 5:24p ✅ progress-log.md conflict resolved: Phase 8.11 commit hash updated, conflict markers removed
+290 " ✅ progress-log.md merge conflict fully resolved - all conflict markers removed
+S102 Merge feature/phase-8-10-refund-flow vào master — hoàn tất và xác minh (May 4, 5:26 PM)
+291 9:02p 🔵 NestJS shutdown hooks disabled — port 8000 lingers after Ctrl+C
+292 9:03p 🔵 tracing.ts SIGINT handler intercepts Ctrl+C but never calls process.exit()
 
-**Learned**: - Jest requires explicit `import { describe, it, expect, jest, beforeEach } from '@jest/globals'` in all spec files — global Jest globals are blocked by `@typescript-eslint/no-unsafe-call` ESLint rule
-    - `jest.Mock` without type parameters causes `mockResolvedValue`/`mockResolvedValueOnce` argument type to infer as `never` under strict TypeScript — requires parameterized mock types or `as unknown` casts
-    - TypeScript catch-block `err` is typed as `unknown` in strict mode — template literal `${err}` fails `restrict-template-expressions` ESLint rule; fix with `String(err)`
-    - Backend `tsconfig.json` includes all `src/**` including spec files — `tsc --noEmit` must pass on spec files before committing
-    - lint-staged only runs ESLint on commit, not tsc — TypeScript errors bypass the pre-commit hook silently
-    - Jest scan pattern is `src/**/*.spec.ts` — spec files placed in `test/order/` would be silently ignored; must be colocated with source
-    - `RedisService` only exposes `getClient()` — both production code and test mocks must use `redis.getClient().set/del` pattern
-    - `@base-ui/react/button` has no `asChild` prop — use `<a className={buttonVariants()}>` for link-as-button styling
-    - FE error handling must check `e.response?.status` not `e.code` — BE exception filter strips `code` field from error responses
-    - `RequirePermissions('order:read')` is insufficient for seller-only endpoints — buyers also have that permission; explicit role check required
-    - `deliveredAt` must be set INSIDE the `transition()` transaction to avoid a 2-write gap that prevents auto-complete cron from picking up DELIVERED orders
-
-**Completed**: - Fixed missing `@jest/globals` imports in all 3 new order spec files: `order.repository.spec.ts`, `order-stats.service.spec.ts`, `order-auto-complete.service.spec.ts`
-    - Fixed TypeScript strict-mode violation in `order-auto-complete.service.ts`: `${err}` → `${String(err)}`
-    - Staged all 38 Phase 8.8+8.9 files (2087 insertions, 119 deletions)
-    - Committed as `86e9d90 feat(phase8.8-8.9): seller order management + buyer order history & tracking`
-    - Appended Phase 8.8+8.9 entry to `.agents/progress-log.md` with full architectural decisions, critical files, gotchas, and commit hash
-    - Commit covers: seller dashboard orders (list/stats/confirm/ship), buyer orders flow (list 5 tabs/detail/cancel/confirm-delivered/TrackingDisplay), OrderAutoCompleteService (cron + Redis distributed lock), OrderStatsService (Redis-cached), `deliveredAt` migration
-
-**Next Steps**: - Updating `.agents/task-v2.md` task tracker to mark Phase 8.8/8.9 tasks as complete (grep showed line 641 has an unchecked manual test item)
-    - Session appeared to be wrapping up after the progress-log update — no further implementation work was queued
-
-
-Access 1492k tokens of past work via get_observations([IDs]) or mem-search skill.
+Access 251k tokens of past work via get_observations([IDs]) or mem-search skill.
 </claude-mem-context>
