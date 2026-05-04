@@ -13,9 +13,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     async onModuleInit() {
         // Khởi tạo connection ioredis tại đây
         this.redisClient = new Redis({
-            host: this.configService.getOrThrow('redis.host', {infer: true}),
-            port: this.configService.getOrThrow('redis.port', {infer: true}),
-            password: this.configService.get('redis.password', {infer: true}),
+            host: this.configService.getOrThrow('redis.host', { infer: true }),
+            port: this.configService.getOrThrow('redis.port', { infer: true }),
+            password: this.configService.get('redis.password', { infer: true }),
         });
 
         // Test kết nối
