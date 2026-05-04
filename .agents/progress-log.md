@@ -46,7 +46,32 @@
 - `/categories/<slug>` load + breadcrumb + sub-category grid
 - Seller form: bỏ trống category → error "Vui lòng chọn danh mục"
 
-**Commit**: TBD (user tự commit).
+**Commit**: `aee3e49 feat(phase8.11): category browsing & filter`.
+
+---
+
+## Phase 8.10 — Refund Flow (2026-05-04)
+
+**Status**: ✅ Done (commits `4df18de`, `a1c15e1`; tracker commit pending).
+**Key deliverables**: Buyer self-service refund request flow for DELIVERED/COMPLETED orders within 7 days; admin approve/reject queue in dashboard; RefundRequest workflow layer delegates payment money movement to `PaymentService.refund()` with explicit fulfilled-order workflow option.
+**Critical files**:
+- `backend/prisma/models/trading/refund-request.prisma` + migration `20260503205735_phase_8_10_refund_request` — RefundRequest model/enums, indexes, FK to Order/User
+- `backend/src/modules/refund/` — buyer endpoints, admin endpoints, DTOs, mapper, service workflow, outbox + audit integration
+- `backend/src/modules/payment/payment.service.ts` — added `RefundPaymentInput.allowFulfilledOrders/targetOrderId` so legacy admin refund remains pre-shipping while RefundRequest workflow can refund one fulfilled order per group-payment
+- `frontend/src/modules/refund/` — types, API service, React Query hooks, modal/card/badge/admin detail modal
+- `frontend/src/app/(protected)/orders/[id]/page.tsx` — refund request CTA + status banner
+- `frontend/src/app/(protected)/refund-requests/{me,[id]}/page.tsx` and `frontend/src/app/(dashboard)/dashboard/refund-requests/page.tsx` — buyer tracking + admin queue
+**Architectural decisions**:
+- MVP follows approved spec: full-payment refund, one refundable order per payment group; partial/item-level refund remains out of scope.
+- Admin UI route uses existing dashboard shell `/dashboard/refund-requests` instead of bare `/admin/refund-requests`; API routes remain `/admin/refund-requests`.
+- `OrderStatus.COMPLETED -> REFUNDED` transition added because refund window includes COMPLETED; no SKU restock on refund per spec.
+- `refund:manage` added to shared permission registry; DB permission sync happens through existing AuthzService startup diff-sync (no separate seed file exists).
+**Gotchas**:
+- Existing `PaymentService.refund()` originally rejected shipped/delivered/completed groups. Do not remove legacy guard; workflow must opt in with `allowFulfilledOrders`.
+- Prisma has no `Order.payment` relation; Payment is soft-linked by `Order.groupId -> Payment.groupId`.
+- `@@unique([orderId, status])` does not enforce "REJECTED final"; service explicitly rejects new requests when PENDING/APPROVED/REJECTED exists.
+- Full repo lint still has unrelated baseline failures in frontend and a few backend files; targeted lint for touched files passes. Full `tsc --noEmit` passes for backend/frontend/shared.
+**Commit**: `4df18de feat(phase8.10): refund request workflow`; `a1c15e1 chore: restore backend file line endings`.
 
 ---
 

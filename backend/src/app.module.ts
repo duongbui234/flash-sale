@@ -45,6 +45,7 @@ import { OrderModule } from '@modules/order/order.module';
 import { SagaModule } from '@modules/saga/saga.module';
 import { JobsModule } from '@modules/jobs/jobs.module';
 import { PaymentModule } from '@modules/payment/payment.module';
+import { RefundModule } from '@modules/refund/refund.module';
 
 @Module({
     imports: [
@@ -78,6 +79,7 @@ import { PaymentModule } from '@modules/payment/payment.module';
         SagaModule,
         JobsModule,
         PaymentModule,
+        RefundModule,
         OutboxModule,
         MessagingModule,
         HealthModule,

@@ -30,6 +30,7 @@ export const ROUTES = {
         PRODUCTS_NEW: '/dashboard/products/new',
         ORDERS: '/dashboard/orders',
         ORDER_DETAIL: (id: string) => `/dashboard/orders/${id}`,
+        REFUND_REQUESTS: '/dashboard/refund-requests',
         SHOP: '/dashboard/shop',
         SELLER_APPLICATIONS: '/dashboard/seller-applications',
         USERS: '/dashboard/users',

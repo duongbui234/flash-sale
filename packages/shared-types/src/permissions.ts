@@ -57,6 +57,12 @@ export const PERMISSION_DEFS = {
             description: 'Access raw VNPay request/response payloads (PII risk)',
         },
     },
+    REFUND: {
+        MANAGE: {
+            key: 'refund:manage',
+            description: 'Manage buyer refund requests',
+        },
+    },
 } as const;
 
 // ── Frontend-friendly constants (just the key strings) ─────
@@ -129,7 +135,6 @@ export type AppPermission = CollectKeys<typeof PERMISSIONS>;
 // → 'product:read' | 'product:create' | 'product:update' | 'product:delete'
 //   | 'product:manage-sub' | 'order:read' | 'order:create' | 'order:update'
 //   | 'order:delete' | 'shop:read' | ... | 'upload:create'
-
 
 
 
