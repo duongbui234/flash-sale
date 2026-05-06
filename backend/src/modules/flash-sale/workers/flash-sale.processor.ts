@@ -1,0 +1,252 @@
+import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
+import type { Job } from 'bullmq';
+import { FlashSaleCampaignStatus } from 'src/generated/prisma/client';
+import { PrismaService } from 'src/core/database/prisma.service';
+import { RedisService } from '@core/cache/redis.service';
+import { InjectQueue } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
+
+import { FlashSaleCampaignRepository } from '../campaign/flash-sale-campaign.repository';
+import { FlashSaleQueueService } from '../queue/flash-sale-queue.service';
+import { FlashSaleReconcileService } from './flash-sale-reconcile.service';
+import { FLASH_SALE_JOB, FLASH_SALE_QUEUE, REDIS_KEY_BUFFER_SECONDS } from '../flash-sale.constants';
+import { FlashSaleRedisKeys } from '../helpers/flash-sale-redis-keys';
+
+// ============================================================================
+// FlashSaleProcessor — single BullMQ worker cho mọi job thuộc FLASH_SALE_QUEUE.
+//
+// Job names:
+//   - prewarm-campaign     (delayed)        T-5min trước startTime
+//   - activate-campaign    (delayed)        đúng startTime
+//   - end-campaign         (delayed)        đúng endTime
+//   - process-queue-batch  (repeatable)     mỗi queueIntervalMs
+//
+// Mỗi handler PHẢI idempotent: status check trước khi action — tránh sự cố BullMQ
+// retry hoặc admin re-schedule.
+// ============================================================================
+
+interface JobData {
+    campaignId: string;
+}
+
+@Processor(FLASH_SALE_QUEUE)
+export class FlashSaleProcessor extends WorkerHost {
+    private readonly logger = new Logger(FlashSaleProcessor.name);
+
+    constructor(
+        private readonly prisma: PrismaService,
+        private readonly redisService: RedisService,
+        private readonly repo: FlashSaleCampaignRepository,
+        private readonly queueService: FlashSaleQueueService,
+        private readonly reconcileService: FlashSaleReconcileService,
+        @InjectQueue(FLASH_SALE_QUEUE) private readonly flashSaleQueue: Queue,
+    ) {
+        super();
+    }
+
+    /**
+     * BullMQ entry point — gọi mỗi khi worker pick được 1 job từ queue `flash-sale`.
+     *
+     * Switch theo `job.name` để dispatch tới handler tương ứng. NestJS BullMQ pattern
+     * dùng 1 class WorkerHost cho 1 queue, switch logic ở đây.
+     *
+     * @param job - BullMQ Job với `data.campaignId` (UUID)
+     * @returns Tuỳ handler — `{ ok }`, `{ skipped, reason }`, hoặc ReconciliationReport
+     */
+    async process(job: Job<JobData>): Promise<unknown> {
+        switch (job.name) {
+            case FLASH_SALE_JOB.PRE_WARM:
+                return this.handlePreWarm(job);
+            case FLASH_SALE_JOB.ACTIVATE:
+                return this.handleActivate(job);
+            case FLASH_SALE_JOB.END:
+                return this.handleEnd(job);
+            case FLASH_SALE_JOB.PROCESS_QUEUE:
+                return this.handleProcessQueueBatch(job);
+            default:
+                this.logger.warn(`Unknown job name: ${job.name}`);
+                return { skipped: true, reason: 'unknown_job_name' };
+        }
+    }
+
+    // ── PRE-WARM ──────────────────────────────────────────────────────
+
+    /**
+     * Handle job `prewarm-campaign` — fire tại `startTime - 5min`.
+     *
+     * Mục đích: nạp toàn bộ stock + meta vào Redis TRƯỚC khi user đổ vào lúc T0.
+     * Sau bước này, mọi read về stock không đụng DB nữa — Redis serve toàn bộ traffic.
+     *
+     * Idempotent guard: chỉ chạy nếu DB status = SCHEDULED. Nếu BullMQ retry sau khi đã
+     * pre-warm xong → status đã PRE_WARMING → skip, tránh ghi đè data đã có.
+     *
+     * Pipeline 1 round-trip: SET tất cả stock keys + EXPIRE + SET meta + EXPIRE.
+     * Với 50 items = 102 lệnh trong 1 RTT (~0.5ms).
+     *
+     * @param job - BullMQ Job, data = { campaignId }
+     * @returns `{ ok: true }` thành công, `{ skipped: true }` nếu guard fail
+     */
+    private async handlePreWarm(job: Job<JobData>) {
+        const { campaignId } = job.data;
+        const campaign = await this.repo.findById(campaignId);
+        if (!campaign) {
+            this.logger.error(`Pre-warm: campaign ${campaignId} not found`);
+            return { skipped: true };
+        }
+        if (campaign.status !== FlashSaleCampaignStatus.SCHEDULED) {
+            this.logger.warn(`Pre-warm: campaign ${campaignId} status=${campaign.status} (expected SCHEDULED) → skip`);
+            return { skipped: true };
+        }
+
+        const redis = this.redisService.getClient();
+        const ttlSeconds = Math.ceil((campaign.endTime.getTime() - Date.now()) / 1000 + REDIS_KEY_BUFFER_SECONDS);
+
+        // Pipeline SET stock cho mỗi item + SET metadata.
+        const pipeline = redis.pipeline();
+        for (const item of campaign.items) {
+            const key = FlashSaleRedisKeys.stock(campaignId, item.skuId);
+            pipeline.set(key, item.allocatedStock);
+            pipeline.expire(key, ttlSeconds);
+        }
+
+        const meta = {
+            id: campaign.id,
+            name: campaign.name,
+            slug: campaign.slug,
+            startTime: campaign.startTime.toISOString(),
+            endTime: campaign.endTime.toISOString(),
+            status: FlashSaleCampaignStatus.PRE_WARMING,
+            maxUserPerSku: campaign.maxUserPerSku,
+            queueBatchSize: campaign.queueBatchSize,
+            queueIntervalMs: campaign.queueIntervalMs,
+            items: campaign.items.map((it) => ({
+                skuId: it.skuId,
+                flashSalePrice: it.flashSalePrice.toString(),
+                allocatedStock: it.allocatedStock,
+            })),
+        };
+        const metaKey = FlashSaleRedisKeys.campaign(campaignId);
+        pipeline.set(metaKey, JSON.stringify(meta));
+        pipeline.expire(metaKey, ttlSeconds);
+        await pipeline.exec();
+
+        // Update DB status.
+        await this.prisma.flashSaleCampaign.update({
+            where: { id: campaignId },
+            data: { status: FlashSaleCampaignStatus.PRE_WARMING },
+        });
+
+        this.logger.log(`Pre-warmed campaign ${campaignId} (${campaign.items.length} items, ttl=${ttlSeconds}s)`);
+        return { ok: true };
+    }
+
+    // ── ACTIVATE ──────────────────────────────────────────────────────
+
+    /**
+     * Handle job `activate-campaign` — fire tại `startTime` đúng giây.
+     *
+     * 3 việc cần làm:
+     *   1. UPDATE DB status PRE_WARMING → ACTIVE.
+     *   2. UPDATE meta JSON trong Redis với status mới (giữ TTL hiện tại).
+     *   3. ⭐ Add **repeatable BullMQ job** `process-queue-batch` chạy mỗi
+     *      `queueIntervalMs` ms — đây là cơ chế "controlled release" cho virtual queue.
+     *
+     * Idempotent guard: status === PRE_WARMING. Nếu retry sau khi đã ACTIVE → skip,
+     * tránh add 2 repeatable jobs cùng campaign.
+     *
+     * @param job - BullMQ Job, data = { campaignId }
+     */
+    private async handleActivate(job: Job<JobData>) {
+        const { campaignId } = job.data;
+        const campaign = await this.repo.findById(campaignId);
+        if (!campaign) return { skipped: true };
+        if (campaign.status !== FlashSaleCampaignStatus.PRE_WARMING) {
+            this.logger.warn(`Activate: campaign ${campaignId} status=${campaign.status} → skip`);
+            return { skipped: true };
+        }
+
+        // 1. DB status → ACTIVE.
+        await this.prisma.flashSaleCampaign.update({
+            where: { id: campaignId },
+            data: { status: FlashSaleCampaignStatus.ACTIVE },
+        });
+
+        // 2. Update meta status trong Redis.
+        const redis = this.redisService.getClient();
+        const metaKey = FlashSaleRedisKeys.campaign(campaignId);
+        const raw = await redis.get(metaKey);
+        if (raw) {
+            const meta = JSON.parse(raw) as { status: string };
+            meta.status = FlashSaleCampaignStatus.ACTIVE;
+            const ttl = await redis.ttl(metaKey);
+            if (ttl > 0) {
+                await redis.set(metaKey, JSON.stringify(meta), 'EX', ttl);
+            } else {
+                await redis.set(metaKey, JSON.stringify(meta));
+            }
+        }
+
+        // 3. Add repeatable job xử lý queue batch.
+        await this.flashSaleQueue.add(
+            FLASH_SALE_JOB.PROCESS_QUEUE,
+            { campaignId },
+            {
+                jobId: `queue-process:${campaignId}`,
+                repeat: { every: campaign.queueIntervalMs },
+                removeOnComplete: true,
+                removeOnFail: 10,
+            },
+        );
+
+        this.logger.log(`Campaign ${campaignId} ACTIVE — repeatable queue worker started`);
+        return { ok: true };
+    }
+
+    // ── END ───────────────────────────────────────────────────────────
+
+    /**
+     * Handle job `end-campaign` — fire tại `endTime` đúng giây.
+     *
+     * Delegate toàn bộ logic cho {@link FlashSaleReconcileService.reconcile}.
+     * Reconcile tự lo: so Redis vs DB, fix discrepancy, hoàn unsold, cleanup keys, broadcast.
+     *
+     * Guard: nếu status đã ENDED (chạy lại do retry) → skip để không reconcile 2 lần.
+     *
+     * @param job - BullMQ Job, data = { campaignId }
+     * @returns `ReconciliationReport` hoặc `{ skipped: true }`
+     */
+    private async handleEnd(job: Job<JobData>) {
+        const { campaignId } = job.data;
+        const campaign = await this.repo.findById(campaignId);
+        if (!campaign) return { skipped: true };
+        if (campaign.status === FlashSaleCampaignStatus.ENDED) {
+            this.logger.debug(`End: campaign ${campaignId} đã ENDED → skip`);
+            return { skipped: true };
+        }
+
+        // Delegate full reconciliation — status sẽ chuyển sang ENDED ở đây.
+        const report = await this.reconcileService.reconcile(campaignId);
+        return report;
+    }
+
+    // ── PROCESS QUEUE BATCH (repeatable) ──────────────────────────────
+
+    /**
+     * Handle repeatable job `process-queue-batch` — fire mỗi `queueIntervalMs` (default 5s).
+     *
+     * BullMQ tự động re-enqueue job mới sau mỗi tick. Khi campaign end, reconcile gọi
+     * `removeRepeatableByKey` để dừng cycle này.
+     *
+     * Delegate cho {@link FlashSaleQueueService.processBatch} — đó là nơi ZPOPMIN +
+     * SETEX checkout token + WS push.
+     *
+     * @param job - BullMQ repeatable Job
+     * @returns `{ popped: số user vừa được pop }`
+     */
+    private async handleProcessQueueBatch(job: Job<JobData>) {
+        const { campaignId } = job.data;
+        const popped = await this.queueService.processBatch(campaignId);
+        return { popped };
+    }
+}

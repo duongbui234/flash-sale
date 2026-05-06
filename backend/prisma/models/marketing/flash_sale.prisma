@@ -1,0 +1,66 @@
+// Phase 9 — Flash Sale Campaign & Items
+// Mỗi FlashSaleCampaign là 1 chiến dịch có thời gian bắt đầu/kết thúc cụ thể,
+// chứa nhiều FlashSaleItem (mỗi item = 1 SKU + giá flash + stock phân bổ riêng).
+
+model FlashSaleCampaign {
+  id   String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  name String // Ví dụ: "Flash Sale 12.12", "Deal Sốc Thứ Sáu"
+  slug String @unique // URL-friendly: "flash-sale-12-12"
+
+  startTime DateTime @map("start_time")
+  endTime   DateTime @map("end_time")
+
+  status FlashSaleCampaignStatus @default(DRAFT)
+
+  // Cấu hình virtual queue — admin tuỳ chỉnh tốc độ xả queue cho từng campaign
+  maxUserPerSku   Int @default(1) @map("max_user_per_sku") // Số lượng tối đa 1 user mua được mỗi SKU
+  queueBatchSize  Int @default(50) @map("queue_batch_size") // Số user pop ra mỗi batch
+  queueIntervalMs Int @default(5000) @map("queue_interval_ms") // Khoảng thời gian giữa các batch (ms)
+
+  createdBy String?  @map("created_by") @db.Uuid // Admin userId — SetNull khi user bị xoá
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  creator User?           @relation("FlashSaleCampaignCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  items   FlashSaleItem[]
+
+  @@index([status, startTime]) // Tìm campaign theo trạng thái + thời gian
+  @@index([startTime, endTime]) // Tìm campaign đang chạy tại 1 thời điểm
+  @@map("flash_sale_campaigns")
+  @@schema("marketing")
+}
+
+// Mỗi item = 1 SKU tham gia 1 campaign, với giá flash và stock phân bổ riêng
+model FlashSaleItem {
+  id         String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  campaignId String @map("campaign_id") @db.Uuid
+  skuId      String @map("sku_id") @db.Uuid
+
+  flashSalePrice Decimal @map("flash_sale_price") @db.Decimal(19, 4) // Giá flash — phải thấp hơn ProductSku.price
+
+  allocatedStock Int @map("allocated_stock") // Stock phân bổ cho campaign — set 1 lần khi addItems
+  soldCount      Int @default(0) @map("sold_count") // Số lượng đã bán — reconcile sau campaign
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  campaign FlashSaleCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  sku      ProductSku        @relation(fields: [skuId], references: [id], onDelete: Restrict)
+
+  @@unique([campaignId, skuId]) // 1 SKU chỉ xuất hiện 1 lần trong 1 campaign
+  @@index([campaignId])
+  @@index([skuId])
+  @@map("flash_sale_items")
+  @@schema("marketing")
+}
+
+enum FlashSaleCampaignStatus {
+  DRAFT // Admin vừa tạo, chưa schedule
+  SCHEDULED // Đã lên lịch, chờ pre-warm job
+  PRE_WARMING // Đang nạp data vào Redis (T-5min trước startTime)
+  ACTIVE // Đang diễn ra — users có thể mua
+  ENDED // Kết thúc — đã reconcile
+  CANCELLED // Admin huỷ trước khi chạy
+
+  @@schema("marketing")
+}

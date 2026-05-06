@@ -34,6 +34,13 @@ export const ROUTES = {
         SHOP: '/dashboard/shop',
         SELLER_APPLICATIONS: '/dashboard/seller-applications',
         USERS: '/dashboard/users',
+        FLASH_SALE: '/dashboard/flash-sale',
+        FLASH_SALE_NEW: '/dashboard/flash-sale/new',
+        FLASH_SALE_DETAIL: (id: string) => `/dashboard/flash-sale/${id}`,
+    },
+    FLASH_SALE: {
+        LIST: '/flash-sale',
+        DETAIL: (slugOrId: string) => `/flash-sale/${slugOrId}`,
     },
     // Legacy — giữ tạm cho backward compat, sẽ xoá sau
     ADMIN: {

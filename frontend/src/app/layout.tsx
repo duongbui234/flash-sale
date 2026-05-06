@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 import { AuthProvider } from '@/modules/auth';
 import { QueryProvider } from '@/shared/lib/query/query-provider';
+import { SocketProvider } from '@/modules/realtime';
 import { Toaster } from 'sonner';
 
 const geistSans = Geist({
@@ -29,7 +30,9 @@ export default function RootLayout({
         <html lang="en" suppressHydrationWarning>
             <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
                 <QueryProvider>
-                    <AuthProvider>{children}</AuthProvider>
+                    <AuthProvider>
+                        <SocketProvider>{children}</SocketProvider>
+                    </AuthProvider>
                 </QueryProvider>
                 <Toaster richColors position="top-center" closeButton />
             </body>

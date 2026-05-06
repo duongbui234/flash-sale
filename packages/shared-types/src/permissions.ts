@@ -63,6 +63,25 @@ export const PERMISSION_DEFS = {
             description: 'Manage buyer refund requests',
         },
     },
+    FLASH_SALE: {
+        ...defineResource('flash-sale'),
+        SCHEDULE: {
+            key: 'flash-sale:schedule',
+            description: 'Schedule + cancel flash sale campaigns (admin lifecycle)',
+        },
+        RECONCILE: {
+            key: 'flash-sale:reconcile',
+            description: 'Manually trigger flash sale stock reconciliation',
+        },
+        JOIN: {
+            key: 'flash-sale:join',
+            description: 'Join flash sale virtual queue',
+        },
+        PURCHASE: {
+            key: 'flash-sale:purchase',
+            description: 'Place flash sale order during active campaign',
+        },
+    },
 } as const;
 
 // ── Frontend-friendly constants (just the key strings) ─────
@@ -113,6 +132,8 @@ export const ROLE_PERMISSIONS = {
         PERMISSIONS.ORDER.CREATE,
         PERMISSIONS.PAYMENT.READ,
         PERMISSIONS.PAYMENT.CREATE,
+        PERMISSIONS.FLASH_SALE.JOIN,
+        PERMISSIONS.FLASH_SALE.PURCHASE,
     ] as const,
 };
 
