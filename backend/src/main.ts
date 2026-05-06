@@ -13,6 +13,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { winstonConfig } from './core/logger/winston.config';
 import { WinstonModule } from 'nest-winston';
+import { RedisIoAdapter } from './core/realtime/redis-io-adapter';
 
 async function bootstrap() {
     const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -67,6 +68,12 @@ async function bootstrap() {
     //         console.log('Imports', imports);
     //     }
     // }
+
+    // Phase 9: Socket.IO + Redis adapter cho multi-instance scaling.
+    // PHẢI gắn TRƯỚC app.listen() để Gateway dùng đúng adapter.
+    const redisIoAdapter = new RedisIoAdapter(app);
+    await redisIoAdapter.connectToRedis();
+    app.useWebSocketAdapter(redisIoAdapter);
 
     app.enableShutdownHooks();
     await app.listen(configService.getOrThrow<number>('PORT'));

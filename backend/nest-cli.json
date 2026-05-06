@@ -9,6 +9,10 @@
             {
                 "include": "config/*.conf",
                 "watchAssets": true
+            },
+            {
+                "include": "modules/flash-sale/lua/*.lua",
+                "watchAssets": true
             }
         ]
     }

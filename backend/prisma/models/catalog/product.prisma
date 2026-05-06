@@ -63,8 +63,9 @@ model ProductSku {
   attributes    Json // {"Màu sắc":"Đỏ","Size":"XL"}
   status        Int     @default(1) // 1: active, 0: inactive
 
-  product   Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
-  inventory Inventory?
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  inventory      Inventory?
+  flashSaleItems FlashSaleItem[]
 
   @@index([productId])
   @@index([productId, status])

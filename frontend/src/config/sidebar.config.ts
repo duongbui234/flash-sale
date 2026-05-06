@@ -8,6 +8,7 @@ import {
     HiOutlineOfficeBuilding,
     HiOutlineDocumentText,
     HiOutlineUserGroup,
+    HiOutlineLightningBolt,
 } from 'react-icons/hi';
 
 export interface SidebarItem {
@@ -72,6 +73,12 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
                 href: '/dashboard/refund-requests',
                 icon: HiOutlineReceiptRefund,
                 permission: 'refund:manage',
+            },
+            {
+                label: 'Flash Sale',
+                href: '/dashboard/flash-sale',
+                icon: HiOutlineLightningBolt,
+                permission: 'flash-sale:read',
             },
         ],
     },
