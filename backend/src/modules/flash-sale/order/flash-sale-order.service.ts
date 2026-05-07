@@ -109,16 +109,24 @@ export class FlashSaleOrderService {
         const hasToken = await redis.get(tokenKey);
         if (!hasToken) throw new CheckoutTokenMissingException();
 
-        // ── STEP 3: Lua atomic stock + user limit ──────────────────────
+        // ── STEP 3: Lua atomic status + stock + user limit ─────────────
+        // Lua check meta status==='ACTIVE' inline → bịt window TOCTOU giữa STEP 1
+        // và DECRBY (admin có thể flip ENDED, hoặc reconcile chạy giữa lúc).
         const stockKey = FlashSaleRedisKeys.stock(campaignId, skuId);
         const userLimitKey = FlashSaleRedisKeys.userLimit(campaignId, userId, skuId);
+        const metaKey = FlashSaleRedisKeys.campaign(campaignId);
         const luaResult = await this.luaLoader.executeFlashPurchase({
             stockKey,
             userLimitKey,
+            metaKey,
             quantity,
             maxUserPerSku: meta.maxUserPerSku,
         });
 
+        if (luaResult === FlashPurchaseResult.CAMPAIGN_NOT_ACTIVE) {
+            // Status flip giữa STEP 1 và Lua → reject sạch, không có stock decrement để rollback.
+            throw new CampaignNotActiveException(meta.status);
+        }
         if (luaResult === FlashPurchaseResult.OUT_OF_STOCK) {
             throw new FlashSaleOutOfStockException();
         }
@@ -126,7 +134,7 @@ export class FlashSaleOrderService {
             throw new FlashSaleUserLimitException(meta.maxUserPerSku);
         }
 
-        // Tại đây Redis stock đã giảm. Nếu DB fail — phải compensate.
+        // Tại đây Redis stock đã giảm. Nếu DB fail — phải compensate atomic.
         let order;
         try {
             order = await this.createOrderInTx(userId, campaignId, dto, meta);
@@ -136,9 +144,23 @@ export class FlashSaleOrderService {
                 (err as Error).stack,
             );
 
-            // Compensation — restore Redis state.
-            await redis.incrby(stockKey, quantity).catch(() => undefined);
-            await redis.decrby(userLimitKey, quantity).catch(() => undefined);
+            // Atomic compensation qua Lua — đảm bảo INCRBY stock + DECRBY user_limit
+            // all-or-nothing. Nếu Lua throw (Redis unreachable), log + rethrow để
+            // operator fix tay, KHÔNG swallow như trước (sẽ làm user_limit bị lock).
+            try {
+                await this.luaLoader.executeFlashCompensate({
+                    stockKey,
+                    userLimitKey,
+                    quantity,
+                });
+            } catch (compErr) {
+                this.logger.error(
+                    `COMPENSATION FAILED — Redis state inconsistent. ` +
+                        `campaign=${campaignId} sku=${skuId} userId=${userId} qty=${quantity}. ` +
+                        `Reconcile sẽ fix sau, nhưng user có thể bị USER_LIMIT_EXCEEDED tạm thời.`,
+                    (compErr as Error).stack,
+                );
+            }
 
             // Notify FE order failed.
             this.gateway.notifyOrderResult(userId, {

@@ -18,6 +18,7 @@ import {
 } from '@/modules/flash-sale';
 import { useFlashSaleSubscription } from '@/modules/realtime';
 import { ROUTES } from '@/config/routes';
+import { PERMISSIONS, useAuthStore } from '@/modules/auth';
 
 // ============================================================================
 // /flash-sale/[slug] — campaign detail page (buyer).
@@ -46,15 +47,19 @@ export default function FlashSaleDetailPage() {
     const [realtimeStocks, setRealtimeStocks] = useState<Record<string, number>>({});
     const [checkoutOpen, setCheckoutOpen] = useState(false);
     const [checkoutExpiresAt, setCheckoutExpiresAt] = useState<Date | null>(null);
+    // Khi đã đặt hàng thành công (HTTP 2xx) → ignore mọi `checkout_ready` đến sau (multi-tab, reconnect re-emit).
+    const [purchaseCompleted, setPurchaseCompleted] = useState(false);
 
     const joinMutation = useJoinQueueMutation(campaignId ?? '');
     const placeOrderMutation = usePlaceFlashSaleOrderMutation(campaignId ?? '');
+    const canJoin = useAuthStore((s) => s.can(PERMISSIONS.FLASH_SALE.JOIN));
 
     // Polling fallback cho queue position (đặc biệt khi WS chưa connect).
     useQueuePositionQuery(campaignId, { enabled: !!joinResult && !checkoutOpen });
 
     useFlashSaleSubscription(campaignId, {
         onCheckoutReady: (payload) => {
+            if (purchaseCompleted) return; // idempotency: bỏ qua duplicate event sau khi đã đặt thành công
             setCheckoutExpiresAt(new Date(Date.now() + payload.expiresInSeconds * 1000));
             setCheckoutOpen(true);
             toast.success('Đến lượt bạn — vui lòng xác nhận trong 5 phút!');
@@ -66,10 +71,9 @@ export default function FlashSaleDetailPage() {
             router.refresh();
         },
         onOrderResult: (payload) => {
-            if (payload.status === 'success' && payload.orderId) {
-                toast.success('Đặt hàng thành công!');
-                router.push(ROUTES.ORDERS.DETAIL(payload.orderId));
-            } else {
+            // HTTP response của placeOrder là source of truth cho success (xem handleConfirmPurchase).
+            // WS chỉ surface nhánh failure để tránh double-navigation.
+            if (payload.status !== 'success') {
                 toast.error(payload.message);
             }
         },
@@ -83,6 +87,10 @@ export default function FlashSaleDetailPage() {
     const handleBuy = useCallback(
         async (skuId: string) => {
             if (!campaign) return;
+            if (!canJoin) {
+                toast.error('Tài khoản hiện tại không thể tham gia flash sale');
+                return;
+            }
             setActiveSkuId(skuId);
             try {
                 const result = await joinMutation.mutateAsync();
@@ -93,7 +101,7 @@ export default function FlashSaleDetailPage() {
                 setActiveSkuId(null);
             }
         },
-        [campaign, joinMutation],
+        [campaign, canJoin, joinMutation],
     );
 
     const handleConfirmPurchase = useCallback(async () => {
@@ -106,6 +114,7 @@ export default function FlashSaleDetailPage() {
                 input: { skuId: activeItem.skuId, quantity: 1 },
                 idempotencyKey,
             });
+            setPurchaseCompleted(true);
             setCheckoutOpen(false);
             toast.success(`Đã tạo đơn ${order.orderNumber}`);
             router.push(ROUTES.ORDERS.DETAIL(order.id));
@@ -169,13 +178,21 @@ export default function FlashSaleDetailPage() {
             )}
 
             {!joinResult && (
-                <FlashSaleItemGrid
-                    items={campaign.items}
-                    realtimeStocks={realtimeStocks}
-                    onBuy={handleBuy}
-                    isLive={isLive}
-                    isPurchasing={joinMutation.isPending}
-                />
+                <>
+                    {!canJoin && (
+                        <div className="mb-4 rounded-md border border-yellow-300 bg-yellow-50 p-3 text-sm text-yellow-900">
+                            Chỉ tài khoản người mua được tham gia flash sale.
+                        </div>
+                    )}
+                    <FlashSaleItemGrid
+                        items={campaign.items}
+                        realtimeStocks={realtimeStocks}
+                        onBuy={handleBuy}
+                        isLive={isLive}
+                        isPurchasing={joinMutation.isPending}
+                        canJoin={canJoin}
+                    />
+                </>
             )}
 
             {activeItem && (
