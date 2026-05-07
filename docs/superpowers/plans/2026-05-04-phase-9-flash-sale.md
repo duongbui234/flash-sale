@@ -463,22 +463,31 @@ async handleActivate(job) {
 
   await prisma.flashSaleCampaign.update({ data: { status: ACTIVE }});
 
-  // Update Redis meta status
+  // Update Redis meta status — luôn set với EX explicit để KHÔNG drop TTL.
+  // Reconcile dựa vào TTL như safety net (xem §2.4.2). Nếu TTL hiện tại đã
+  // mất (-1) hoặc key không có (-2) → recompute từ endTime + buffer 3h.
   const raw = await redis.get(metaKey);
   if (raw) {
     const meta = JSON.parse(raw);
     meta.status = ACTIVE;
-    await redis.set(metaKey, JSON.stringify(meta), 'EX', ttl);
+    const ttl = await redis.ttl(metaKey);
+    const safeTtl = ttl > 0
+      ? ttl
+      : Math.max(60, Math.ceil((campaign.endTime.getTime() - Date.now()) / 1000) + 3 * 3600);
+    await redis.set(metaKey, JSON.stringify(meta), 'EX', safeTtl);
   }
 
-  // ⭐ Khởi động repeatable job xử lý queue
-  await this.flashSaleQueue.add(
-    'process-queue-batch',
-    { campaignId },
+  // ⭐ Khởi động repeatable job xử lý queue qua upsertJobScheduler (BullMQ v5.7+).
+  // upsertJobScheduler IDEMPOTENT — gọi lại cùng schedulerId sẽ replace, không
+  // tạo duplicate scheduler entry. API cũ `add({ jobId, repeat })` không dedup
+  // theo user jobId — đây là sự cố Critical đã sửa sau code review.
+  await this.flashSaleQueue.upsertJobScheduler(
+    `queue-process:${campaignId}`,
+    { every: campaign.queueIntervalMs }, // 5000ms default
     {
-      jobId: `queue-process:${campaignId}`,
-      repeat: { every: campaign.queueIntervalMs }, // 5000ms default
-      removeOnComplete: true,
+      name: 'process-queue-batch',
+      data: { campaignId },
+      opts: { removeOnComplete: true, removeOnFail: 10 },
     },
   );
 }
@@ -486,7 +495,7 @@ async handleActivate(job) {
 
 **Why** chỉ start repeatable worker lúc activate, không phải lúc schedule? Để worker không tốn tài nguyên khi campaign chưa active. Trước T0, queue rỗng anyway, chạy worker chỉ chiếm CPU.
 
-**Why** `jobId: queue-process:{campaignId}` deterministic? Để mỗi campaign chỉ có **đúng 1** repeatable job. Nếu activate chạy 2 lần (retry) → job thứ 2 bị reject.
+**Why** `upsertJobScheduler` thay vì `add({ jobId, repeat })`? BullMQ repeatable job nội bộ lưu scheduler entry keyed bởi `(name, repeat-options-hash)`, không phải user-supplied `jobId`. Gọi `add()` lại với cùng `jobId` vẫn có thể tạo duplicate scheduler → 2 worker chạy song song. `upsertJobScheduler(id, repeat, template)` (v5.7+) đảm bảo idempotent: dedup chính xác theo `id`. Counterpart cleanup là `removeJobScheduler(id)` thay cho `getRepeatableJobs() + removeRepeatableByKey()` cũ.
 
 ### 2.6 Buyer browse + join queue
 
@@ -607,7 +616,14 @@ class FlashSaleGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   @SubscribeMessage('subscribe_campaign')
   async onSubscribeCampaign(@ConnectedSocket() client, @MessageBody() body) {
-    await client.join(`campaign:${body.campaignId}`);
+    // Validate UUID — không validate => client có thể join arbitrary room
+    // (vd 'campaign:*'), thậm chí nhiều ngàn room/giây ⇒ DoS / cross-tenant leak.
+    // Đây là sự cố Critical đã sửa sau code review.
+    const cid = body?.campaignId;
+    if (typeof cid !== 'string' || !UUID_RE.test(cid)) {
+      return { event: 'error', data: { reason: 'INVALID_CAMPAIGN_ID' } };
+    }
+    await client.join(`campaign:${cid}`);
   }
 
   // Method gọi từ services — push event xuống user/room
@@ -907,8 +923,8 @@ UNLOCK
 ##### D. Redis Lua atomic (lựa chọn của Phase 9)
 
 ```
-EVALSHA flash_purchase.sha 2 stockKey limitKey 1 maxPerUser
-  → 1 / -1 / -2
+EVALSHA flash_purchase.sha 3 stockKey limitKey metaKey 1 maxPerUser
+  → 1 / -1 / -2 / -3
 ```
 
 **Why** thắng:
@@ -927,8 +943,18 @@ EVALSHA flash_purchase.sha 2 stockKey limitKey 1 maxPerUser
 ```lua
 -- KEYS[1] = flash:stock:{cid}:{skuId}
 -- KEYS[2] = flash:user_limit:{cid}:{uid}:{skuId}
+-- KEYS[3] = flash:campaign:{cid}                   (JSON, có field "status")
 -- ARGV[1] = quantity
 -- ARGV[2] = maxUserPerSku
+
+-- Step 0: Status guard. Reject ngay nếu meta thiếu hoặc status ≠ ACTIVE.
+-- Bịt window TOCTOU: admin có thể flip ENDED giữa lúc placeOrder đọc meta
+-- (HTTP layer) và Lua chạy → nếu không check trong script thì có thể vi phạm
+-- DB CHECK `sold_count <= allocated_stock`.
+local metaRaw = redis.call('GET', KEYS[3])
+if not metaRaw then return -3 end       -- CAMPAIGN_NOT_ACTIVE (meta missing)
+local meta = cjson.decode(metaRaw)
+if meta.status ~= 'ACTIVE' then return -3 end
 
 -- Step 1: Check user limit TRƯỚC (rẻ — không đụng stock)
 local current = tonumber(redis.call('GET', KEYS[2]) or '0')
@@ -950,6 +976,8 @@ redis.call('INCRBY', KEYS[2], ARGV[1])
 return 1 -- SUCCESS
 ```
 
+**Why** thêm KEY 3 (meta) làm Step 0 status guard? Sự cố Critical sau code review: trước đây Lua chỉ check stock + user_limit. Nếu admin flip campaign sang ENDED hoặc reconcile chạy giữa lúc user đang `placeOrder`, Lua vẫn cho phép DECRBY → DB tx insert order với `flashSaleSold += qty` vượt `allocatedStock` → vi phạm CHECK. Đưa status check vào Lua đảm bảo cả 3 điều kiện (status, stock, limit) atomic trong cùng round-trip.
+
 **Why** check user limit trước, DECRBY sau? Tiết kiệm 1 cặp DECRBY+INCRBY rollback nếu user đã hết quota — case này thông thường khá phổ biến (user spam click).
 
 **Why** "DECRBY trước → check < 0 → rollback" thay vì "GET → check > 0 → DECRBY"? Trong Redis single-thread Lua thì 2 cách kết quả như nhau. Nhưng:
@@ -957,31 +985,79 @@ return 1 -- SUCCESS
 - DECRBY trả ngay giá trị mới — 1 command thay vì 2.
 - Đỡ "race window" trong tâm trí khi đọc — code rõ là atomic.
 
+##### Companion script: `flash_compensate.lua` — atomic rollback
+
+[flash_compensate.lua](backend/src/modules/flash-sale/lua/flash_compensate.lua):
+
+```lua
+-- KEYS[1] = flash:stock:{cid}:{skuId}
+-- KEYS[2] = flash:user_limit:{cid}:{uid}:{skuId}
+-- ARGV[1] = quantity
+
+local qty = tonumber(ARGV[1])
+redis.call('INCRBY', KEYS[1], qty)        -- Hoàn stock
+
+local current = tonumber(redis.call('GET', KEYS[2]) or '0')
+local newLimit = current - qty
+if newLimit < 0 then newLimit = 0 end     -- Clamp về 0 nếu sẽ âm
+
+if newLimit == 0 then
+  redis.call('DEL', KEYS[2])
+else
+  redis.call('SET', KEYS[2], newLimit)
+end
+return 1
+```
+
+**Why** cần script riêng cho compensation thay vì 2 lệnh `INCRBY stock` + `DECRBY user_limit` từ Node? Sự cố Critical sau code review: nếu DECRBY thứ 2 fail (network blip, Redis crash) → stock đã hoàn nhưng `user_limit` vẫn cao → user bị `USER_LIMIT_EXCEEDED` vĩnh viễn. Lua single-thread đảm bảo 2 thao tác all-or-nothing.
+
 #### 2.7.4 Loader — EVALSHA + NOSCRIPT retry
 
 [flash-sale-lua-loader.ts](backend/src/modules/flash-sale/helpers/flash-sale-lua-loader.ts):
 
 ```ts
+export enum FlashPurchaseResult {
+  SUCCESS = 1,
+  OUT_OF_STOCK = -1,
+  USER_LIMIT_EXCEEDED = -2,
+  CAMPAIGN_NOT_ACTIVE = -3, // ⭐ Thêm sau code review
+}
+
 @Injectable()
 class FlashSaleLuaLoader implements OnModuleInit {
   private flashPurchaseSha = '';
+  private flashCompensateSha = '';   // ⭐ Thêm script compensate
 
   async onModuleInit() {
-    const scriptContent = fs.readFileSync(scriptPath, 'utf-8');
-    this.flashPurchaseSha = await redis.script('LOAD', scriptContent) as string;
-    // SHA1 hash 40 ký tự — trả về từ Redis sau khi cache script.
+    await this.loadFlashPurchaseScript();
+    await this.loadFlashCompensateScript();
+    // Cả 2 script được SCRIPT LOAD → cache 40-char SHA1 cho EVALSHA.
   }
 
-  async executeFlashPurchase({ stockKey, userLimitKey, quantity, maxUserPerSku }) {
+  async executeFlashPurchase({ stockKey, userLimitKey, metaKey, quantity, maxUserPerSku }) {
     try {
-      return await redis.evalsha(this.flashPurchaseSha, 2,
-                                 stockKey, userLimitKey,
+      return await redis.evalsha(this.flashPurchaseSha, 3,        // ⭐ 3 KEYS
+                                 stockKey, userLimitKey, metaKey, // ⭐ + metaKey
                                  String(quantity), String(maxUserPerSku));
     } catch (err) {
       if ((err as Error).message?.includes('NOSCRIPT')) {
-        // Redis có thể flush script cache — reload + retry
         await this.loadFlashPurchaseScript();
         return this.executeFlashPurchase(...);
+      }
+      throw err;
+    }
+  }
+
+  // ⭐ Companion — gọi từ catch của placeOrder khi DB tx fail
+  async executeFlashCompensate({ stockKey, userLimitKey, quantity }) {
+    try {
+      return await redis.evalsha(this.flashCompensateSha, 2,
+                                 stockKey, userLimitKey,
+                                 String(quantity));
+    } catch (err) {
+      if ((err as Error).message?.includes('NOSCRIPT')) {
+        await this.loadFlashCompensateScript();
+        return this.executeFlashCompensate(...);
       }
       throw err;
     }
@@ -1009,19 +1085,24 @@ Em catch error này, gọi `SCRIPT LOAD` lại rồi retry — **transparent** v
 
 ```ts
 async placeOrder(userId, campaignId, dto) {
-  // STEP 1: Verify campaign từ Redis
+  // STEP 1: Verify campaign từ Redis (best-effort — Lua sẽ re-check status atomic)
   const meta = JSON.parse(await redis.get(campaignKey));
   if (meta.status !== ACTIVE) throw CampaignNotActiveException;
 
   // STEP 2: Verify checkout token
   if (!await redis.get(tokenKey)) throw CheckoutTokenMissingException;
 
-  // STEP 3: Lua atomic
-  const luaResult = await this.luaLoader.executeFlashPurchase({...});
-  if (luaResult === OUT_OF_STOCK) throw FlashSaleOutOfStockException;
-  if (luaResult === USER_LIMIT_EXCEEDED) throw FlashSaleUserLimitException;
+  // STEP 3: Lua atomic — bao gồm cả status guard (KEYS[3] = metaKey).
+  // Bịt window TOCTOU: admin có thể flip ENDED giữa STEP 1 và đây.
+  const luaResult = await this.luaLoader.executeFlashPurchase({
+    stockKey, userLimitKey, metaKey,         // ⭐ + metaKey
+    quantity, maxUserPerSku: meta.maxUserPerSku,
+  });
+  if (luaResult === CAMPAIGN_NOT_ACTIVE) throw new CampaignNotActiveException(meta.status);
+  if (luaResult === OUT_OF_STOCK)        throw new FlashSaleOutOfStockException();
+  if (luaResult === USER_LIMIT_EXCEEDED) throw new FlashSaleUserLimitException(meta.maxUserPerSku);
 
-  // Tới đây: Redis stock đã giảm. Nếu DB fail, PHẢI compensate.
+  // Tới đây: Redis stock đã giảm. Nếu DB fail, PHẢI compensate atomic.
 
   let order;
   try {
@@ -1068,9 +1149,16 @@ async placeOrder(userId, campaignId, dto) {
       return order;
     });
   } catch (err) {
-    // ⭐ COMPENSATION
-    await redis.incrby(stockKey, quantity);     // hoàn stock
-    await redis.decrby(userLimitKey, quantity); // hoàn user limit
+    // ⭐ COMPENSATION qua Lua atomic — KHÔNG dùng 2 lệnh riêng (sự cố Critical đã sửa).
+    // Nếu lệnh thứ 2 fail (network blip) → user_limit cao mãi → user bị USER_LIMIT_EXCEEDED
+    // vĩnh viễn. Lua single-thread đảm bảo INCRBY stock + restore user_limit all-or-nothing.
+    try {
+      await this.luaLoader.executeFlashCompensate({ stockKey, userLimitKey, quantity });
+    } catch (compErr) {
+      // Compensation cũng fail (Redis unreachable): KHÔNG swallow — log để operator fix
+      // tay; reconcile cuối campaign sẽ phát hiện discrepancy.
+      this.logger.error(`COMPENSATION FAILED — Redis state inconsistent. ...`, compErr);
+    }
     this.gateway.notifyOrderResult(userId, { status: 'failed', ... });
     throw new InternalServerErrorException(...);
   }
@@ -1105,7 +1193,9 @@ Bình thường:  Lua DECRBY ─► DB INSERT ─► OK
 Lỗi:          Lua DECRBY ─► DB FAIL   ─► Lua INCRBY ─► return error
 ```
 
-Trade-off: Có **race window** (nano giây) khi Redis stock đã trừ nhưng DB chưa commit/rollback. Trong window đó, Redis "nói còn 99", thực tế "100 vẫn chưa bán". Window <10ms thường không vấn đề trong Flash Sale (user khác đến trong khoảng đó là rất hiếm). Reconciliation cuối campaign sẽ fix nốt nếu có discrepancy.
+Trade-off: Có **race window** (vài chục ms — bằng thời gian DB tx + outbox write) khi Redis stock đã trừ nhưng DB chưa commit/rollback. Trong window đó, Redis "nói còn 99", thực tế "100 vẫn chưa bán". Reconciliation cuối campaign sẽ fix nốt nếu có discrepancy.
+
+**Sửa sau code review** (2026-05-06): compensation gốc dùng 2 lệnh `redis.incrby` + `redis.decrby` riêng với `.catch(() => undefined)` nuốt lỗi — nếu lệnh thứ 2 fail thì `user_limit` lên cao vĩnh viễn → user bị `USER_LIMIT_EXCEEDED` không bao giờ recovery. Đã chuyển sang `flash_compensate.lua` atomic + log structured khi compensation chính nó fail.
 
 ##### Idempotency — vì sao @UseIdempotency() đứng trước service
 
@@ -1169,9 +1259,22 @@ Trade-off: nếu admin manually `redis-cli FLUSHDB` lúc đang campaign → Redi
 
 ```ts
 async reconcile(campaignId) {
+  // STEP 0: Stop repeatable worker TRƯỚC khi snapshot, sau đó MGET 1 lần.
+  // Đây là sự cố Critical đã sửa sau code review: thứ tự cũ stop worker cuối,
+  // 2 vòng for-loop đọc redis.get riêng → giữa 2 vòng worker còn cấp checkout
+  // token cho user mới → stock thay đổi → discrepancy/unsold tính sai.
+  await this.stopQueueProcessing(campaignId); // -> removeJobScheduler(id)
+
+  const stockKeys = campaign.items.map((it) => stockKey(campaignId, it.skuId));
+  const stockSnapshot = await redis.mget(...stockKeys);
+  const remainingBySkuId = new Map(
+    campaign.items.map((it, i) => [it.skuId, Number(stockSnapshot[i] ?? 0)])
+  );
+
+  // STEP 1: discrepancy check (dùng snapshot)
   for (const item of campaign.items) {
-    const remaining = Number(await redis.get(stockKey));
-    const redisSold = item.allocatedStock - remaining;
+    const remaining = remainingBySkuId.get(item.skuId);
+    const redisSold = Math.max(0, item.allocatedStock - remaining);
     const dbSold = item.soldCount;
     const discrepancy = redisSold - dbSold;
 
@@ -1183,9 +1286,14 @@ async reconcile(campaignId) {
     }
   }
 
-  // Hoàn unsold về budget (giữ invariant kho hàng)
+  // STEP 2: campaign status -> ENDED (nếu chưa)
+  if (campaign.status !== ENDED) {
+    await prisma.flashSaleCampaign.update({ data: { status: ENDED }});
+  }
+
+  // STEP 3: Hoàn unsold về budget (cùng snapshot — KHÔNG re-read)
   for (const item of campaign.items) {
-    const unsold = Number(await redis.get(stockKey));
+    const unsold = remainingBySkuId.get(item.skuId);
     if (unsold > 0) {
       await prisma.inventory.update({
         data: {
@@ -1196,16 +1304,15 @@ async reconcile(campaignId) {
     }
   }
 
-  // Cleanup Redis keys (SCAN + batch DEL)
+  // STEP 4: Cleanup Redis keys (SCAN + batch DEL)
   await this.archiveRedisKeys(campaignId, ...);
 
-  // Stop repeatable worker
-  await this.flashSaleQueue.removeRepeatableByKey(...);
-
-  // Broadcast
+  // STEP 5: Broadcast (worker đã stop ở STEP 0)
   this.gateway.broadcastCampaignEnded(campaignId);
 }
 ```
+
+**Why** stop worker TRƯỚC discrepancy check + dùng MGET snapshot dùng chung? Trước đây thứ tự `stockSnapshot read 1 → discrepancy → stockSnapshot read 2 → unsold release → stop worker`. Nếu worker tick giữa 2 read thì giá trị thứ 2 lệch — unsold release sai. Bây giờ: stop worker đầu tiên → MGET 1 lần → cả discrepancy lẫn unsold release dùng cùng snapshot → consistent.
 
 **Why** dùng `SCAN` + batch `DEL` thay vì `KEYS *` + 1 `DEL`?
 
@@ -1287,7 +1394,7 @@ DateTimePicker không cần tạo — dùng native `<input type="datetime-local"
 
 ## Phần 4 — File checklist (đã ship)
 
-### Backend (24 files mới, 6 sửa)
+### Backend (26 files mới, 6 sửa)
 
 **Mới:**
 
@@ -1296,7 +1403,8 @@ DateTimePicker không cần tạo — dùng native `<input type="datetime-local"
 - [backend/src/core/realtime/redis-io-adapter.ts](backend/src/core/realtime/redis-io-adapter.ts)
 - [backend/src/modules/flash-sale/](backend/src/modules/flash-sale/) gồm:
     - `flash-sale.module.ts`, `flash-sale.constants.ts`
-    - `lua/flash_purchase.lua`
+    - `lua/flash_purchase.lua`, `lua/flash_compensate.lua` ⭐ (compensate atomic — sửa sau code review)
+    - `lua/flash_purchase.spec.ts` ⭐ (9 integration test với real Redis — sửa sau code review)
     - `helpers/{flash-sale-redis-keys,flash-sale-lua-loader,flash-sale-state-machine}.ts`
     - `exceptions/flash-sale.exceptions.ts`
     - `dto/{create-campaign,add-items,place-flash-sale-order}.dto.ts`
@@ -1339,8 +1447,8 @@ DateTimePicker không cần tạo — dùng native `<input type="datetime-local"
 | #   | Pitfall                                  | Nếu không xử lý →                                                         | Cách handle                                                         |
 | --- | ---------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | 1   | `EVALSHA NOSCRIPT` khi Redis restart     | Mọi purchase fail tới khi restart app                                     | Lua loader catch error → reload script → retry                      |
-| 2   | BullMQ admin schedule 2 lần              | 2 prewarm job ghi đè nhau, reset stock đã bán                             | `jobId` deterministic — BullMQ dedup                                |
-| 3   | Compensation race window                 | Redis stock đã giảm + DB rollback → người khác thấy ít hàng giả           | Window <10ms, reconcile fix cuối campaign                           |
+| 2   | BullMQ admin schedule 2 lần              | 2 prewarm job ghi đè nhau, reset stock đã bán                             | `jobId` deterministic + `upsertJobScheduler` cho repeatable (v5.7+) |
+| 3   | Compensation race window                 | Redis stock đã giảm + DB rollback → người khác thấy ít hàng giả           | Window vài chục ms, atomic Lua compensation, reconcile fix cuối     |
 | 4   | Socket.IO memory leak                    | `userSockets` Map giữ disconnected sockets → OOM dài hạn                  | `handleDisconnect` cleanup                                          |
 | 5   | TTL Redis hết trước reconcile            | Reconcile thấy stock = 0 (key bay) → set sold=allocated dù thực tế ít hơn | TTL = endTime + 3h buffer                                           |
 | 6   | Pre-warm too soon (delay âm)             | Job fire ngay → ghi đè trước khi DB commit SCHEDULED                      | `schedule()` validate `startTime - now > 5min`, throw nếu fail      |
@@ -1381,11 +1489,18 @@ DateTimePicker không cần tạo — dùng native `<input type="datetime-local"
 - WS reconnect handling (subscribe lại khi `connect` event).
 - `tsc --noEmit` + `next build` + `eslint` clean.
 
+**Code review batch 1 (2026-05-06)** — 10/10 Critical đã fix:
+
+- BE: Lua status guard (3rd KEY) + atomic compensate Lua + status flip mid-purchase, BullMQ `upsertJobScheduler`, reconcile reorder + MGET snapshot, WS UUID validate, `handleActivate` TTL recompute.
+- FE: WS double-navigation, dialog idempotent guard, `useFlashSaleSubscription` ref pattern + bỏ `isConnected` khỏi deps, RBAC `flash-sale:join` gate.
+- Test: 9 integration test cho `flash_purchase.lua` + `flash_compensate.lua` với real Redis (45/45 backend tests pass).
+
 **Còn nợ (đẩy follow-up):**
 
 - k6 load test 10k VU — chưa chạy.
-- Lua integration test với real Redis — chưa viết.
+- ~~Lua integration test với real Redis~~ ✅ Đã viết (`backend/src/modules/flash-sale/lua/flash_purchase.spec.ts`).
 - Lighthouse score buyer page > 80 — chưa đo.
+- Important issues (24) + Minor (15) từ code review — đẩy backlog Phase 9.x.
 
 ---
 
@@ -1445,13 +1560,15 @@ Constants: `FLASH_SALE_CAMPAIGN_TRANSITIONS` (Record map), `FLASH_SALE_TERMINAL_
 class FlashSaleLuaLoader implements OnModuleInit
 ```
 
-| Method                                                                      | Signature                               | Vai trò                                                                         |
-| --------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------- |
-| `onModuleInit()`                                                            | `async () => void`                      | NestJS lifecycle — load script `flash_purchase.lua` qua `SCRIPT LOAD`, lưu SHA1 |
-| `loadFlashPurchaseScript()`                                                 | `private async () => void`              | Helper internal — đọc file `.lua` từ disk + `redis.script('LOAD', ...)`         |
-| `executeFlashPurchase({ stockKey, userLimitKey, quantity, maxUserPerSku })` | `async (params) => FlashPurchaseResult` | Public API gọi Lua qua `EVALSHA`. NOSCRIPT auto-reload + retry                  |
+| Method                                                                                | Signature                               | Vai trò                                                                                          |
+| ------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `onModuleInit()`                                                                      | `async () => void`                      | NestJS lifecycle — load `flash_purchase.lua` + `flash_compensate.lua` qua `SCRIPT LOAD`, lưu SHA1 |
+| `loadFlashPurchaseScript()`                                                           | `private async () => void`              | Helper internal — đọc file `.lua` từ disk + `redis.script('LOAD', ...)`                          |
+| `loadFlashCompensateScript()`                                                         | `private async () => void`              | Như trên cho `flash_compensate.lua`                                                              |
+| `executeFlashPurchase({ stockKey, userLimitKey, metaKey, quantity, maxUserPerSku })` | `async (params) => FlashPurchaseResult` | Public API gọi Lua qua `EVALSHA` (3 KEYS). NOSCRIPT auto-reload + retry                          |
+| `executeFlashCompensate({ stockKey, userLimitKey, quantity })`                       | `async (params) => number`              | Public API rollback atomic khi DB tx fail. NOSCRIPT auto-reload + retry                          |
 
-Enum `FlashPurchaseResult { SUCCESS=1, OUT_OF_STOCK=-1, USER_LIMIT_EXCEEDED=-2 }` đồng bộ với return của `flash_purchase.lua`.
+Enum `FlashPurchaseResult { SUCCESS=1, OUT_OF_STOCK=-1, USER_LIMIT_EXCEEDED=-2, CAMPAIGN_NOT_ACTIVE=-3 }` đồng bộ với return của `flash_purchase.lua`.
 
 #### [exceptions/flash-sale.exceptions.ts](backend/src/modules/flash-sale/exceptions/flash-sale.exceptions.ts)
 

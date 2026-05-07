@@ -20,12 +20,12 @@ import { FlashSaleRedisKeys } from '../helpers/flash-sale-redis-keys';
 //   - Lua decrement nhưng DB transaction time-out
 //
 // Sau campaign kết thúc, reconcile:
-//   1. Compute redisSold = allocated - redisRemaining
+//   0. Stop repeatable queue worker + snapshot stocks 1 lần (MGET)
+//   1. Per-item: compute redisSold = allocated - redisRemaining từ snapshot
 //   2. Fix DB FlashSaleItem.soldCount + Inventory.flashSaleSold theo Redis
-//   3. Release unsold về totalStock
+//   3. Release unsold về totalStock (dùng cùng snapshot)
 //   4. Cleanup Redis keys
-//   5. Stop repeatable queue worker
-//   6. Broadcast campaign_ended qua WS
+//   5. Broadcast campaign_ended qua WS
 // ============================================================================
 
 export interface ReconciliationItemReport {
@@ -89,11 +89,26 @@ export class FlashSaleReconcileService {
         const items: ReconciliationItemReport[] = [];
         let totalDiscrepancies = 0;
 
-        // 1. Per-item compare + correct DB.
+        // 0. Stop repeatable queue worker TRƯỚC khi snapshot.
+        // Why: nếu worker còn chạy, có thể cấp checkout token cho user mới giữa
+        // các bước đối soát → stock thay đổi → discrepancy/unsold tính sai.
+        await this.stopQueueProcessing(campaignId).catch((err) =>
+            this.logger.warn(`Stop queue worker failed: ${(err as Error).message}`),
+        );
+
+        // 0a. Snapshot stocks 1 lần qua MGET — dùng cho cả discrepancy check (step 1)
+        // lẫn unsold release (step 3). Đảm bảo cả 2 bước đọc cùng 1 giá trị.
+        const stockKeys = campaign.items.map((it) => FlashSaleRedisKeys.stock(campaignId, it.skuId));
+        const stockSnapshot = stockKeys.length > 0 ? await redis.mget(...stockKeys) : ([] as (string | null)[]);
+        const remainingBySkuId = new Map<string, number>();
+        campaign.items.forEach((it, idx) => {
+            const raw = stockSnapshot[idx];
+            remainingBySkuId.set(it.skuId, raw !== null ? Number(raw) : 0);
+        });
+
+        // 1. Per-item compare + correct DB (dùng snapshot).
         for (const item of campaign.items) {
-            const stockKey = FlashSaleRedisKeys.stock(campaignId, item.skuId);
-            const raw = await redis.get(stockKey);
-            const remaining = raw !== null ? Number(raw) : 0;
+            const remaining = remainingBySkuId.get(item.skuId) ?? 0;
             const redisSold = Math.max(0, item.allocatedStock - remaining);
             const dbSold = item.soldCount;
             const discrepancy = redisSold - dbSold;
@@ -137,6 +152,7 @@ export class FlashSaleReconcileService {
         }
 
         // 3. Release unsold — clear flashSaleReserved + hoàn về flashSaleStock budget.
+        // Dùng snapshot từ step 0a (đã stop worker) để đảm bảo cùng giá trị với step 1.
         //
         // Invariant per SKU: flashSaleStock + flashSaleReserved + flashSaleSold = const.
         //   addItems:    stock -= A, reserved += A
@@ -144,9 +160,7 @@ export class FlashSaleReconcileService {
         //   end state:   reserved = unsold, stock = budget - allocated
         //   reconcile:   stock += unsold, reserved -= unsold (= 0)
         for (const item of campaign.items) {
-            const stockKey = FlashSaleRedisKeys.stock(campaignId, item.skuId);
-            const raw = await redis.get(stockKey);
-            const unsold = raw !== null ? Number(raw) : 0;
+            const unsold = remainingBySkuId.get(item.skuId) ?? 0;
             if (unsold <= 0) continue;
 
             await this.prisma.inventory.update({
@@ -164,12 +178,7 @@ export class FlashSaleReconcileService {
             campaign.items.map((i) => i.skuId),
         );
 
-        // 5. Stop repeatable queue worker.
-        await this.stopQueueProcessing(campaignId).catch((err) =>
-            this.logger.warn(`Stop queue worker failed: ${(err as Error).message}`),
-        );
-
-        // 6. Broadcast.
+        // 5. Broadcast (worker đã stop ở step 0).
         this.gateway.broadcastCampaignEnded(campaignId);
 
         const report: ReconciliationReport = {
@@ -228,15 +237,12 @@ export class FlashSaleReconcileService {
     }
 
     private async stopQueueProcessing(campaignId: string): Promise<void> {
-        const repeatables = await this.flashSaleQueue.getRepeatableJobs();
-        const targetKey = `queue-process:${campaignId}`;
-        for (const job of repeatables) {
-            if (job.id === targetKey || job.name === 'process-queue-batch') {
-                if (job.id === targetKey) {
-                    await this.flashSaleQueue.removeRepeatableByKey(job.key);
-                    this.logger.debug(`Removed repeatable job ${job.key}`);
-                }
-            }
+        // removeJobScheduler() (BullMQ v5.7+) — idempotent counterpart của upsertJobScheduler.
+        // Trả về `false` nếu scheduler không tồn tại — không throw.
+        const schedulerId = `queue-process:${campaignId}`;
+        const removed = await this.flashSaleQueue.removeJobScheduler(schedulerId);
+        if (removed) {
+            this.logger.debug(`Removed job scheduler ${schedulerId}`);
         }
     }
 }

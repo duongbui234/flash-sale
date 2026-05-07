@@ -18,6 +18,7 @@ interface FlashSaleItemGridProps {
     onBuy: (skuId: string) => void;
     isLive: boolean;
     isPurchasing?: boolean;
+    canJoin?: boolean;
 }
 
 export function FlashSaleItemGrid({
@@ -26,6 +27,7 @@ export function FlashSaleItemGrid({
     onBuy,
     isLive,
     isPurchasing,
+    canJoin = true,
 }: FlashSaleItemGridProps) {
     return (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -58,10 +60,17 @@ export function FlashSaleItemGrid({
                             </div>
                             <Button
                                 onClick={() => onBuy(item.skuId)}
-                                disabled={!isLive || outOfStock || isPurchasing}
+                                disabled={!isLive || outOfStock || isPurchasing || !canJoin}
                                 className="w-full"
+                                title={!canJoin ? 'Tài khoản hiện tại không thể mua flash sale' : undefined}
                             >
-                                {!isLive ? 'Chưa bắt đầu' : outOfStock ? 'Hết hàng' : 'Mua ngay'}
+                                {!canJoin
+                                    ? 'Không khả dụng'
+                                    : !isLive
+                                      ? 'Chưa bắt đầu'
+                                      : outOfStock
+                                        ? 'Hết hàng'
+                                        : 'Mua ngay'}
                             </Button>
                         </CardContent>
                     </Card>

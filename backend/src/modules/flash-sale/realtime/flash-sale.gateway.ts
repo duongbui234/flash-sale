@@ -31,6 +31,8 @@ interface AuthenticatedSocket extends Socket {
     userId?: string;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 interface JwtPayload {
     sub?: string;
     id?: string;
@@ -145,9 +147,12 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection, OnG
         @ConnectedSocket() client: AuthenticatedSocket,
         @MessageBody() body: { campaignId: string },
     ) {
-        const room = `campaign:${body.campaignId}`;
-        await client.join(room);
-        return { event: 'subscribed', data: { campaignId: body.campaignId } };
+        const cid = body?.campaignId;
+        if (typeof cid !== 'string' || !UUID_RE.test(cid)) {
+            return { event: 'error', data: { reason: 'INVALID_CAMPAIGN_ID' } };
+        }
+        await client.join(`campaign:${cid}`);
+        return { event: 'subscribed', data: { campaignId: cid } };
     }
 
     /**
@@ -161,9 +166,12 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection, OnG
         @ConnectedSocket() client: AuthenticatedSocket,
         @MessageBody() body: { campaignId: string },
     ) {
-        const room = `campaign:${body.campaignId}`;
-        await client.leave(room);
-        return { event: 'unsubscribed', data: { campaignId: body.campaignId } };
+        const cid = body?.campaignId;
+        if (typeof cid !== 'string' || !UUID_RE.test(cid)) {
+            return { event: 'error', data: { reason: 'INVALID_CAMPAIGN_ID' } };
+        }
+        await client.leave(`campaign:${cid}`);
+        return { event: 'unsubscribed', data: { campaignId: cid } };
     }
 
     // ── Server → Client push (gọi từ services) ────────────────────────

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useFlashSaleSocket } from '../context/SocketProvider';
 import type {
     CampaignEndedPayload,
@@ -14,6 +14,20 @@ import type {
 // useFlashSaleSubscription — subscribe campaign room khi mount, unsubscribe khi
 // unmount. Tự xử lý reconnect: emit lại 'subscribe_campaign' khi socket vừa
 // connect lại.
+//
+// Why ref-based handler dispatch:
+//   - Inline `handlers` object là object literal mới mỗi lần parent re-render.
+//   - Nếu dùng `handlers.onX` trực tiếp trong `socket.on(...)`, đồng nghĩa với
+//     việc capture closure đầu tiên và tham chiếu các state ban đầu → stale.
+//   - Nếu add `handlers` vào deps thì effect tear-down + attach lại mỗi render
+//     → có cửa sổ ngắn không có listener → drop event.
+//   - Giải pháp: stash handlers vào ref, listener đọc `handlersRef.current.onX`.
+//
+// Why không phụ thuộc `isConnected`:
+//   - Effect chỉ chạy lại khi socket instance hoặc campaignId thay đổi.
+//   - Tự re-subscribe khi reconnect thông qua `socket.on('connect', subscribe)`.
+//   - Nếu thêm `isConnected` vào deps, listener bị tháo trong cửa sổ disconnect
+//     → event push từ adapter có thể trượt mất.
 // ============================================================================
 
 interface SubscriptionHandlers {
@@ -25,7 +39,11 @@ interface SubscriptionHandlers {
 }
 
 export function useFlashSaleSubscription(campaignId: string | null, handlers: SubscriptionHandlers) {
-    const { socket, isConnected } = useFlashSaleSocket();
+    const { socket } = useFlashSaleSocket();
+    const handlersRef = useRef<SubscriptionHandlers>(handlers);
+
+    // Update ref every render — listener đọc current handlers, không bị stale.
+    handlersRef.current = handlers;
 
     useEffect(() => {
         if (!socket || !campaignId) return;
@@ -34,22 +52,27 @@ export function useFlashSaleSubscription(campaignId: string | null, handlers: Su
         if (socket.connected) subscribe();
         socket.on('connect', subscribe);
 
-        if (handlers.onCheckoutReady) socket.on('checkout_ready', handlers.onCheckoutReady);
-        if (handlers.onStockUpdate) socket.on('stock_update', handlers.onStockUpdate);
-        if (handlers.onQueuePosition) socket.on('queue_position', handlers.onQueuePosition);
-        if (handlers.onCampaignEnded) socket.on('campaign_ended', handlers.onCampaignEnded);
-        if (handlers.onOrderResult) socket.on('order_result', handlers.onOrderResult);
+        const onCheckoutReady = (p: CheckoutReadyPayload) => handlersRef.current.onCheckoutReady?.(p);
+        const onStockUpdate = (p: StockUpdatePayload) => handlersRef.current.onStockUpdate?.(p);
+        const onQueuePosition = (p: QueuePositionPayload) => handlersRef.current.onQueuePosition?.(p);
+        const onCampaignEnded = (p: CampaignEndedPayload) => handlersRef.current.onCampaignEnded?.(p);
+        const onOrderResult = (p: OrderResultPayload) => handlersRef.current.onOrderResult?.(p);
+
+        socket.on('checkout_ready', onCheckoutReady);
+        socket.on('stock_update', onStockUpdate);
+        socket.on('queue_position', onQueuePosition);
+        socket.on('campaign_ended', onCampaignEnded);
+        socket.on('order_result', onOrderResult);
 
         return () => {
             socket.off('connect', subscribe);
-            if (handlers.onCheckoutReady) socket.off('checkout_ready', handlers.onCheckoutReady);
-            if (handlers.onStockUpdate) socket.off('stock_update', handlers.onStockUpdate);
-            if (handlers.onQueuePosition) socket.off('queue_position', handlers.onQueuePosition);
-            if (handlers.onCampaignEnded) socket.off('campaign_ended', handlers.onCampaignEnded);
-            if (handlers.onOrderResult) socket.off('order_result', handlers.onOrderResult);
+            socket.off('checkout_ready', onCheckoutReady);
+            socket.off('stock_update', onStockUpdate);
+            socket.off('queue_position', onQueuePosition);
+            socket.off('campaign_ended', onCampaignEnded);
+            socket.off('order_result', onOrderResult);
 
             if (socket.connected) socket.emit('unsubscribe_campaign', { campaignId });
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [socket, campaignId, isConnected]);
+    }, [socket, campaignId]);
 }

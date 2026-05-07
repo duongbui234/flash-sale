@@ -173,6 +173,8 @@ export class FlashSaleProcessor extends WorkerHost {
         });
 
         // 2. Update meta status trong Redis.
+        // TTL phải giữ — reconcile dựa vào TTL như safety net (xem plan §2.4.2).
+        // Nếu TTL hiện tại đã mất (-1) hoặc key không có (-2) → recompute từ endTime + buffer 3h.
         const redis = this.redisService.getClient();
         const metaKey = FlashSaleRedisKeys.campaign(campaignId);
         const raw = await redis.get(metaKey);
@@ -180,22 +182,29 @@ export class FlashSaleProcessor extends WorkerHost {
             const meta = JSON.parse(raw) as { status: string };
             meta.status = FlashSaleCampaignStatus.ACTIVE;
             const ttl = await redis.ttl(metaKey);
-            if (ttl > 0) {
-                await redis.set(metaKey, JSON.stringify(meta), 'EX', ttl);
-            } else {
-                await redis.set(metaKey, JSON.stringify(meta));
+            const safeTtl =
+                ttl > 0 ? ttl : Math.max(60, Math.ceil((campaign.endTime.getTime() - Date.now()) / 1000) + 3 * 3600);
+            if (ttl <= 0) {
+                this.logger.warn(
+                    `handleActivate: meta TTL lost (ttl=${ttl}) for campaign ${campaignId} — re-applying ${safeTtl}s`,
+                );
             }
+            await redis.set(metaKey, JSON.stringify(meta), 'EX', safeTtl);
         }
 
-        // 3. Add repeatable job xử lý queue batch.
-        await this.flashSaleQueue.add(
-            FLASH_SALE_JOB.PROCESS_QUEUE,
-            { campaignId },
+        // 3. Upsert job scheduler xử lý queue batch.
+        // upsertJobScheduler() (BullMQ v5.7+) idempotent — gọi lại với cùng schedulerId
+        // sẽ replace, không tạo duplicate scheduler entry như API `add({jobId, repeat})` cũ.
+        await this.flashSaleQueue.upsertJobScheduler(
+            `queue-process:${campaignId}`,
+            { every: campaign.queueIntervalMs },
             {
-                jobId: `queue-process:${campaignId}`,
-                repeat: { every: campaign.queueIntervalMs },
-                removeOnComplete: true,
-                removeOnFail: 10,
+                name: FLASH_SALE_JOB.PROCESS_QUEUE,
+                data: { campaignId },
+                opts: {
+                    removeOnComplete: true,
+                    removeOnFail: 10,
+                },
             },
         );
 

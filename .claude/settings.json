@@ -1,64 +1,66 @@
 {
-    "permissions": {
-        "allow": [
-            "Read(//home/ddevtk/code/**)",
-            "Bash(git log:*)",
-            "Bash(git status:*)",
-            "Bash(git diff:*)",
-            "Bash(git show:*)",
-            "Bash(git branch:*)",
-            "Bash(git add:*)",
-            "Bash(git rm:*)",
-            "Bash(git commit -m *:*)",
-            "Bash(npm list:*)",
-            "Bash(npm install:*)",
-            "Bash(npm run:*)",
-            "Bash(npx tsc:*)",
-            "Bash(npx eslint:*)",
-            "Bash(npx prettier:*)",
-            "Bash(npx prisma validate:*)",
-            "Bash(npx prisma format:*)",
-            "Bash(npx prisma generate:*)",
-            "Bash(npx prisma migrate status:*)",
-            "Bash(npx prisma migrate dev --create-only:*)",
-            "Bash(docker ps:*)",
-            "Bash(docker logs:*)",
-            "Bash(docker exec flashsale_postgres psql:*)",
-            "Bash(grep:*)",
-            "Bash(find:*)",
-            "Bash(wc:*)",
-            "Bash(ls:*)",
-            "Bash(kill -9 77213)",
-            "Bash(git commit -m ' *)",
-            "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:8000/products?limit=3 --max-time 3)",
-            "Bash(lsof -ti:8000)",
-            "Bash(xargs -r kill -9)"
-        ],
-        "deny": [
-            "Bash(rm -rf *)",
-            "Bash(git push --force*)",
-            "Bash(git reset --hard*)",
-            "Bash(docker volume rm*)",
-            "Bash(docker rm flashsale_postgres*)"
+  "permissions": {
+    "allow": [
+      "Read(//home/ddevtk/code/**)",
+      "Bash(git log:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git show:*)",
+      "Bash(git branch:*)",
+      "Bash(git add:*)",
+      "Bash(git rm:*)",
+      "Bash(git commit -m *:*)",
+      "Bash(npm list:*)",
+      "Bash(npm install:*)",
+      "Bash(npm run:*)",
+      "Bash(npx tsc:*)",
+      "Bash(npx eslint:*)",
+      "Bash(npx prettier:*)",
+      "Bash(npx prisma validate:*)",
+      "Bash(npx prisma format:*)",
+      "Bash(npx prisma generate:*)",
+      "Bash(npx prisma migrate status:*)",
+      "Bash(npx prisma migrate dev --create-only:*)",
+      "Bash(docker ps:*)",
+      "Bash(docker logs:*)",
+      "Bash(docker exec flashsale_postgres psql:*)",
+      "Bash(grep:*)",
+      "Bash(find:*)",
+      "Bash(wc:*)",
+      "Bash(ls:*)",
+      "Bash(kill -9 77213)",
+      "Bash(git commit -m ' *)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:8000/products?limit=3 --max-time 3)",
+      "Bash(lsof -ti:8000)",
+      "Bash(xargs -r kill -9)"
+    ],
+    "deny": [
+      "Bash(rm -rf *)",
+      "Bash(git push --force*)",
+      "Bash(git reset --hard*)",
+      "Bash(docker volume rm*)",
+      "Bash(docker rm flashsale_postgres*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/session-start-brief.sh\""
+          }
         ]
-    },
-    "hooks": {
-        "SessionStart": [
-            {
-                "matcher": "startup|resume",
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/session-start-brief.sh\""
-                    }
-                ]
-            }
-        ]
-    },
-    "enabledPlugins": {
-        "superpowers@claude-plugins-official": true,
-        "frontend-design@claude-plugins-official": true,
-        "code-review@claude-plugins-official": true,
-        "claude-mem@thedotmack": true
-    }
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": true,
+    "code-review@claude-plugins-official": true,
+    "claude-mem@thedotmack": true,
+    "superpowers@superpowers-marketplace": true,
+    "andrej-karpathy-skills@karpathy-skills": true
+  }
 }
