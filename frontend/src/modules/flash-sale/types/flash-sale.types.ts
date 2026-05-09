@@ -57,6 +57,16 @@ export interface FlashSaleOrderItem {
     quantity: number;
 }
 
+/** Result của GET /products/skus/search — dùng cho admin SKU picker autocomplete. */
+export interface SkuSearchResult {
+    id: string;
+    sku: string;
+    price: string;
+    originalPrice: string;
+    attributes: Record<string, string>;
+    product: { id: string; name: string };
+}
+
 export interface FlashSaleOrder {
     id: string;
     orderNumber: string;

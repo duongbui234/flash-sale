@@ -1,7 +1,7 @@
 import { OrderStatus } from '../../src/generated/prisma/client.js';
 import { faker } from '@faker-js/faker/locale/vi';
 import { v7 as uuidv7 } from 'uuid';
-import { createPrisma, config, batchCreate, pickRandom, sampleIds } from './shared.js';
+import { createPrisma, config, batchCreate, pickRandom } from './shared.js';
 
 const prisma = createPrisma();
 
@@ -62,35 +62,50 @@ async function seedOrders(): Promise<void> {
 async function seedOrderItems(): Promise<void> {
     console.log('📄 Seeding Order Items...');
 
-    const orderIds = await sampleIds(prisma, 'order');
+    // Load TOÀN BỘ orderIds (~150k) — pass 1 phải cover hết để không tạo orphan.
+    // 2000 sample của sampleIds() trước đây làm ~148k order không bao giờ được pick
+    // → cron OrderExpiry cancel xong publish event với items=[] → consumer Nack → DLX.
+    const allOrderIds = (await prisma.order.findMany({ select: { id: true } })).map((o) => o.id);
 
-    // Lấy mẫu SKUs
     const skus = await prisma.productSku.findMany({
         select: { id: true, sku: true, price: true, attributes: true },
         take: 2000,
     });
 
+    const buildItem = (orderId: string) => {
+        const sku = pickRandom(skus);
+        return {
+            id: uuidv7(),
+            orderId,
+            skuId: sku.id,
+            skuInfo: {
+                sku: sku.sku,
+                attributes: sku.attributes,
+                priceAtOrder: sku.price,
+            },
+            price: sku.price,
+            quantity: Math.floor(Math.random() * 3) + 1,
+        };
+    };
+
+    // Pass 1: 1 item/order — guarantee mỗi Order có ≥1 OrderItem.
     await batchCreate(
-        'OrderItems',
-        config.orderItems,
-        (offset, size) =>
-            Array.from({ length: size }, () => {
-                const sku = pickRandom(skus);
-                return {
-                    id: uuidv7(),
-                    orderId: pickRandom(orderIds),
-                    skuId: sku.id,
-                    skuInfo: {
-                        sku: sku.sku,
-                        attributes: sku.attributes,
-                        priceAtOrder: sku.price,
-                    },
-                    price: sku.price,
-                    quantity: Math.floor(Math.random() * 3) + 1,
-                };
-            }),
+        'OrderItems (coverage)',
+        allOrderIds.length,
+        (offset, size) => Array.from({ length: size }, (_, i) => buildItem(allOrderIds[offset + i]!)),
         (batch) => prisma.orderItem.createMany({ data: batch }),
     );
+
+    // Pass 2: distribute phần còn lại random để mô phỏng cluster (1-3 item/order).
+    const remaining = Math.max(0, config.orderItems - allOrderIds.length);
+    if (remaining > 0) {
+        await batchCreate(
+            'OrderItems (extras)',
+            remaining,
+            (_, size) => Array.from({ length: size }, () => buildItem(pickRandom(allOrderIds))),
+            (batch) => prisma.orderItem.createMany({ data: batch }),
+        );
+    }
 
     console.log(`  📊 Total OrderItems: ${config.orderItems.toLocaleString()}\n`);
 }

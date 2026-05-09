@@ -19,6 +19,8 @@ import { FLASH_SALE_JOB, FLASH_SALE_QUEUE, MIN_SCHEDULE_LEAD_MS, PRE_WARM_OFFSET
 import { FlashSaleRedisKeys } from '../helpers/flash-sale-redis-keys';
 import { assertFlashSaleCampaignTransition } from '../helpers/flash-sale-state-machine';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 // ============================================================================
 // FlashSaleCampaignService — admin lifecycle (CRUD + schedule + cancel) + read.
 //
@@ -371,12 +373,11 @@ export class FlashSaleCampaignService {
             throw new FlashSaleScheduleTooSoonException(MIN_SCHEDULE_LEAD_MS / 60_000);
         }
 
-        await this.prisma.flashSaleCampaign.update({
-            where: { id: campaignId },
-            data: { status: FlashSaleCampaignStatus.SCHEDULED },
-        });
-
-        // Enqueue 3 jobs với jobId deterministic — BullMQ deduplicate.
+        // Enqueue TRƯỚC, flip status SAU. Lý do: nếu queue.add throw (BullMQ validation
+        // fail, Redis unreachable...) mà status đã SCHEDULED thì campaign zombie —
+        // không có job nào fire, mà state machine cấm re-schedule. Thứ tự đảo này
+        // đảm bảo: enqueue fail → status vẫn DRAFT → admin retry sạch.
+        // jobId deterministic → retry là dedup (BullMQ replace job cũ cùng id).
         const preWarmDelay = startMs - PRE_WARM_OFFSET_MS - now;
         const activateDelay = startMs - now;
         const endDelay = endMs - now;
@@ -384,18 +385,23 @@ export class FlashSaleCampaignService {
         await this.flashSaleQueue.add(
             FLASH_SALE_JOB.PRE_WARM,
             { campaignId },
-            { jobId: `prewarm:${campaignId}`, delay: preWarmDelay, removeOnComplete: 100 },
+            { jobId: `prewarm-${campaignId}`, delay: preWarmDelay, removeOnComplete: 100 },
         );
         await this.flashSaleQueue.add(
             FLASH_SALE_JOB.ACTIVATE,
             { campaignId },
-            { jobId: `activate:${campaignId}`, delay: activateDelay, removeOnComplete: 100 },
+            { jobId: `activate-${campaignId}`, delay: activateDelay, removeOnComplete: 100 },
         );
         await this.flashSaleQueue.add(
             FLASH_SALE_JOB.END,
             { campaignId },
-            { jobId: `end:${campaignId}`, delay: endDelay, removeOnComplete: 100 },
+            { jobId: `end-${campaignId}`, delay: endDelay, removeOnComplete: 100 },
         );
+
+        await this.prisma.flashSaleCampaign.update({
+            where: { id: campaignId },
+            data: { status: FlashSaleCampaignStatus.SCHEDULED },
+        });
 
         this.auditService.log({
             action: 'flash_sale.campaign.scheduled',
@@ -474,7 +480,7 @@ export class FlashSaleCampaignService {
      * @param campaignId - UUID campaign
      */
     private async removeScheduledJobs(campaignId: string): Promise<void> {
-        const jobIds = [`prewarm:${campaignId}`, `activate:${campaignId}`, `end:${campaignId}`];
+        const jobIds = [`prewarm-${campaignId}`, `activate-${campaignId}`, `end-${campaignId}`];
         for (const id of jobIds) {
             const job = await this.flashSaleQueue.getJob(id);
             if (job) await job.remove();
@@ -531,7 +537,11 @@ export class FlashSaleCampaignService {
      * @throws {CampaignNotFoundException} không tìm thấy ở cả id lẫn slug
      */
     async getDetail(idOrSlug: string) {
-        const campaign = (await this.repo.findById(idOrSlug)) ?? (await this.repo.findBySlug(idOrSlug));
+        // Prisma findUnique({ where: { id } }) THROW khi input không match UUID format
+        // (Postgres `invalid input syntax for type uuid`) thay vì return null. Phải
+        // detect format trước để pick đúng lookup, tránh exception lan thành 500.
+        const isUuid = UUID_RE.test(idOrSlug);
+        const campaign = isUuid ? await this.repo.findById(idOrSlug) : await this.repo.findBySlug(idOrSlug);
         if (!campaign) throw new CampaignNotFoundException(idOrSlug);
 
         if (campaign.status !== FlashSaleCampaignStatus.ACTIVE) {

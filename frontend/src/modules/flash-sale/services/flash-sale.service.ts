@@ -6,6 +6,7 @@ import type {
     FlashSaleOrder,
     JoinQueueResponse,
     QueuePositionResponse,
+    SkuSearchResult,
 } from '../types/flash-sale.types';
 
 // ============================================================================
@@ -85,4 +86,11 @@ export const flashSaleService = {
         apiClient.post(`/flash-sale/campaigns/${campaignId}/purchase`, input, {
             headers: { 'Idempotency-Key': idempotencyKey },
         }),
+
+    searchSkus: (q: string, limit = 20): Promise<ResponseDto<SkuSearchResult[]>> => {
+        const qs = new URLSearchParams();
+        if (q) qs.set('q', q);
+        qs.set('limit', String(limit));
+        return apiClient.get(`/products/skus/search?${qs.toString()}`);
+    },
 };

@@ -38,6 +38,16 @@ export class ProductController {
         return this.productService.findAllCursor(query);
     }
 
+    @Get('skus/search')
+    @UseGuards(JwtAuthGuard)
+    @ApiOperation({ summary: 'Search SKU autocomplete cho admin (theo tên product hoặc SKU code)' })
+    @ApiBearerAuth()
+    @ResponseMessage('Tìm SKU thành công')
+    async searchSkus(@Query('q') q?: string, @Query('limit') limit?: string) {
+        const parsedLimit = limit ? parseInt(limit, 10) : 20;
+        return this.productService.searchSkus(q, parsedLimit);
+    }
+
     @Get(':id')
     @ApiOperation({ summary: 'Lấy thông tin sản phẩm' })
     @ResponseMessage('Lấy thông tin sản phẩm thành công')

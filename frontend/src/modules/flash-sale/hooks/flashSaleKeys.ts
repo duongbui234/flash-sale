@@ -11,4 +11,5 @@ export const flashSaleKeys = {
         [...flashSaleKeys.campaigns(), 'list', { statuses: statuses ?? null }] as const,
     campaignDetail: (idOrSlug: string) => [...flashSaleKeys.campaigns(), 'detail', idOrSlug] as const,
     queuePosition: (campaignId: string) => [...flashSaleKeys.all, 'queue', campaignId] as const,
+    skuSearch: (q: string) => [...flashSaleKeys.all, 'sku-search', q] as const,
 };

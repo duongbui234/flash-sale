@@ -196,7 +196,7 @@ export class FlashSaleProcessor extends WorkerHost {
         // upsertJobScheduler() (BullMQ v5.7+) idempotent — gọi lại với cùng schedulerId
         // sẽ replace, không tạo duplicate scheduler entry như API `add({jobId, repeat})` cũ.
         await this.flashSaleQueue.upsertJobScheduler(
-            `queue-process:${campaignId}`,
+            `queue-process-${campaignId}`,
             { every: campaign.queueIntervalMs },
             {
                 name: FLASH_SALE_JOB.PROCESS_QUEUE,
