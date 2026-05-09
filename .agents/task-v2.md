@@ -746,7 +746,7 @@
 
 ---
 
-## Phase 9: Flash Sale [NOT STARTED]
+## Phase 9: Flash Sale [DONE]
 
 > DEP: Phase 7, Phase 8
 > WHY: Core differentiator. 10k+ concurrent users competing for limited stock
@@ -754,9 +754,9 @@
 > ADR #9: Redis DECRBY vs Redlock -> DECRBY for throughput
 
 ### 9.1 Flash Sale Campaign Management
-- [ ] **[Prisma] FlashSaleCampaign model**: name, startTime, endTime, status, maxUserPerSku, queueBatchSize, queueIntervalMs
-- [ ] **[Prisma] FlashSaleItem model**: campaignId, skuId, flashSalePrice, allocatedStock, soldCount
-- [ ] **[NestJS] FlashSaleCampaignService**:
+- [x] **[Prisma] FlashSaleCampaign model**: name, startTime, endTime, status, maxUserPerSku, queueBatchSize, queueIntervalMs
+- [x] **[Prisma] FlashSaleItem model**: campaignId, skuId, flashSalePrice, allocatedStock, soldCount
+- [x] **[NestJS] FlashSaleCampaignService**:
   - createCampaign(data) -> ADMIN only
   - addItems(campaignId, items[]) -> allocate stock per SKU
   - scheduleCampaign(campaignId) -> set status SCHEDULED, schedule BullMQ pre-warm job
@@ -764,7 +764,7 @@
   - getCampaignDetail(campaignId) -> with items + remaining stock
 
 ### 9.2 Pre-warming
-- [ ] **[NestJS] FlashSalePreWarmService**:
+- [x] **[NestJS] FlashSalePreWarmService**:
   - BullMQ delayed job: triggers 5min before startTime
   - Load flash_sale_items from DB
   - SET flash:stock:{cId}:{skuId} for each item
@@ -774,7 +774,7 @@
 ### 9.3 Virtual Queue
 > WHY: 10k users can't all checkout at once. Queue = controlled flow
 
-- [ ] **[NestJS] FlashSaleQueueService**:
+- [x] **[NestJS] FlashSaleQueueService**:
   - joinQueue(campaignId, userId) -> ZADD flash:queue:{cId} {timestamp} {userId}
     - NX flag: 1 position per user
     - Return { position, estimatedWaitTime }
@@ -785,7 +785,7 @@
     - Socket.IO push: "Den luot ban! 5 phut de thanh toan"
 
 ### 9.4 Flash Sale Checkout
-- [ ] **[NestJS] FlashSaleOrderService**:
+- [x] **[NestJS] FlashSaleOrderService**:
   - placeFlashSaleOrder(userId, campaignId, skuId, quantity, idempotencyKey)
     1. Verify: campaign ACTIVE
     2. Verify: checkout token EXISTS flash:checkout:{cId}:{userId}
@@ -793,10 +793,10 @@
     4. $transaction([INSERT Order, INSERT OrderItem, INSERT OutboxEvent])
     5. DEL flash:checkout:{cId}:{userId}
     6. Return order confirmation
-- [ ] **[Redis] Lua script**: flash_purchase.lua (atomic DECRBY + INCR user limit)
+- [x] **[Redis] Lua script**: flash_purchase.lua (atomic DECRBY + INCR user limit) + flash_compensate.lua (atomic rollback)
 
 ### 9.5 Stock Reconciliation
-- [ ] **[NestJS] FlashSaleReconcileService**:
+- [x] **[NestJS] FlashSaleReconcileService**:
   - BullMQ job: triggers at endTime
   - Compare Redis stock vs DB inventory
   - Correct discrepancies
@@ -804,16 +804,16 @@
   - Archive Redis keys
 
 ### 9.6 Real-time Updates
-- [ ] **[NestJS] Socket.IO gateway**: FlashSaleGateway
+- [x] **[NestJS] Socket.IO gateway**: FlashSaleGateway
   - Namespace: /flash-sale
   - Events: queue_position, checkout_ready, stock_update, campaign_ended
   - Redis Adapter for multi-instance scaling
 
 ### 9.7 Anti-bot Basic
-- [ ] Per-IP rate limit: 10 req/s for /flash-sale endpoints (Nginx + app level)
-- [ ] Per-userId rate limit: 5 req/s
-- [ ] Single queue position per user (ZADD NX)
-- [ ] Checkout token single-use (DEL after order)
+- [x] Per-IP rate limit: 10 req/s for /flash-sale endpoints (app-level qua @RateLimit decorator)
+- [x] Per-userId rate limit: 5 req/s (sliding window Redis trên placeOrder + joinQueue)
+- [x] Single queue position per user (ZADD NX)
+- [x] Checkout token single-use (DEL after order)
 
 ---
 
