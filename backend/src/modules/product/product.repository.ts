@@ -111,6 +111,35 @@ export class ProductRepository {
         });
     }
 
+    async searchSkus(q: string | undefined, limit: number) {
+        const where: Prisma.ProductSkuWhereInput = {
+            status: 1,
+            product: { deleted: 0, shop: { status: 1 } },
+            ...(q
+                ? {
+                      OR: [
+                          { sku: { contains: q, mode: 'insensitive' } },
+                          { product: { name: { contains: q, mode: 'insensitive' } } },
+                      ],
+                  }
+                : {}),
+        };
+
+        return this.prisma.productSku.findMany({
+            where,
+            select: {
+                id: true,
+                sku: true,
+                price: true,
+                originalPrice: true,
+                attributes: true,
+                product: { select: { id: true, name: true } },
+            },
+            orderBy: [{ product: { name: 'asc' } }, { sku: 'asc' }],
+            take: limit,
+        });
+    }
+
     async findOne(id: string, options?: FindOneOptions) {
         // findFirst thay vì findUnique để cho phép filter thêm cột deleted (không phải unique field)
         return this.prisma.product.findFirst({

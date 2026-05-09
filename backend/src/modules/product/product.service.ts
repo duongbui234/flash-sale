@@ -82,6 +82,16 @@ export class ProductService {
         return { items, nextCursor, hasMore };
     }
 
+    /**
+     * Search SKU theo tên product hoặc SKU code (autocomplete cho admin picker).
+     * Empty `q` → trả top N SKU mới nhất để gợi ý.
+     */
+    async searchSkus(q: string | undefined, limit: number) {
+        const safeLimit = Math.min(Math.max(limit ?? 20, 1), 50);
+        const trimmed = q?.trim();
+        return this.productRepository.searchSkus(trimmed || undefined, safeLimit);
+    }
+
     async findOne(id: string) {
         // Public view — ẩn product khi shop không Active (cascade từ Phase 4.2).
         // Seller muốn xem/sửa product của shop Inactive dùng update/addSku/... (findOne raw ở dưới).

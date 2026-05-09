@@ -1,16 +1,30 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Check, ChevronsUpDown, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Trash2 } from 'lucide-react';
+import {
+    Command,
+    CommandEmpty,
+    CommandGroup,
+    CommandInput,
+    CommandItem,
+    CommandList,
+} from '@/components/ui/command';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 import { addItemSchema, type AddItemFormValues } from '../schemas/create-campaign.schema';
-import type { FlashSaleItem } from '../types/flash-sale.types';
+import type { FlashSaleItem, SkuSearchResult } from '../types/flash-sale.types';
+import { useSkuSearchQuery } from '../hooks/useCampaignsQuery';
 
 // ============================================================================
-// AdminItemPicker — admin nhập SKU + giá flash + stock allocate.
-// Phase 9 v1: nhập tay skuId (UUID). Tương lai có thể tích hợp SKU search.
+// AdminItemPicker — autocomplete SKU search + nhập giá flash + stock allocate.
+//
+// Flow: type tên product hoặc SKU code → debounced API call → list kết quả →
+// chọn → auto-fill skuId UUID + suggest flashSalePrice = price × 0.7 (mặc định
+// giảm 30%). Admin có thể override giá tự do.
 // ============================================================================
 
 interface AdminItemPickerProps {
@@ -20,23 +34,54 @@ interface AdminItemPickerProps {
     canEdit: boolean;
 }
 
+const triggerClass =
+    'inline-flex w-full items-center justify-between rounded-md border border-input bg-background px-3 h-9 text-sm font-normal whitespace-nowrap transition-all hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 outline-none select-none';
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+    const [debounced, setDebounced] = useState(value);
+    useEffect(() => {
+        const t = setTimeout(() => setDebounced(value), delayMs);
+        return () => clearTimeout(t);
+    }, [value, delayMs]);
+    return debounced;
+}
+
 export function AdminItemPicker({ existingItems, onAdd, onRemove, canEdit }: AdminItemPickerProps) {
-    const [skuId, setSkuId] = useState('');
+    const [selectedSku, setSelectedSku] = useState<SkuSearchResult | null>(null);
     const [flashSalePrice, setFlashSalePrice] = useState('');
     const [allocatedStock, setAllocatedStock] = useState<number | ''>('');
     const [error, setError] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
 
+    const [popoverOpen, setPopoverOpen] = useState(false);
+    const [searchInput, setSearchInput] = useState('');
+    const debouncedSearch = useDebouncedValue(searchInput, 250);
+    const { data: skus, isFetching } = useSkuSearchQuery(debouncedSearch, { enabled: popoverOpen });
+
     const reset = () => {
-        setSkuId('');
+        setSelectedSku(null);
         setFlashSalePrice('');
         setAllocatedStock('');
         setError(null);
+        setSearchInput('');
+    };
+
+    const handleSelectSku = (sku: SkuSearchResult) => {
+        setSelectedSku(sku);
+        // Auto-suggest flash price = giá hiện tại × 0.7 (giảm 30%) — admin có thể chỉnh.
+        const suggested = Math.round(Number(sku.price) * 0.7);
+        setFlashSalePrice(String(suggested));
+        setPopoverOpen(false);
+        setSearchInput('');
     };
 
     const handleAdd = async () => {
+        if (!selectedSku) {
+            setError('Vui lòng chọn SKU');
+            return;
+        }
         const parsed = addItemSchema.safeParse({
-            skuId,
+            skuId: selectedSku.id,
             flashSalePrice,
             allocatedStock: typeof allocatedStock === 'string' ? Number(allocatedStock) : allocatedStock,
         });
@@ -54,20 +99,70 @@ export function AdminItemPicker({ existingItems, onAdd, onRemove, canEdit }: Adm
         }
     };
 
+    const triggerLabel = useMemo(() => {
+        if (!selectedSku) return 'Tìm sản phẩm hoặc SKU code...';
+        return `${selectedSku.product.name} — ${selectedSku.sku}`;
+    }, [selectedSku]);
+
     return (
         <div className="space-y-4">
             <div className="rounded-md border bg-muted/30 p-4">
                 <h3 className="mb-3 text-sm font-semibold">Thêm sản phẩm vào campaign</h3>
                 <div className="grid gap-3 sm:grid-cols-3">
                     <div className="space-y-1.5">
-                        <Label htmlFor="add-sku">SKU ID (UUID)</Label>
-                        <Input
-                            id="add-sku"
-                            value={skuId}
-                            onChange={(e) => setSkuId(e.target.value)}
-                            placeholder="0192xxxx-..."
-                            disabled={!canEdit}
-                        />
+                        <Label htmlFor="add-sku-trigger">Sản phẩm / SKU</Label>
+                        <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+                            <PopoverTrigger
+                                id="add-sku-trigger"
+                                className={triggerClass}
+                                disabled={!canEdit}
+                                aria-expanded={popoverOpen}
+                            >
+                                <span className={cn('truncate', !selectedSku && 'text-muted-foreground')}>
+                                    {triggerLabel}
+                                </span>
+                                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                            </PopoverTrigger>
+                            <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+                                <Command shouldFilter={false}>
+                                    <CommandInput
+                                        placeholder="Gõ tên sản phẩm hoặc SKU code..."
+                                        value={searchInput}
+                                        onValueChange={setSearchInput}
+                                    />
+                                    <CommandList>
+                                        {isFetching && (
+                                            <div className="p-3 text-xs text-muted-foreground">Đang tìm...</div>
+                                        )}
+                                        {!isFetching && (skus ?? []).length === 0 && (
+                                            <CommandEmpty>Không có SKU phù hợp.</CommandEmpty>
+                                        )}
+                                        <CommandGroup>
+                                            {(skus ?? []).map((sku) => (
+                                                <CommandItem
+                                                    key={sku.id}
+                                                    value={sku.id}
+                                                    onSelect={() => handleSelectSku(sku)}
+                                                >
+                                                    <Check
+                                                        className={cn(
+                                                            'mr-2 h-4 w-4',
+                                                            selectedSku?.id === sku.id ? 'opacity-100' : 'opacity-0',
+                                                        )}
+                                                    />
+                                                    <div className="flex flex-col">
+                                                        <span className="text-sm">{sku.product.name}</span>
+                                                        <span className="font-mono text-xs text-muted-foreground">
+                                                            {sku.sku} · {Number(sku.price).toLocaleString('vi-VN')}đ
+                                                        </span>
+                                                    </div>
+                                                </CommandItem>
+                                            ))}
+                                        </CommandGroup>
+                                    </CommandList>
+                                </Command>
+                            </PopoverContent>
+                        </Popover>
                     </div>
                     <div className="space-y-1.5">
                         <Label htmlFor="add-price">Giá Flash (VND)</Label>
@@ -75,8 +170,12 @@ export function AdminItemPicker({ existingItems, onAdd, onRemove, canEdit }: Adm
                             id="add-price"
                             value={flashSalePrice}
                             onChange={(e) => setFlashSalePrice(e.target.value)}
-                            placeholder="99000"
-                            disabled={!canEdit}
+                            placeholder={
+                                selectedSku
+                                    ? `Gốc ${Number(selectedSku.price).toLocaleString('vi-VN')}đ`
+                                    : '99000'
+                            }
+                            disabled={!canEdit || !selectedSku}
                         />
                     </div>
                     <div className="space-y-1.5">
@@ -86,15 +185,17 @@ export function AdminItemPicker({ existingItems, onAdd, onRemove, canEdit }: Adm
                             type="number"
                             min={1}
                             value={allocatedStock}
-                            onChange={(e) => setAllocatedStock(e.target.value === '' ? '' : Number(e.target.value))}
+                            onChange={(e) =>
+                                setAllocatedStock(e.target.value === '' ? '' : Number(e.target.value))
+                            }
                             placeholder="100"
-                            disabled={!canEdit}
+                            disabled={!canEdit || !selectedSku}
                         />
                     </div>
                 </div>
                 {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
                 <div className="mt-3">
-                    <Button onClick={handleAdd} disabled={!canEdit || submitting} size="sm">
+                    <Button onClick={handleAdd} disabled={!canEdit || submitting || !selectedSku} size="sm">
                         {submitting ? 'Đang thêm...' : 'Thêm item'}
                     </Button>
                 </div>

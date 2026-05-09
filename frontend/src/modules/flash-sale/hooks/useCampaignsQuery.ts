@@ -118,6 +118,22 @@ export function useQueuePositionQuery(campaignId: string | null, opts: { enabled
     });
 }
 
+/**
+ * Autocomplete SKU search cho admin picker.
+ * `enabled` ở đây để gating khi popover đóng — tránh fetch lúc không cần.
+ */
+export function useSkuSearchQuery(q: string, opts: { enabled?: boolean; limit?: number } = {}) {
+    return useQuery({
+        queryKey: flashSaleKeys.skuSearch(q),
+        queryFn: async () => {
+            const res = await flashSaleService.searchSkus(q, opts.limit ?? 20);
+            return res.data;
+        },
+        enabled: opts.enabled ?? true,
+        staleTime: 30_000,
+    });
+}
+
 export function usePlaceFlashSaleOrderMutation(campaignId: string) {
     const qc = useQueryClient();
     return useMutation({

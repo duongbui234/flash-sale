@@ -239,7 +239,7 @@ export class FlashSaleReconcileService {
     private async stopQueueProcessing(campaignId: string): Promise<void> {
         // removeJobScheduler() (BullMQ v5.7+) — idempotent counterpart của upsertJobScheduler.
         // Trả về `false` nếu scheduler không tồn tại — không throw.
-        const schedulerId = `queue-process:${campaignId}`;
+        const schedulerId = `queue-process-${campaignId}`;
         const removed = await this.flashSaleQueue.removeJobScheduler(schedulerId);
         if (removed) {
             this.logger.debug(`Removed job scheduler ${schedulerId}`);
