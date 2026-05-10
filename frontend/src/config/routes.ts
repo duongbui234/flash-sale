@@ -42,6 +42,10 @@ export const ROUTES = {
         LIST: '/flash-sale',
         DETAIL: (slugOrId: string) => `/flash-sale/${slugOrId}`,
     },
+    NOTIFICATIONS: '/notifications',
+    SETTINGS: {
+        NOTIFICATIONS: '/settings/notifications',
+    },
     // Legacy — giữ tạm cho backward compat, sẽ xoá sau
     ADMIN: {
         PRODUCTS_NEW: '/admin/products/new',

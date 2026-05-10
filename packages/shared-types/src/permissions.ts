@@ -82,6 +82,16 @@ export const PERMISSION_DEFS = {
             description: 'Place flash sale order during active campaign',
         },
     },
+    NOTIFICATION: {
+        READ: { key: 'notification:read', description: 'Read own notifications' },
+        UPDATE: { key: 'notification:update', description: 'Mark own notifications as read' },
+    },
+    NOTIFICATION_PREFERENCE: {
+        MANAGE: {
+            key: 'notification_preference:manage',
+            description: 'Manage own notification preferences (per channel/type)',
+        },
+    },
 } as const;
 
 // ── Frontend-friendly constants (just the key strings) ─────
@@ -121,6 +131,9 @@ export const ROLE_PERMISSIONS = {
         PERMISSIONS.SHOP.UPDATE,
         PERMISSIONS.UPLOAD.CREATE,
         PERMISSIONS.ORDER.UPDATE,
+        PERMISSIONS.NOTIFICATION.READ,
+        PERMISSIONS.NOTIFICATION.UPDATE,
+        PERMISSIONS.NOTIFICATION_PREFERENCE.MANAGE,
     ] as const,
     USER: [
         PERMISSIONS.PRODUCT.READ,
@@ -134,6 +147,9 @@ export const ROLE_PERMISSIONS = {
         PERMISSIONS.PAYMENT.CREATE,
         PERMISSIONS.FLASH_SALE.JOIN,
         PERMISSIONS.FLASH_SALE.PURCHASE,
+        PERMISSIONS.NOTIFICATION.READ,
+        PERMISSIONS.NOTIFICATION.UPDATE,
+        PERMISSIONS.NOTIFICATION_PREFERENCE.MANAGE,
     ] as const,
 };
 
