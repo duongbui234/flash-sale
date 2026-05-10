@@ -1,7 +1,7 @@
 import { OrderStatus } from '../../src/generated/prisma/client.js';
 import { faker } from '@faker-js/faker/locale/vi';
 import { v7 as uuidv7 } from 'uuid';
-import { createPrisma, config, batchCreate, pickRandom } from './shared.js';
+import { createPrisma, config, batchCreate, pickRandom, sampleIds } from './shared.js';
 
 const prisma = createPrisma();
 

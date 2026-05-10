@@ -13,6 +13,11 @@
             {
                 "include": "modules/flash-sale/lua/*.lua",
                 "watchAssets": true
+            },
+            {
+                "include": "**/*.hbs",
+                "outDir": "dist",
+                "watchAssets": true
             }
         ]
     }

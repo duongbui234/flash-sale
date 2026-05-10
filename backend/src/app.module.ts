@@ -47,6 +47,7 @@ import { JobsModule } from '@modules/jobs/jobs.module';
 import { PaymentModule } from '@modules/payment/payment.module';
 import { RefundModule } from '@modules/refund/refund.module';
 import { FlashSaleModule } from '@modules/flash-sale/flash-sale.module';
+import { NotificationModule } from '@modules/notification/notification.module';
 
 @Module({
     imports: [
@@ -82,6 +83,7 @@ import { FlashSaleModule } from '@modules/flash-sale/flash-sale.module';
         PaymentModule,
         RefundModule,
         FlashSaleModule,
+        NotificationModule,
         OutboxModule,
         MessagingModule,
         HealthModule,

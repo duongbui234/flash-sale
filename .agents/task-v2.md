@@ -322,7 +322,7 @@
 - [x] **[NestJS] Cursor helper**: encode/decode (id + createdAt composite cho keyset stable)
 - [x] **[NestJS] Apply to**: GET /products (keyset on createdAt DESC, id DESC)
 - [x] **[Frontend] useProductsQuery** migrated to useInfiniteQuery + "Tải thêm" button
-- [ ] **[NestJS] Apply to**: GET /orders (-> Phase 7), GET /reviews (-> Phase 5.5), GET /notifications (-> Phase 10)
+- [ ] **[NestJS] Apply to**: GET /orders (-> Phase 7), GET /reviews (-> Phase 5.5), GET /notifications (-> Phase 10 [DONE])
 
 ---
 
@@ -817,48 +817,66 @@
 
 ---
 
-## Phase 10: Notifications & Real-time [NOT STARTED]
+## Phase 10: Notifications & Real-time [DONE]
 
 > DEP: Phase 7
+> NOTE: Backend infra done end-to-end. Publisher gap (vd order.paid/shipped/refund.* không expose `buyerId`/`sellerIds`) defer Phase 10.x — defensive guard skip an toàn ở consumer.
 
 ### 10.1 Notification Model
-- [ ] **[Prisma] Notification model**: userId, type, channel, title, body, metadata, isRead, readAt
+- [x] **[Prisma] Notification model**: userId, type, channel, title, body, metadata, isRead, readAt
+  - Bonus: NotificationPreference (absence-as-default), EmailDeliveryLog
+  - Migration `phase10_notifications` + `phase10_notification_eventid_text` (bug fix UUID→TEXT)
 
 ### 10.2 Notification Dispatcher
-- [ ] **[NestJS] NotificationService**:
-  - send(userId, type, channel, title, body, metadata?)
-  - markRead(userId, notificationId)
-  - markAllRead(userId)
-  - getUnread(userId, pagination)
-- [ ] **[NestJS] Multi-channel dispatchers**:
-  - InAppNotificationDispatcher: INSERT into notifications table
-  - EmailNotificationDispatcher: Nodemailer/SendGrid (via RabbitMQ queue)
-  - SocketNotificationDispatcher: Socket.IO push
-  - Future: SMSDispatcher, PushDispatcher
+- [x] **[NestJS] NotificationService**:
+  - list(userId, opts) — cursor pagination
+  - unreadCount(userId)
+  - markRead(userId, notificationId) + socket fanout `notification:read`
+  - markAllRead(userId) + socket fanout count=0
+- [x] **[NestJS] Multi-channel dispatchers**:
+  - InAppDispatcher: prisma.notification.upsert idempotent + socket fan-out
+  - EmailDispatcher: BullMQ enqueue → EmailWorker → EmailTransport (Mailpit/SendGrid)
+  - SocketDispatcher: gateway.emitToUser wrapper
+  - EmailDeliveryLog với 3-layer idempotency (Notification unique + BullMQ jobId + log existsSent)
 
 ### 10.3 Notification Templates
-- [ ] **[NestJS] Template engine**: Handlebars or simple string interpolation
-  - order.placed: "Don hang #{orderNumber} da dat thanh cong"
-  - order.shipped: "Don hang #{orderNumber} dang van chuyen. Ma theo doi: #{trackingNumber}"
-  - seller.approved: "Chuc mung! Shop #{shopName} da duoc phe duyet"
-  - flash_sale.reminder: "Flash sale bat dau sau 5 phut!"
-  - review.reminder: "Ban co hai long voi don hang #{orderNumber}? De lai danh gia!"
+- [x] **[NestJS] Handlebars template engine** với 13 type folder + email-base.hbs layout
+  - Helpers: formatVnd, formatDate
+  - Cache compiled templates ở module init
+  - Templates VN tự nhiên (order-placed, order-shipped, payment-failed, ...)
 
-### 10.4 Event -> Notification Mapping
-- [ ] **[NestJS] Event listeners**:
-  - order.placed -> IN_APP + EMAIL to buyer
-  - order.placed -> IN_APP to seller
-  - order.shipped -> IN_APP + EMAIL to buyer
-  - order.delivered -> IN_APP to buyer (prompt review)
-  - seller.approved -> IN_APP + EMAIL to seller
-  - payment.failed -> IN_APP + EMAIL to buyer
-  - flash_sale.checkout_ready -> SOCKET to user
+### 10.4 Event → Notification Mapping
+- [x] **[NestJS] EVENT_NOTIFICATION_MAP** — single source of truth, declarative
+- [x] **[NestJS] NotificationDispatchConsumer** — RabbitMQ consumer extends BaseConsumer
+  - 12 routing keys whitelisted
+  - Field-level fallback (`buyerId ?? userId`, `total ?? totalPrice`, `orderNumber ?? orderId`)
+  - Defensive guard: skip + log warn khi recipient resolve thành empty (publisher gap protection)
 
 ### 10.5 Socket.IO Infrastructure
-- [ ] **[NestJS] WebSocket Gateway**: notification namespace
-  - Authentication: JWT token on connection
-  - Rooms: user:{userId} for targeted push
-  - Redis Adapter for multi-instance
+- [x] **[NestJS] NotificationGateway**: namespace `/notifications`
+  - JWT trong handshake.auth.token
+  - Auto-join `user:{userId}` room
+  - Reuse Redis IO adapter có sẵn (multi-instance ready)
+
+### 10.6 Frontend (Next.js 16 App Router)
+- [x] **NotificationBell + NotificationDropdown + /notifications page** — REST API
+- [x] **useNotificationSocket hook** — Socket.IO client + dedup (60s window) + toast (sonner)
+- [x] **/settings/notifications page** — grid type × channel với Switch toggle, absence-as-default UX
+- [x] Mount qua NotificationSocketBridge (server layout → client wrapper)
+
+### 10.7 Email Transport Abstraction
+- [x] **EmailTransport interface** + factory (chọn theo `EMAIL_TRANSPORT` ENV)
+- [x] **MailpitTransport** (dev SMTP localhost:1025) + **SendGridTransport** (prod SDK)
+- [x] **BullMQ retry**: 5 attempts, exponential backoff, separate Redis connection
+- [x] Docker compose Mailpit service (UI :8025)
+
+### 10.x Defer (Phase 10 follow-up)
+- [ ] **Publisher gap fixes**: thêm `buyerId`/`sellerIds[]`/`trackingNumber` vào payload `OrderService.transition`, `RefundService`
+- [ ] **Migrate `seller.application.*` events qua outbox** (hiện in-process EventEmitter)
+- [ ] **Publish `payment.failed`/`flash_sale.reminder`** events qua outbox
+- [ ] **DLX queue bind** để dead messages tích lũy + alert (hiện DLX exchange không có queue → silent drop)
+- [ ] **Bounce/complaint webhook** + suppression list cho email
+- [ ] **SMS/Push (FCM)** dispatcher channel
 
 ---
 
