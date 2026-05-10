@@ -58,4 +58,13 @@ export const envValidationSchema = Joi.object({
     MOCK_PAYMENT_DELAY_MS: Joi.number().integer().min(0).max(60000).default(3000),
     MOCK_PAYMENT_FAIL_RATE: Joi.number().min(0).max(1).default(0),
     MOCK_HASH_SECRET: Joi.string().min(10).default('mock-dev-secret-not-for-production'),
+
+    // Phase 10 — Email
+    EMAIL_TRANSPORT: Joi.string().valid('mailpit', 'sendgrid').default('mailpit'),
+    MAIL_FROM: Joi.string().email({ tlds: false }).default('no-reply@flash-sale.local'),
+    SMTP_HOST: Joi.string().default('localhost'),
+    SMTP_PORT: Joi.number().default(1025),
+    SMTP_USER: Joi.string().optional().allow(''),
+    SMTP_PASS: Joi.string().optional().allow(''),
+    SENDGRID_API_KEY: Joi.string().optional().allow(''),
 });

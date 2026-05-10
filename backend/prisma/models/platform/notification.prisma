@@ -1,0 +1,77 @@
+enum NotificationType {
+  ORDER_PLACED
+  ORDER_PAID
+  ORDER_SHIPPED
+  ORDER_DELIVERED
+  ORDER_CANCELLED
+  PAYMENT_FAILED
+  REFUND_REQUESTED
+  REFUND_APPROVED
+  SELLER_APPLICATION_APPROVED
+  SELLER_APPLICATION_REJECTED
+  SELLER_NEW_ORDER
+  FLASH_SALE_REMINDER
+  FLASH_SALE_CHECKOUT_READY
+  REVIEW_REMINDER
+
+  @@schema("platform")
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SOCKET
+
+  @@schema("platform")
+}
+
+model Notification {
+  id        String           @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  title     String           @db.VarChar(255)
+  body      String           @db.Text
+  metadata  Json             @default("{}")
+  isRead    Boolean          @default(false) @map("is_read")
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+  // Soft reference tới outbox event id. Outbox dùng BigInt autoincrement (vd "11213"),
+  // KHÔNG phải UUID — vì vậy field này là String thường (Postgres text), không phải @db.Uuid.
+  eventId   String           @map("event_id")
+
+  @@unique([eventId, userId], name: "notif_event_user_unique")
+  @@index([userId, isRead, createdAt(sort: Desc)], name: "notif_user_unread_idx")
+  @@index([userId, createdAt(sort: Desc)], name: "notif_user_created_idx")
+  @@map("notifications")
+  @@schema("platform")
+}
+
+model NotificationPreference {
+  userId    String              @map("user_id") @db.Uuid
+  type      NotificationType
+  channel   NotificationChannel
+  enabled   Boolean             @default(true)
+  updatedAt DateTime            @updatedAt @map("updated_at")
+
+  @@id([userId, type, channel])
+  @@map("notification_preferences")
+  @@schema("platform")
+}
+
+model EmailDeliveryLog {
+  id             String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  notificationId String?   @map("notification_id") @db.Uuid
+  toEmail        String    @map("to_email") @db.VarChar(320)
+  subject        String    @db.VarChar(500)
+  status         String    @db.VarChar(32) // QUEUED | SENT | FAILED | BOUNCED
+  providerId     String?   @map("provider_id") @db.VarChar(128)
+  errorMessage   String?   @map("error_message") @db.Text
+  attempts       Int       @default(0)
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([notificationId], name: "email_log_notif_idx")
+  @@index([status, createdAt(sort: Desc)], name: "email_log_status_idx")
+  @@map("email_delivery_logs")
+  @@schema("platform")
+}
