@@ -1,0 +1,19 @@
+packages:
+  - 'packages/*'
+  - 'backend'
+  - 'frontend'
+
+# pnpm 11 blocks postinstall scripts of transitive deps by default (supply-chain security).
+# Approve only what genuinely needs native compilation or runtime setup.
+allowBuilds:
+  '@prisma/engines': true   # Prisma query engine binary download
+  prisma: true              # Prisma CLI install hook
+  bcrypt: true              # Native password hashing binding
+  esbuild: true             # Native bundler binary (tsx, Next.js)
+  sharp: true               # Native image processing (next/image)
+  msgpackr-extract: true    # Native msgpack codec (BullMQ/Redis)
+  unrs-resolver: true       # Native module resolver (eslint config)
+  protobufjs: true          # Used in Phase 18 gRPC
+  '@nestjs/core': false     # No real install hook needed
+  msw: false                # Dev-only mock; no native binding
+  '@scarf/scarf': false     # Telemetry; opt out for privacy
