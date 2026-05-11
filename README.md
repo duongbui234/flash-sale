@@ -68,14 +68,18 @@ This starts: PostgreSQL (5432), Redis (6379), RabbitMQ (5672/15672), MinIO (9000
 
 ### 2. Backend Setup
 
+This project uses **pnpm workspaces**. Enable via `corepack enable && corepack prepare pnpm@latest --activate` if you don't have it.
+
 ```bash
+pnpm install                              # Install all workspace deps from repo root
 cd backend
-npm install
-cp .env.example .env        # Configure environment variables
-npx prisma migrate dev       # Run database migrations
-npx prisma db seed           # Seed sample data
-npm run start:dev            # Start dev server → http://localhost:3000
+cp .env.example .env                      # Configure environment variables
+pnpm exec prisma migrate dev              # Run database migrations
+pnpm exec prisma db seed                  # Seed sample data
+pnpm --filter backend start:dev           # Start dev server → http://localhost:3000
 ```
+
+From repo root you can also use the shortcut: `pnpm run dev:backend`.
 
 ### 3. API Documentation
 

@@ -4,17 +4,12 @@
     "description": "",
     "main": "index.js",
     "scripts": {
-        "build:shared": "npm run build --workspace=@flash-sale/shared-types",
-        "dev:backend": "npm run build:shared && npm run start:dev --workspace=backend",
-        "dev:frontend": "npm run build:shared && npm run dev --workspace=frontend",
+        "build:shared": "pnpm --filter @flash-sale/shared-types build",
+        "dev:backend": "pnpm run build:shared && pnpm --filter backend start:dev",
+        "dev:frontend": "pnpm run build:shared && pnpm --filter frontend dev",
         "test": "echo \"Error: no test specified\" && exit 1",
         "prepare": "husky"
     },
-    "workspaces": [
-        "packages/*",
-        "backend",
-        "frontend"
-    ],
     "repository": {
         "type": "git",
         "url": "git+https://github.com/duongbui234/flash-sale.git"
