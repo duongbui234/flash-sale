@@ -53,6 +53,10 @@ export interface OrderItem {
     productImg: string | null;
     price: string;
     quantity: number;
+    // Phase 5.5 — BE enrich qua raw SQL join catalog.product_skus → products.
+    productId?: string | null;
+    productName?: string | null;
+    skuAttributes?: Record<string, unknown> | null;
 }
 
 // Order detail — mở rộng từ list item, thêm thông tin giao hàng + items + version.

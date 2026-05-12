@@ -13,6 +13,13 @@ enum NotificationType {
   FLASH_SALE_REMINDER
   FLASH_SALE_CHECKOUT_READY
   REVIEW_REMINDER
+  // Phase 5.5 Slice 7 — review lifecycle notifications:
+  //   REVIEW_CREATED_SELLER → fanout sang shop owner khi buyer post review mới
+  //   REVIEW_REPLIED_BUYER  → notify buyer khi seller reply review của họ
+  //   REVIEW_FLAGGED_ADMIN  → notify admin moderation queue khi review bị auto-flag
+  REVIEW_CREATED_SELLER
+  REVIEW_REPLIED_BUYER
+  REVIEW_FLAGGED_ADMIN
 
   @@schema("platform")
 }

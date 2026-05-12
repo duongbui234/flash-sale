@@ -35,6 +35,35 @@ export class OrderRepository {
         });
     }
 
+    /**
+     * Batch-resolve product metadata for given SKU UUIDs (cross-schema soft FK).
+     * Returns: productId + product name + variant attributes (JSON) per SKU.
+     * Used by getOrder để enrich items với info đủ render UI (Phase 5.5).
+     */
+    async resolveSkuMeta(
+        skuIds: string[],
+    ): Promise<Map<string, { productId: string; productName: string; attributes: unknown }>> {
+        if (skuIds.length === 0) return new Map();
+        const rows = await this.prisma.$queryRaw<
+            Array<{ sku_id: string; product_id: string; product_name: string; attributes: unknown }>
+        >`
+            SELECT
+                ps.id          AS sku_id,
+                ps.product_id  AS product_id,
+                p.name         AS product_name,
+                ps.attributes  AS attributes
+            FROM catalog.product_skus ps
+            JOIN catalog.products p ON p.id = ps.product_id
+            WHERE ps.id = ANY(${skuIds}::uuid[])
+        `;
+        return new Map(
+            rows.map((r) => [
+                r.sku_id,
+                { productId: r.product_id, productName: r.product_name, attributes: r.attributes },
+            ]),
+        );
+    }
+
     /** Find order trong tx (cho transition() — đọc current version). */
     async findOneInTx(tx: Prisma.TransactionClient, orderId: string) {
         return tx.order.findUnique({
