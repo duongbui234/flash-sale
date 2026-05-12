@@ -7,6 +7,8 @@ export const FILE_TYPE = {
     DOCUMENT: 5,
     CAMPAIGN_BANNER: 6,
     SKU_IMAGE: 7,
+    REVIEW_IMAGE: 8,
+    REVIEW_VIDEO: 9,
 } as const;
 
 export type FileType = (typeof FILE_TYPE)[keyof typeof FILE_TYPE];
@@ -40,6 +42,15 @@ export const FILE_RULES: Record<FileType, { maxSize: number; allowedMimes: strin
     [FILE_TYPE.SKU_IMAGE]: {
         maxSize: 2 * 1024 * 1024, // 2MB
         allowedMimes: ['image/jpeg', 'image/png', 'image/webp'],
+    },
+    // Phase 5.5 Slice 5 — review media. Image cap 5MB / video cap khớp REVIEW_LIMITS.MAX_VIDEO_BYTES.
+    [FILE_TYPE.REVIEW_IMAGE]: {
+        maxSize: 5 * 1024 * 1024, // 5MB
+        allowedMimes: ['image/jpeg', 'image/png', 'image/webp'],
+    },
+    [FILE_TYPE.REVIEW_VIDEO]: {
+        maxSize: 50 * 1024 * 1024, // 50MB (= REVIEW_LIMITS.MAX_VIDEO_BYTES)
+        allowedMimes: ['video/mp4', 'video/quicktime'],
     },
 };
 

@@ -185,4 +185,76 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             }),
         },
     ],
+    // ───────────── Phase 5.5 Slice 7 — Review lifecycle notifications ─────────────
+    //
+    // Recipient resolver constraints:
+    //   `(payload) => string | string[] | undefined` — SYNC, không thể query DB.
+    //   Nên publisher PHẢI bỏ sellerOwnerId/adminIds vào payload để resolver có gì xài.
+    //
+    // Gaps đã biết (Phase 10.x follow-up):
+    //   - `review.created` payload (ReviewCreatedPayload) hiện chỉ có shopId — không có
+    //     sellerOwnerId → resolver dưới fallback `[]` → consumer defensive skip với log.
+    //     Fix proper: ReviewService.create() query shops.owner_id và đính kèm payload
+    //     trước khi emitCreated, HOẶC NotificationDispatchConsumer query DB từ shopId.
+    //   - `review.flagged` không có cơ chế broadcast theo role: hiện trả `[]` luôn →
+    //     consumer skip. Admin queue UI vẫn refresh được qua GET /admin/reviews (poll).
+    'review.created': [
+        {
+            type: 'REVIEW_CREATED_SELLER',
+            channels: ['IN_APP', 'SOCKET'],
+            // ReviewCreatedPayload publisher chưa expose `sellerOwnerId` — fallback `[]`
+            // để consumer defensive skip (mirror seller-new-order pattern ở trên).
+            recipient: (p) => str(p, 'sellerOwnerId') ?? [],
+            template: 'review-created-seller',
+            templateData: (p) => ({
+                rating: any(p, 'rating'),
+                comment: str(p, 'comment'),
+                productId: str(p, 'productId'),
+            }),
+            metadata: (p) => ({
+                reviewId: str(p, 'reviewId'),
+                productId: str(p, 'productId'),
+                link: `/seller/reviews/${str(p, 'reviewId') ?? ''}`,
+            }),
+        },
+    ],
+    'review.replied': [
+        {
+            type: 'REVIEW_REPLIED_BUYER',
+            channels: ['IN_APP', 'SOCKET'],
+            // ReviewRepliedPayload có `userId` = buyer (xem dispatcher.emitReplied call site).
+            recipient: (p) => str(p, 'userId'),
+            template: 'review-replied-buyer',
+            templateData: (p) => ({
+                productId: str(p, 'productId'),
+                productName: str(p, 'productName') ?? '',
+            }),
+            metadata: (p) => ({
+                reviewId: str(p, 'reviewId'),
+                productId: str(p, 'productId'),
+                link: `/reviews/${str(p, 'reviewId') ?? ''}`,
+            }),
+        },
+    ],
+    'review.flagged': [
+        {
+            type: 'REVIEW_FLAGGED_ADMIN',
+            channels: ['IN_APP'],
+            // Resolver SYNC không lookup được "all admin userIds". Publisher cũng không
+            // có sẵn `adminIds[]`. → fallback `[]` → defensive skip.
+            // Phase 10.x: thêm SocketDispatcher.broadcastToRole('ADMIN', payload) +
+            // sửa shape NotificationSpec.recipient để support `{ role }` return.
+            recipient: () => [],
+            template: 'review-flagged-admin',
+            templateData: (p) => ({
+                reason: str(p, 'reason') ?? 'unknown',
+                reviewId: str(p, 'reviewId'),
+            }),
+            metadata: (p) => ({
+                reviewId: str(p, 'reviewId'),
+                productId: str(p, 'productId'),
+                link: `/admin/reviews/queue`,
+            }),
+        },
+    ],
 };

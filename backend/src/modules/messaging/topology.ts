@@ -1,11 +1,12 @@
-import type { RabbitMQExchangeConfig } from '@golevelup/nestjs-rabbitmq';
+import type { RabbitMQExchangeConfig, RabbitMQQueueConfig } from '@golevelup/nestjs-rabbitmq';
+import { REVIEW_DLX_EXCHANGE, REVIEW_EVENTS_EXCHANGE } from 'src/modules/review/constants/review-events';
 
 // ============================================================================
-// AMQP Topology — Phase 7 Order Processing Saga.
+// AMQP Topology — Phase 7 Order Processing Saga + Phase 5.5 Product Reviews.
 //
 // Single source of truth cho exchange names + routing keys. Mọi producer
-// (OutboxPublisher) và consumer (Step 7+) tham chiếu hằng số ở file này,
-// không hard-code string magic.
+// (OutboxPublisher) và consumer tham chiếu hằng số ở file này, không hard-code
+// string magic.
 // ============================================================================
 
 // Exchange names — đặt theo convention `domain.role` (vd "orders.events", "orders.dlx").
@@ -30,6 +31,9 @@ export type OrderRoutingKey = (typeof ORDER_ROUTING_KEYS)[keyof typeof ORDER_ROU
 
 // Exchange declarations — pass vào RabbitMQModule.forRootAsync({ exchanges: [...] }).
 // `durable: true` — exchange tồn tại qua broker restart (không phải transient).
+//
+// Phase 5.5: thêm review.events + review.events.dlx cho ProductReview pipeline.
+// Mỗi domain có 1 cặp (events, dlx) riêng → cô lập failure giữa orders ↔ reviews.
 export const RABBITMQ_EXCHANGES: RabbitMQExchangeConfig[] = [
     {
         name: ORDERS_EVENTS_EXCHANGE,
@@ -42,5 +46,41 @@ export const RABBITMQ_EXCHANGES: RabbitMQExchangeConfig[] = [
         type: 'topic',
         options: { durable: true },
         createExchangeIfNotExists: true,
+    },
+    {
+        name: REVIEW_EVENTS_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+    {
+        name: REVIEW_DLX_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+];
+
+// ============================================================================
+// Queue declarations — pass vào RabbitMQModule.forRootAsync({ queues: [...] }).
+//
+// Mục đích chính: bind DLQ vào DLX để message Nack không bị silent-drop.
+//
+// Phase 10.x đã expose vấn đề "DLX exchange tồn tại nhưng không có queue bind"
+// → message Nack(false) route đến DLX nhưng vì DLX không có binding nào, broker
+// drop. Phase 5.5 mở đầu việc fix: review.events.dlq bind `#` (wildcard match tất
+// cả routing key) vào REVIEW_DLX_EXCHANGE.
+//
+// Consumer queue (review.aggregation.*.q) KHÔNG khai báo ở đây vì @RabbitSubscribe
+// tự assert + bind qua queueOptions. Chỉ DLQ cần khai báo declarative vì không
+// có @RabbitSubscribe handler.
+// ============================================================================
+export const RABBITMQ_QUEUES: RabbitMQQueueConfig[] = [
+    {
+        name: 'review.events.dlq',
+        exchange: REVIEW_DLX_EXCHANGE,
+        routingKey: '#', // topic wildcard — match mọi routing key route vào DLX
+        options: { durable: true },
+        createQueueIfNotExists: true,
     },
 ];

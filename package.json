@@ -6,7 +6,7 @@
     "scripts": {
         "build:shared": "pnpm --filter @flash-sale/shared-types build",
         "dev:backend": "pnpm run build:shared && pnpm --filter backend start:dev",
-        "dev:frontend": "pnpm run build:shared && pnpm --filter frontend dev",
+        "dev:frontend": "pnpm run build:shared && pnpm --filter frontend dev:turbo",
         "test": "echo \"Error: no test specified\" && exit 1",
         "prepare": "husky"
     },
@@ -30,7 +30,7 @@
     },
     "lint-staged": {
         "backend/src/**/*.ts": [
-            "eslint --fix --config backend/eslint.config.mjs"
+            "backend/node_modules/.bin/eslint --fix --config backend/eslint.config.mjs"
         ],
         "!backend/src/generated/**": []
     }

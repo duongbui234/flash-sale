@@ -210,7 +210,20 @@ export class OrderService {
                 message: `Order ${orderId} không tồn tại`,
             });
         }
-        return order;
+        // Phase 5.5 — enrich items với productId + productName + variant attributes
+        // (cross-schema soft FK + raw SQL join, no Prisma relation).
+        const skuIds = order.items.map((i) => i.skuId);
+        const metaMap = await this.repo.resolveSkuMeta(skuIds);
+        const itemsWithProduct = order.items.map((i) => {
+            const meta = metaMap.get(i.skuId);
+            return {
+                ...i,
+                productId: meta?.productId ?? null,
+                productName: meta?.productName ?? null,
+                skuAttributes: meta?.attributes ?? null,
+            };
+        });
+        return { ...order, items: itemsWithProduct };
     }
 
     async getUserOrders(
