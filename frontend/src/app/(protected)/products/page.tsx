@@ -12,15 +12,23 @@ import { CategorySidebar, CategoryBreadcrumb } from '@/modules/category';
 import { Button } from '@/components/ui/button';
 import { ROUTES } from '@/config/routes';
 
+type ProductSort = 'recent' | 'popular' | 'price_asc' | 'price_desc';
+
 export default function ProductsPage() {
     const limit = 20;
     const router = useRouter();
     const searchParams = useSearchParams();
     const categoryId = searchParams.get('categoryId') || null;
 
+    // Phase 5.6 — sort + flash sale filter state (local, không sync URL để giữ scope diff nhỏ).
+    const [sort, setSort] = useState<ProductSort>('recent');
+    const [isFlashSale, setIsFlashSale] = useState(false);
+
     const { data, isPending, isFetchingNextPage, hasNextPage, fetchNextPage } = useProductsQuery({
         limit,
         categoryId,
+        sort,
+        isFlashSale: isFlashSale || undefined,
     });
     const products = data?.pages.flatMap((page) => page.items) ?? [];
 
@@ -73,6 +81,32 @@ export default function ProductsPage() {
                                 <CategoryBreadcrumb categoryId={categoryId} mode="filter" />
                             </div>
                         )}
+
+                        {/* Phase 5.6 — Flash Sale toggle + sort dropdown.
+                            Đặt sau breadcrumb để giữ thứ tự visual: category → filter chips → grid. */}
+                        <div className="flex items-center gap-3 mb-4">
+                            <button
+                                type="button"
+                                onClick={() => setIsFlashSale((v) => !v)}
+                                className={`px-3 py-1.5 rounded-full border text-sm transition-colors ${
+                                    isFlashSale
+                                        ? 'bg-red-500 text-white border-red-500'
+                                        : 'bg-white text-gray-700 hover:bg-red-50'
+                                }`}
+                            >
+                                🔥 Flash Sale
+                            </button>
+                            <select
+                                value={sort}
+                                onChange={(e) => setSort(e.target.value as ProductSort)}
+                                className="ml-auto border rounded px-2 py-1 text-sm bg-white"
+                            >
+                                <option value="recent">Mới nhất</option>
+                                <option value="popular">Phổ biến</option>
+                                <option value="price_asc">Giá thấp → cao</option>
+                                <option value="price_desc">Giá cao → thấp</option>
+                            </select>
+                        </div>
 
                         {isPending ? (
                             <div className="text-center py-20 text-gray-400">Đang tải...</div>

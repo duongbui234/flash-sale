@@ -4,6 +4,7 @@ import { OrderStatus, Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
+import { INVENTORY_ROUTING_KEYS } from '@modules/product-view/constants/product-view-events';
 
 import { PlaceFlashSaleOrderDto } from '../dto/place-flash-sale-order.dto';
 import {
@@ -252,7 +253,7 @@ export class FlashSaleOrderService {
                     discount: new Prisma.Decimal(0),
                     totalPrice,
                     currencyCode: 'VND',
-                    shippingAddress: {} as Prisma.InputJsonValue, // FE sẽ update sau qua /payment flow nếu cần
+                    shippingAddress: {}, // FE sẽ update sau qua /payment flow nếu cần
                     status: OrderStatus.PENDING,
                     idempotencyKey: randomUUID(), // local UUID — đảm bảo unique
                     items: {
@@ -265,7 +266,7 @@ export class FlashSaleOrderService {
                                 attributes: flashItem.sku.attributes as Prisma.InputJsonValue,
                                 originalPrice: flashItem.sku.price.toString(),
                                 flashSalePrice: flashPrice.toString(),
-                            } as Prisma.InputJsonValue,
+                            },
                             price: flashPrice,
                             quantity,
                         },
@@ -287,6 +288,16 @@ export class FlashSaleOrderService {
                     flashSaleReserved: { decrement: quantity },
                     flashSaleSold: { increment: quantity },
                 },
+            });
+
+            // 4b. Phase 5.6 — emit inventory.changed → product-view consumer rebuild
+            // stock snapshot (totalAvailable / inFlashSale).
+            const productId = flashItem.sku.productId;
+            await this.outboxWriter.writeEvent(tx, {
+                aggregateType: 'Inventory',
+                aggregateId: skuId,
+                eventType: INVENTORY_ROUTING_KEYS.CHANGED,
+                payload: { skuId, productId },
             });
 
             // 5. Outbox event — published bởi OutboxPublisher tới RabbitMQ.

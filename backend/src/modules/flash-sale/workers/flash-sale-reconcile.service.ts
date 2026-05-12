@@ -4,6 +4,8 @@ import type { Queue } from 'bullmq';
 import { FlashSaleCampaignStatus } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
+import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
+import { FLASH_SALE_ROUTING_KEYS, INVENTORY_ROUTING_KEYS } from '@modules/product-view/constants/product-view-events';
 
 import { FlashSaleCampaignRepository } from '../campaign/flash-sale-campaign.repository';
 import { FlashSaleGateway } from '../realtime/flash-sale.gateway';
@@ -55,6 +57,7 @@ export class FlashSaleReconcileService {
         private readonly redisService: RedisService,
         private readonly repo: FlashSaleCampaignRepository,
         private readonly gateway: FlashSaleGateway,
+        private readonly outbox: OutboxWriterService,
         @InjectQueue(FLASH_SALE_QUEUE) private readonly flashSaleQueue: Queue,
     ) {}
 
@@ -106,6 +109,19 @@ export class FlashSaleReconcileService {
             remainingBySkuId.set(it.skuId, raw !== null ? Number(raw) : 0);
         });
 
+        // 0b. Phase 5.6 — load productId map cho mọi SKU. Dùng để emit
+        // inventory.changed (step 1, 3) + flash_sale.campaign.ended (step 2).
+        const allSkuIds = campaign.items.map((i) => i.skuId);
+        const skus =
+            allSkuIds.length > 0
+                ? await this.prisma.productSku.findMany({
+                      where: { id: { in: allSkuIds } },
+                      select: { id: true, productId: true },
+                  })
+                : [];
+        const productIdBySku = new Map(skus.map((s) => [s.id, s.productId]));
+        const affectedProductIds = [...new Set(skus.map((s) => s.productId))];
+
         // 1. Per-item compare + correct DB (dùng snapshot).
         for (const item of campaign.items) {
             const remaining = remainingBySkuId.get(item.skuId) ?? 0;
@@ -137,17 +153,39 @@ export class FlashSaleReconcileService {
                         where: { skuId: item.skuId },
                         data: { flashSaleSold: { increment: discrepancy } },
                     });
+                    // Phase 5.6 — emit inventory.changed cho product-view (snapshot
+                    // flashSaleSold thay đổi → totalAvailable cần refresh).
+                    const productId = productIdBySku.get(item.skuId);
+                    if (productId) {
+                        await this.outbox.writeEvent(tx, {
+                            aggregateType: 'Inventory',
+                            aggregateId: item.skuId,
+                            eventType: INVENTORY_ROUTING_KEYS.CHANGED,
+                            payload: { skuId: item.skuId, productId },
+                        });
+                    }
                 });
             }
 
             items.push(report);
         }
 
-        // 2. Update campaign status nếu chưa ENDED.
+        // 2. Update campaign status nếu chưa ENDED + emit flash_sale.campaign.ended.
+        // Phase 5.6 — wrap tx để outbox event atomic với status flip. Nếu đã ENDED
+        // sẵn (idempotent retry) thì vẫn emit để consumer biết — at-least-once OK
+        // vì product-view consumer dedup qua ProcessedEvent.
         if (campaign.status !== FlashSaleCampaignStatus.ENDED) {
-            await this.prisma.flashSaleCampaign.update({
-                where: { id: campaignId },
-                data: { status: FlashSaleCampaignStatus.ENDED },
+            await this.prisma.$transaction(async (tx) => {
+                await tx.flashSaleCampaign.update({
+                    where: { id: campaignId },
+                    data: { status: FlashSaleCampaignStatus.ENDED },
+                });
+                await this.outbox.writeEvent(tx, {
+                    aggregateType: 'FlashSaleCampaign',
+                    aggregateId: campaignId,
+                    eventType: FLASH_SALE_ROUTING_KEYS.CAMPAIGN_ENDED,
+                    payload: { campaignId, affectedProductIds },
+                });
             });
         }
 
@@ -159,16 +197,31 @@ export class FlashSaleReconcileService {
         //   each sale:   reserved -= q, sold += q
         //   end state:   reserved = unsold, stock = budget - allocated
         //   reconcile:   stock += unsold, reserved -= unsold (= 0)
+        //
+        // Phase 5.6 — wrap mỗi update trong tx để outbox emit atomic. Failure case:
+        // crash giữa update + emit → row stuck, không có event publish. tx này
+        // đảm bảo cả 2 cùng commit hoặc cùng rollback.
         for (const item of campaign.items) {
             const unsold = remainingBySkuId.get(item.skuId) ?? 0;
             if (unsold <= 0) continue;
 
-            await this.prisma.inventory.update({
-                where: { skuId: item.skuId },
-                data: {
-                    flashSaleStock: { increment: unsold },
-                    flashSaleReserved: { decrement: unsold },
-                },
+            await this.prisma.$transaction(async (tx) => {
+                await tx.inventory.update({
+                    where: { skuId: item.skuId },
+                    data: {
+                        flashSaleStock: { increment: unsold },
+                        flashSaleReserved: { decrement: unsold },
+                    },
+                });
+                const productId = productIdBySku.get(item.skuId);
+                if (productId) {
+                    await this.outbox.writeEvent(tx, {
+                        aggregateType: 'Inventory',
+                        aggregateId: item.skuId,
+                        eventType: INVENTORY_ROUTING_KEYS.CHANGED,
+                        payload: { skuId: item.skuId, productId },
+                    });
+                }
             });
         }
 

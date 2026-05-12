@@ -1,5 +1,18 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import {
+    Body,
+    Controller,
+    Delete,
+    Get,
+    NotFoundException,
+    Param,
+    Patch,
+    Post,
+    Query,
+    Req,
+    UseGuards,
+} from '@nestjs/common';
 import { ProductService } from './product.service';
+import { ProductViewRepository } from '@modules/product-view/product-view.repository';
 import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
@@ -16,7 +29,10 @@ import { CheckOwnership } from '@modules/authz/decorators/check-ownership.decora
 @ApiTags('Product')
 @Controller('products')
 export class ProductController {
-    constructor(private readonly productService: ProductService) {}
+    constructor(
+        private readonly productService: ProductService,
+        private readonly productViewRepo: ProductViewRepository,
+    ) {}
 
     @Post()
     @UseGuards(JwtAuthGuard, PoliciesGuard)
@@ -27,7 +43,7 @@ export class ProductController {
     @ApiResponse({ status: 201, description: 'Tạo sản phẩm mới thành công' })
     @ApiResponse({ status: 401, description: 'Unauthorized' })
     async create(@Body() dto: CreateProductDto, @Req() req: Request) {
-        return this.productService.create(dto, req.user! as { id: string; role: string });
+        return this.productService.create(dto, req.user!);
     }
 
     @Get()
@@ -35,7 +51,18 @@ export class ProductController {
     @ResponseMessage('Lấy danh sách sản phẩm thành công')
     @ApiResponse({ status: 200, description: 'Lấy danh sách sản phẩm thành công' })
     async findAll(@Query() query: ListProductsDto) {
-        return this.productService.findAllCursor(query);
+        // Phase 5.6 Slice 4: listing đọc trực tiếp ProductView snapshot.
+        const result = await this.productViewRepo.findAllCursor({
+            cursor: query.cursor,
+            limit: query.limit,
+            categoryId: query.categoryId,
+            shopId: query.shopId,
+            isFlashSale: query.isFlashSale,
+            minPrice: query.minPrice,
+            maxPrice: query.maxPrice,
+            sort: query.sort,
+        });
+        return { ...result, hasMore: result.nextCursor !== null };
     }
 
     @Get('skus/search')
@@ -54,7 +81,20 @@ export class ProductController {
     @ApiResponse({ status: 200, description: 'Lấy thông tin sản phẩm thành công' })
     @ApiResponse({ status: 404, description: 'Không tìm thấy sản phẩm' })
     async findOne(@Param('id') id: string) {
-        return this.productService.findOne(id);
+        // Phase 5.6 Slice 4: root fields đến từ ProductView snapshot,
+        // attributes/skus query trực tiếp Product (write-side) vì FE cần đầy đủ variants.
+        const [view, variants] = await Promise.all([
+            this.productViewRepo.findById(id),
+            this.productService.findAttributesAndSkus(id),
+        ]);
+        if (!view || view.deleted === 1 || view.status !== 1) {
+            throw new NotFoundException('Không tìm thấy sản phẩm');
+        }
+        return {
+            ...view,
+            attributes: variants?.attributes ?? [],
+            skus: variants?.skus ?? [],
+        };
     }
 
     @Patch(':id')

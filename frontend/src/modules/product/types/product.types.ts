@@ -38,6 +38,17 @@ export interface Product {
     avgRating?: string | number | null;
     reviewCount?: number;
     starDistribution?: Record<'1' | '2' | '3' | '4' | '5', number>;
+
+    // Phase 5.6 — ProductView denormalized fields (list endpoint giờ đọc từ view).
+    // Optional vì detail endpoint (cũ) hoặc product chưa aggregate có thể null.
+    minPrice?: number | string | null;
+    maxPrice?: number | string | null;
+    totalStock?: number;
+    skuCount?: number;
+    isFlashSale?: boolean;
+    flashSalePrice?: number | string | null;
+    flashSaleStock?: number | null;
+    shopName?: string;
 }
 
 export interface SkuFormData {
