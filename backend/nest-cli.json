@@ -18,6 +18,11 @@
                 "include": "**/*.hbs",
                 "outDir": "dist",
                 "watchAssets": true
+            },
+            {
+                "include": "modules/review/profanity/*.json",
+                "outDir": "dist",
+                "watchAssets": true
             }
         ]
     }

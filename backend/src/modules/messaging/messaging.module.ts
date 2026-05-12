@@ -1,7 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { RabbitMQModule } from '@golevelup/nestjs-rabbitmq';
-import { RABBITMQ_EXCHANGES } from './topology';
+import { RABBITMQ_EXCHANGES, RABBITMQ_QUEUES } from './topology';
 import { ProcessedEventService } from './consumers/processed-event.service';
 import { StockReservationConsumer } from './consumers/stock-reservation.consumer';
 
@@ -24,6 +24,9 @@ import { StockReservationConsumer } from './consumers/stock-reservation.consumer
             useFactory: (config: ConfigService) => ({
                 uri: config.getOrThrow<string>('RABBITMQ_URI'),
                 exchanges: RABBITMQ_EXCHANGES,
+                // queues: declarative queue + binding (cho DLQ). Consumer queue khai báo qua
+                // @RabbitSubscribe — KHÔNG add vào đây để tránh duplicate assert.
+                queues: RABBITMQ_QUEUES,
                 connectionInitOptions: {
                     // wait: false → app boot ngay, không chờ broker ready.
                     // amqp-connection-manager reconnect background mỗi 5s (heartbeatIntervalInSeconds default).

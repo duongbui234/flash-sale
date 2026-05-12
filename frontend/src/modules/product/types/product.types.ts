@@ -32,6 +32,12 @@ export interface Product {
     updatedAt: string;
     attributes: ProductAttribute[];
     skus: ProductSku[];
+    // Phase 5.5 — Hot rating fields denormalized lên Product (Slice 2).
+    // Backend `findOnePublic` trả full scalar nên 3 field này tự động có,
+    // optional ở type cho an toàn khi product cũ chưa được aggregate.
+    avgRating?: string | number | null;
+    reviewCount?: number;
+    starDistribution?: Record<'1' | '2' | '3' | '4' | '5', number>;
 }
 
 export interface SkuFormData {
