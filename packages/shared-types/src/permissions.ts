@@ -92,6 +92,44 @@ export const PERMISSION_DEFS = {
             description: 'Manage own notification preferences (per channel/type)',
         },
     },
+    // Phase 5.5 Slice 1 — Reviews CRUD (CREATE/READ_OWN/DELETE_OWN).
+    // Slice 3 thêm REPORT (user-report) + MODERATE (admin queue + status transition).
+    // Slice 4 thêm VOTE (toggle helpful). Slice 6 thêm UPDATE_OWN (edit window 24h, ≤3 lần).
+    // Slice 7 thêm REPLY (seller reply, one-shot).
+    REVIEW: {
+        CREATE: {
+            key: 'review:create',
+            description: 'Create a product review',
+        },
+        READ_OWN: {
+            key: 'review:read:own',
+            description: 'Read own reviews',
+        },
+        UPDATE_OWN: {
+            key: 'review:update:own',
+            description: 'Edit own review within window',
+        },
+        DELETE_OWN: {
+            key: 'review:delete:own',
+            description: 'Soft-delete own review',
+        },
+        REPORT: {
+            key: 'review:report',
+            description: 'Report another user review (auto-flag at threshold)',
+        },
+        MODERATE: {
+            key: 'review:moderate',
+            description: 'Admin moderation queue + PUBLISHED↔HIDDEN transitions',
+        },
+        VOTE: {
+            key: 'review:vote',
+            description: 'Toggle helpful vote on a review',
+        },
+        REPLY: {
+            key: 'review:reply',
+            description: 'Seller reply on a review (one-shot)',
+        },
+    },
 } as const;
 
 // ── Frontend-friendly constants (just the key strings) ─────
@@ -134,6 +172,10 @@ export const ROLE_PERMISSIONS = {
         PERMISSIONS.NOTIFICATION.READ,
         PERMISSIONS.NOTIFICATION.UPDATE,
         PERMISSIONS.NOTIFICATION_PREFERENCE.MANAGE,
+        // Phase 5.5 Slice 7 — Seller-exclusive review action (reply 1-shot).
+        // SELLER cũng cần `review:read:own` để list reviews thuộc shop của mình,
+        // nhưng key đó được inherit qua ROLE_HIERARCHY['SELLER','USER'] → ko cần lặp ở đây.
+        PERMISSIONS.REVIEW.REPLY,
     ] as const,
     USER: [
         PERMISSIONS.PRODUCT.READ,
@@ -150,6 +192,15 @@ export const ROLE_PERMISSIONS = {
         PERMISSIONS.NOTIFICATION.READ,
         PERMISSIONS.NOTIFICATION.UPDATE,
         PERMISSIONS.NOTIFICATION_PREFERENCE.MANAGE,
+        // Phase 5.5 Slice 7 — Buyer review actions (đầy đủ CRUD + vote + report).
+        // MODERATE bị tách riêng cho ADMIN (admin __ALL__ tự cover).
+        // REPLY bị giới hạn SELLER (xem khối SELLER ở trên).
+        PERMISSIONS.REVIEW.CREATE,
+        PERMISSIONS.REVIEW.READ_OWN,
+        PERMISSIONS.REVIEW.UPDATE_OWN,
+        PERMISSIONS.REVIEW.DELETE_OWN,
+        PERMISSIONS.REVIEW.VOTE,
+        PERMISSIONS.REVIEW.REPORT,
     ] as const,
 };
 

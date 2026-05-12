@@ -1,0 +1,73 @@
+enum ReviewStatus {
+    PUBLISHED
+    FLAGGED
+    HIDDEN
+    REMOVED
+
+    @@schema("catalog")
+}
+
+model ProductReview {
+    id          String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+    productId   String @map("product_id") @db.Uuid
+    orderId     String @map("order_id") @db.Uuid
+    orderItemId String @unique @map("order_item_id") @db.Uuid
+    userId      String @map("user_id") @db.Uuid
+    shopId      String @map("shop_id") @db.Uuid
+
+    rating        Int
+    comment       String? @db.Text
+    images        Json    @default("[]")
+    videoUrl      String? @map("video_url")
+
+    status        ReviewStatus @default(PUBLISHED)
+    isVerified    Boolean      @default(true) @map("is_verified")
+    profanityHits Json?         @map("profanity_hits")
+
+    sellerReply   String?  @map("seller_reply") @db.Text
+    sellerReplyAt DateTime? @map("seller_reply_at")
+
+    helpfulCount Int @default(0) @map("helpful_count")
+
+    editedAt   DateTime? @map("edited_at")
+    editCount  Int       @default(0) @map("edit_count")
+
+    createdAt DateTime  @default(now()) @map("created_at")
+    updatedAt DateTime  @updatedAt @map("updated_at")
+    deletedAt DateTime? @map("deleted_at")
+
+    product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+    @@index([productId, status, createdAt(sort: Desc)])
+    @@index([userId, createdAt(sort: Desc)])
+    @@index([shopId, status, createdAt(sort: Desc)])
+    @@index([status, createdAt(sort: Desc)])
+    @@map("product_reviews")
+    @@schema("catalog")
+}
+
+model ReviewVote {
+    id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+    reviewId  String   @map("review_id") @db.Uuid
+    userId    String   @map("user_id") @db.Uuid
+    createdAt DateTime @default(now()) @map("created_at")
+
+    @@unique([reviewId, userId], map: "uniq_review_vote")
+    @@index([reviewId])
+    @@map("review_votes")
+    @@schema("catalog")
+}
+
+model ReviewReport {
+    id         String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+    reviewId   String   @map("review_id") @db.Uuid
+    reporterId String   @map("reporter_id") @db.Uuid
+    reason     String
+    detail     String?  @db.Text
+    createdAt  DateTime @default(now()) @map("created_at")
+
+    @@unique([reviewId, reporterId], map: "uniq_review_report")
+    @@index([reviewId])
+    @@map("review_reports")
+    @@schema("catalog")
+}

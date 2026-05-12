@@ -4,6 +4,7 @@ import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import { context, propagation, ROOT_CONTEXT } from '@opentelemetry/api';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { ORDERS_EVENTS_EXCHANGE } from '../messaging/topology';
+import { REVIEW_EVENTS_EXCHANGE } from '../review/constants/review-events';
 
 // ============================================================================
 // OutboxPublisher — background service publish PENDING events lên RabbitMQ.
@@ -21,7 +22,30 @@ import { ORDERS_EVENTS_EXCHANGE } from '../messaging/topology';
 // ============================================================================
 
 const BATCH_SIZE = 100;
-const SOURCE_EXCHANGE = ORDERS_EVENTS_EXCHANGE;
+
+// ============================================================================
+// Exchange routing per aggregateType.
+//
+// Mỗi domain (orders, reviews) có 1 exchange riêng để cô lập failure + dễ scaling.
+// Mapping này là source-of-truth — KHÔNG hard-code exchange name ở Writer (Writer
+// chỉ ghi DB row, Publisher mới decide đích publish khi đọc lên).
+//
+// Default fallback ORDERS_EVENTS_EXCHANGE cho legacy aggregateType chưa có entry
+// (vd Order, Payment, Shop). Khi thêm domain mới chỉ cần thêm 1 entry ở đây.
+// ============================================================================
+const AGGREGATE_EXCHANGE_MAP: Record<string, string> = {
+    // Phase 5.5 Product Reviews
+    ProductReview: REVIEW_EVENTS_EXCHANGE,
+    Product: REVIEW_EVENTS_EXCHANGE,
+    // Phase 7+ Orders (default fallback nhưng list explicit cho dễ đọc)
+    Order: ORDERS_EVENTS_EXCHANGE,
+    Payment: ORDERS_EVENTS_EXCHANGE,
+    Shop: ORDERS_EVENTS_EXCHANGE,
+};
+
+function resolveExchange(aggregateType: string): string {
+    return AGGREGATE_EXCHANGE_MAP[aggregateType] ?? ORDERS_EVENTS_EXCHANGE;
+}
 
 interface OutboxRow {
     id: bigint;
@@ -143,10 +167,14 @@ export class OutboxPublisherService {
             const carrier: Record<string, string> = event.traceContext ?? {};
             const extractedCtx = propagation.extract(ROOT_CONTEXT, carrier);
 
+            // Resolve target exchange theo aggregateType. Mỗi domain (orders, reviews)
+            // có exchange riêng → cô lập binding + failure scope.
+            const exchange = resolveExchange(event.aggregateType);
+
             // Run publish trong extracted context để amqplib instrument bridge trace.
             return await context.with(extractedCtx, async () => {
                 return this.amqp.publish(
-                    SOURCE_EXCHANGE,
+                    exchange,
                     event.eventType, // routing key
                     event.payload,
                     {

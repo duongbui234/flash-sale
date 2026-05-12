@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useProductDetailQuery, VariantSelector } from '@/modules/product';
 import type { ProductSku } from '@/modules/product';
 import { useAddCartItemMutation } from '@/modules/cart';
+import { RatingSummary, ReviewList } from '@/modules/review';
 import { ROUTES } from '@/config/routes';
 import { formatPrice, getPriceRange } from '@/shared/lib/utils/formatters';
 
@@ -186,6 +187,28 @@ export default function ProductDetailPage() {
                             </div>
                         </div>
                     </div>
+                </div>
+
+                {/* Phase 5.5 — Khu vực đánh giá. Chỉ render summary khi BE có field rating
+                    (product cũ chưa aggregate có thể vẫn = undefined). ReviewList luôn render
+                    để vẫn có khung "Chưa có đánh giá nào" khi reviewCount = 0. */}
+                <div className="mt-6 space-y-4">
+                    {product.avgRating !== undefined && (
+                        <RatingSummary
+                            rating={{
+                                avgRating: product.avgRating != null ? Number(product.avgRating) : null,
+                                reviewCount: product.reviewCount ?? 0,
+                                starDistribution: product.starDistribution ?? {
+                                    '1': 0,
+                                    '2': 0,
+                                    '3': 0,
+                                    '4': 0,
+                                    '5': 0,
+                                },
+                            }}
+                        />
+                    )}
+                    <ReviewList productId={product.id} />
                 </div>
             </div>
         </div>
