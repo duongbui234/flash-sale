@@ -2,19 +2,29 @@ import { apiClient } from '@/shared/lib/api';
 import type { Product } from '../types/product.types';
 import type { CursorPaginatedData, ResponseDto } from '@flash-sale/shared-types';
 
-export const productService = {
-    getAll: (
-        params: { cursor?: string; limit?: number; categoryId?: string } = {},
-    ): Promise<ResponseDto<CursorPaginatedData<Product>>> => {
-        const query = new URLSearchParams();
-        if (params.cursor) query.set('cursor', params.cursor);
-        if (params.limit) query.set('limit', String(params.limit));
-        if (params.categoryId) query.set('categoryId', params.categoryId);
-        const qs = query.toString();
-        return apiClient.get(`/products${qs ? `?${qs}` : ''}`);
-    },
+// apiClient interceptor đã unwrap AxiosResponse → trả thẳng envelope ResponseDto<T>.
+// Helper bóc thêm 1 lớp .data để lấy raw payload — pattern copy từ review/order service.
+async function unwrap<T>(p: Promise<unknown>): Promise<T> {
+    const env = (await p) as ResponseDto<T>;
+    return env.data;
+}
 
-    getById: (id: string): Promise<ResponseDto<Product>> => apiClient.get(`/products/${id}`),
+export interface ListProductsParams {
+    cursor?: string;
+    limit?: number;
+    categoryId?: string;
+    shopId?: string;
+    isFlashSale?: boolean;
+    sort?: 'recent' | 'popular' | 'price_asc' | 'price_desc';
+    minPrice?: number;
+    maxPrice?: number;
+}
+
+export const productService = {
+    getAll: (params: ListProductsParams = {}): Promise<CursorPaginatedData<Product>> =>
+        unwrap(apiClient.get('/products', { params })),
+
+    getById: (id: string): Promise<Product> => unwrap(apiClient.get(`/products/${id}`)),
 
     create: (data: any) => apiClient.post('/products', data),
 };

@@ -6,6 +6,8 @@ import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
+import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
+import { FLASH_SALE_ROUTING_KEYS } from '@modules/product-view/constants/product-view-events';
 
 import { FlashSaleCampaignRepository } from '../campaign/flash-sale-campaign.repository';
 import { FlashSaleQueueService } from '../queue/flash-sale-queue.service';
@@ -40,6 +42,7 @@ export class FlashSaleProcessor extends WorkerHost {
         private readonly repo: FlashSaleCampaignRepository,
         private readonly queueService: FlashSaleQueueService,
         private readonly reconcileService: FlashSaleReconcileService,
+        private readonly outbox: OutboxWriterService,
         @InjectQueue(FLASH_SALE_QUEUE) private readonly flashSaleQueue: Queue,
     ) {
         super();
@@ -166,11 +169,32 @@ export class FlashSaleProcessor extends WorkerHost {
             return { skipped: true };
         }
 
-        // 1. DB status → ACTIVE.
-        await this.prisma.flashSaleCampaign.update({
-            where: { id: campaignId },
-            data: { status: FlashSaleCampaignStatus.ACTIVE },
+        // 1. DB status → ACTIVE + emit flash_sale.campaign.activated atomic.
+        // Phase 5.6 — affectedProductIds dùng cho product-view consumer rebuild
+        // các snapshot có SKU thuộc campaign này (flag isFlashSale + flashSalePrice).
+        const affectedProductIds = await this.prisma.$transaction(async (tx) => {
+            await tx.flashSaleCampaign.update({
+                where: { id: campaignId },
+                data: { status: FlashSaleCampaignStatus.ACTIVE },
+            });
+
+            // Lookup distinct productIds qua SKUs trong campaign.
+            const skus = await tx.productSku.findMany({
+                where: { id: { in: campaign.items.map((i) => i.skuId) } },
+                select: { productId: true },
+            });
+            const productIds = [...new Set(skus.map((s) => s.productId))];
+
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'FlashSaleCampaign',
+                aggregateId: campaignId,
+                eventType: FLASH_SALE_ROUTING_KEYS.CAMPAIGN_ACTIVATED,
+                payload: { campaignId, affectedProductIds: productIds },
+            });
+
+            return productIds;
         });
+        void affectedProductIds;
 
         // 2. Update meta status trong Redis.
         // TTL phải giữ — reconcile dựa vào TTL như safety net (xem plan §2.4.2).

@@ -5,6 +5,8 @@ import { Prisma, FlashSaleCampaignStatus } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
 import { AuditService } from '@core/audit/audit.service';
+import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
+import { FLASH_SALE_ROUTING_KEYS, INVENTORY_ROUTING_KEYS } from '@modules/product-view/constants/product-view-events';
 
 import { FlashSaleCampaignRepository } from './flash-sale-campaign.repository';
 import { CreateCampaignDto, UpdateCampaignDto } from '../dto/create-campaign.dto';
@@ -49,6 +51,7 @@ export class FlashSaleCampaignService {
         private readonly repo: FlashSaleCampaignRepository,
         private readonly redisService: RedisService,
         private readonly auditService: AuditService,
+        private readonly outbox: OutboxWriterService,
         @InjectQueue(FLASH_SALE_QUEUE) private readonly flashSaleQueue: Queue,
     ) {}
 
@@ -256,6 +259,14 @@ export class FlashSaleCampaignService {
                     },
                 });
 
+                // Phase 5.6 — inventory.changed cho product-view (isFlashSale flag flip).
+                await this.outbox.writeEvent(tx, {
+                    aggregateType: 'Inventory',
+                    aggregateId: input.skuId,
+                    eventType: INVENTORY_ROUTING_KEYS.CHANGED,
+                    payload: { skuId: input.skuId, productId: sku.productId },
+                });
+
                 try {
                     const item = await tx.flashSaleItem.create({
                         data: {
@@ -266,6 +277,18 @@ export class FlashSaleCampaignService {
                         },
                     });
                     created.push(item);
+
+                    // Phase 5.6 — flash_sale.item.added per item cho product-view.
+                    await this.outbox.writeEvent(tx, {
+                        aggregateType: 'FlashSaleItem',
+                        aggregateId: input.skuId,
+                        eventType: FLASH_SALE_ROUTING_KEYS.ITEM_ADDED,
+                        payload: {
+                            campaignId,
+                            skuId: input.skuId,
+                            productId: sku.productId,
+                        },
+                    });
                 } catch (err) {
                     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
                         throw new ConflictException({
@@ -319,6 +342,12 @@ export class FlashSaleCampaignService {
         }
 
         await this.prisma.$transaction(async (tx) => {
+            // Look up productId từ sku để emit event với context đầy đủ.
+            const sku = await tx.productSku.findUniqueOrThrow({
+                where: { id: item.skuId },
+                select: { productId: true },
+            });
+
             await tx.inventory.update({
                 where: { skuId: item.skuId },
                 data: {
@@ -326,7 +355,26 @@ export class FlashSaleCampaignService {
                     flashSaleReserved: { decrement: item.allocatedStock },
                 },
             });
+            // Phase 5.6 — inventory.changed cho product-view.
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'Inventory',
+                aggregateId: item.skuId,
+                eventType: INVENTORY_ROUTING_KEYS.CHANGED,
+                payload: { skuId: item.skuId, productId: sku.productId },
+            });
+
             await tx.flashSaleItem.delete({ where: { id: item.id } });
+            // Phase 5.6 — flash_sale.item.removed cho product-view.
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'FlashSaleItem',
+                aggregateId: item.skuId,
+                eventType: FLASH_SALE_ROUTING_KEYS.ITEM_REMOVED,
+                payload: {
+                    campaignId,
+                    skuId: item.skuId,
+                    productId: sku.productId,
+                },
+            });
         });
     }
 
@@ -441,6 +489,14 @@ export class FlashSaleCampaignService {
 
         // Reverse Inventory pre-allocation + xoá BullMQ jobs.
         await this.prisma.$transaction(async (tx) => {
+            // Look up productId map 1 lần để emit inventory.changed + item.removed.
+            const skuIds = campaign.items.map((i) => i.skuId);
+            const skus = await tx.productSku.findMany({
+                where: { id: { in: skuIds } },
+                select: { id: true, productId: true },
+            });
+            const productIdBySku = new Map(skus.map((s) => [s.id, s.productId]));
+
             for (const item of campaign.items) {
                 await tx.inventory.update({
                     where: { skuId: item.skuId },
@@ -449,6 +505,27 @@ export class FlashSaleCampaignService {
                         flashSaleReserved: { decrement: item.allocatedStock },
                     },
                 });
+                // Phase 5.6 — emit inventory.changed + flash_sale.item.removed cho
+                // product-view (cancel reverts pre-allocation → snapshot phải refresh).
+                const productId = productIdBySku.get(item.skuId);
+                if (productId) {
+                    await this.outbox.writeEvent(tx, {
+                        aggregateType: 'Inventory',
+                        aggregateId: item.skuId,
+                        eventType: INVENTORY_ROUTING_KEYS.CHANGED,
+                        payload: { skuId: item.skuId, productId },
+                    });
+                    await this.outbox.writeEvent(tx, {
+                        aggregateType: 'FlashSaleItem',
+                        aggregateId: item.skuId,
+                        eventType: FLASH_SALE_ROUTING_KEYS.ITEM_REMOVED,
+                        payload: {
+                            campaignId,
+                            skuId: item.skuId,
+                            productId,
+                        },
+                    });
+                }
             }
             await tx.flashSaleCampaign.update({
                 where: { id: campaignId },
