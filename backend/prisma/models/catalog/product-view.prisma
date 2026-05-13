@@ -26,9 +26,11 @@ model ProductView {
     @@index([status, deleted, createdAt(sort: Desc), id(sort: Desc)], map: "idx_pv_listing")
     @@index([categoryId, status, deleted, createdAt(sort: Desc)], map: "idx_pv_category")
     @@index([shopId, status, deleted, createdAt(sort: Desc)], map: "idx_pv_shop")
-    @@index([isFlashSale, status, deleted, createdAt(sort: Desc)], map: "idx_pv_flash")
-    @@index([avgRating(sort: Desc), reviewCount(sort: Desc)], map: "idx_pv_popular")
-    @@index([minPrice], map: "idx_pv_price")
+    // idx_pv_flash dùng partial index WHERE is_flash_sale = true — Prisma không support
+    // `where` clause cho @@index nên định nghĩa raw SQL trong migration. Boolean leading
+    // column cardinality cực thấp → partial index 95% nhỏ hơn full index.
+    @@index([status, deleted, avgRating(sort: Desc), reviewCount(sort: Desc)], map: "idx_pv_popular")
+    @@index([status, deleted, minPrice], map: "idx_pv_price")
     @@map("product_view")
     @@schema("catalog")
 }
