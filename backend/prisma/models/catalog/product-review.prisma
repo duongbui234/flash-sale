@@ -52,8 +52,8 @@ model ReviewVote {
     userId    String   @map("user_id") @db.Uuid
     createdAt DateTime @default(now()) @map("created_at")
 
+    // Composite unique đã cover leftmost-prefix queries by reviewId — không cần index riêng.
     @@unique([reviewId, userId], map: "uniq_review_vote")
-    @@index([reviewId])
     @@map("review_votes")
     @@schema("catalog")
 }
@@ -66,8 +66,8 @@ model ReviewReport {
     detail     String?  @db.Text
     createdAt  DateTime @default(now()) @map("created_at")
 
+    // Composite unique đã cover leftmost-prefix queries by reviewId — không cần index riêng.
     @@unique([reviewId, reporterId], map: "uniq_review_report")
-    @@index([reviewId])
     @@map("review_reports")
     @@schema("catalog")
 }
