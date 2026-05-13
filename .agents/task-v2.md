@@ -298,22 +298,32 @@
   - GET /products/:id/reviews (public)
   - PATCH /reviews/:id/reply (SELLER, own product only)
 
-### 5.6 **[NEW] CQRS Read Model** [DEFERRED → sau Phase 7, làm cùng 5.5]
+### 5.6 **[NEW] CQRS Read Model** [DONE]
 > WHY: Product listing query 5+ tables JOIN. Denormalized view = 1 table, 10-100x faster
 > ADR #7: CQRS materialized table for read optimization
-> **BLOCKER**: view cần `avgRating` + `reviewCount` từ 5.5 → build bây giờ thì 2 cột luôn = 0, phải rebuild toàn bộ khi 5.5 xong → phí công. Đợi 5.5 trước.
+> NOTE: Implementation đổi tên `ProductDetailView` → `ProductView` (tránh nhầm với Postgres MATERIALIZED VIEW). Lean v1 scope: 18 cột (bỏ description/thumbnailUrl/categoryPath/soldCount — defer Phase 11). Hybrid rebuild strategy: incremental cho rating/inventory hot path, full rebuild cho product/flash_sale low-freq.
 
-- [ ] **[Prisma] ProductDetailView model** (denormalized)
-  - id (=product.id), shopId, shopName, categoryId, categoryPath
-  - name, description, minPrice, maxPrice, totalStock, soldCount
-  - avgRating, reviewCount, thumbnailUrl, skuCount
-  - isFlashSale, flashSalePrice, flashSaleStock
-  - status, deleted, createdAt, updatedAt
-- [ ] **[NestJS] ProductDetailViewService**:
-  - rebuild(productId) -> query normalized tables, upsert denormalized view
-  - rebuildAll() -> batch rebuild (startup, migration)
-- [ ] **[NestJS] Event listeners**: product.updated, inventory.changed, review.created -> rebuild
-- [ ] **[NestJS] Product listing queries** -> query ProductDetailView instead of normalized tables
+- [x] **[Prisma] ProductView model** (denormalized, 18 cột, schema `catalog`)
+  - id (=product.id), shopId, shopName, categoryId
+  - name, status, deleted, minPrice, maxPrice, totalStock, skuCount
+  - avgRating, reviewCount
+  - isFlashSale (partial index), flashSalePrice, flashSaleStock
+  - createdAt, updatedAt, viewedAt
+- [x] **[NestJS] ProductViewService**:
+  - rebuild(productId) -> UPSERT idempotent (INSERT ON CONFLICT DO UPDATE)
+  - rebuildAll(batchSize) -> CLI backfill / drift repair
+  - applyRatingUpdate / applyStockUpdate -> incremental hot path
+  - markDeleted -> soft mark
+- [x] **[NestJS] Event producers + ProductViewConsumer**:
+  - 8 routing keys: `product.{created,updated,deleted}`, `inventory.changed`,
+    `flash_sale.item.{added,removed}`, `flash_sale.campaign.{activated,ended}`
+  - Reuse `rating.aggregated` từ Phase 5.5
+  - 3 new exchanges + DLQ binds (closes silent-drop gap)
+- [x] **[NestJS] Read path migration**:
+  - GET /products list + filter (categoryId/shopId/isFlashSale/min-maxPrice) + sort (recent/popular/price_asc/price_desc) → ProductView
+  - GET /products/:id detail → 2-step Promise.all(view, attributes+skus)
+- [x] **[Frontend]** Product type extend, ProductCard simplified, sort dropdown + flash sale toggle
+- [x] **[Cleanup]** Drop 2 redundant index, restructure 3 suboptimal index (partial idx_pv_flash)
 
 ### 5.7 **[NEW] Cursor Pagination** [PARTIALLY DONE]
 > WHY: Offset pagination O(n) cho deep pages. Cursor = O(1) consistent performance
