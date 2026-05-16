@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "postgres": {
+      "command": "uvx",
+      "args": [
+        "postgres-mcp",
+        "--access-mode=restricted"
+      ],
+      "env": {
+        "DATABASE_URI": "postgresql://claude_ro:password@localhost:5432/flashsale"
+      }
+    },
+    "redis-mcp-server": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--from", "redis-mcp-server@latest",
+        "redis-mcp-server",
+        "--url", "redis://claude_ro:password@localhost:6379/0"
+      ]
+    }
+  }
+}
