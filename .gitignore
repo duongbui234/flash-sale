@@ -127,3 +127,5 @@ backend/prisma/**/*.js.map
 
 # Superpowers brainstorm session artifacts (server pid, logs, generated HTML)
 .superpowers/
+.claude/skills/claude/mcp.json
+.claude/skills/claude/mcp.jsonc
