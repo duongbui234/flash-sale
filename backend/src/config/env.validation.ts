@@ -59,6 +59,11 @@ export const envValidationSchema = Joi.object({
     MOCK_PAYMENT_FAIL_RATE: Joi.number().min(0).max(1).default(0),
     MOCK_HASH_SECRET: Joi.string().min(10).default('mock-dev-secret-not-for-production'),
 
+    // Phase 11 — Elasticsearch (Search & Discovery)
+    ELASTICSEARCH_NODE: Joi.string().uri().default('http://localhost:9200'),
+    ELASTICSEARCH_REQUEST_TIMEOUT_MS: Joi.number().integer().min(500).default(3000),
+    ELASTICSEARCH_MAX_RETRIES: Joi.number().integer().min(0).default(2),
+
     // Phase 10 — Email
     EMAIL_TRANSPORT: Joi.string().valid('mailpit', 'sendgrid').default('mailpit'),
     MAIL_FROM: Joi.string().email({ tlds: false }).default('no-reply@flash-sale.local'),

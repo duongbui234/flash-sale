@@ -1,9 +1,21 @@
+import { Suspense } from "react";
 import Image from "next/image";
+import { PopularSearchesWidget, SearchBar } from "@/modules/search";
 
 export default function Home() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
       <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
+        {/* Phase 11 — homepage search entry point (public, không cần login). */}
+        <section className="mb-12 w-full">
+          <h2 className="mb-3 text-lg font-semibold text-gray-800 dark:text-zinc-50">
+            Tìm kiếm
+          </h2>
+          <Suspense fallback={null}>
+            <SearchBar />
+          </Suspense>
+          <PopularSearchesWidget />
+        </section>
         <Image
           className="dark:invert"
           src="/next.svg"

@@ -1,9 +1,11 @@
+import { Suspense } from 'react';
 import Link from 'next/link';
 import { Package } from 'lucide-react';
 import { ProtectedRoute } from '@/modules/auth';
 import { CartBadge } from '@/modules/cart';
 import { NotificationBell } from '@/modules/notifications/components/NotificationBell';
 import { NotificationSocketBridge } from '@/modules/notifications/components/NotificationSocketBridge';
+import { SearchBar } from '@/modules/search';
 import { ROUTES } from '@/config/routes';
 
 export default function ProtectedLayout({ children }: { children: React.ReactNode }) {
@@ -11,7 +13,15 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
         <ProtectedRoute>
             <NotificationSocketBridge />
             <header className="sticky top-0 z-40 bg-background border-b">
-                <div className="max-w-[1200px] mx-auto px-4 h-12 flex items-center justify-end gap-4">
+                <div className="max-w-[1200px] mx-auto px-4 h-14 flex items-center gap-4">
+                    {/* Phase 11 — global search bar; flex-1 wrapper để bar co dãn theo viewport. */}
+                    <div className="flex-1 min-w-0">
+                        {/* SearchBar dùng useRouter, chỉ chạy client — wrap Suspense để
+                            tránh CSR-bailout warning của Next khi prerender layout. */}
+                        <Suspense fallback={null}>
+                            <SearchBar />
+                        </Suspense>
+                    </div>
                     {/* Link "Đơn mua" đặt trước CartBadge để buyer truy cập nhanh từ mọi page protected. */}
                     <Link
                         href={ROUTES.ORDERS.LIST}

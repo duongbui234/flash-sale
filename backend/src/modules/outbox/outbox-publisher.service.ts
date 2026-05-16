@@ -10,6 +10,7 @@ import {
     INVENTORY_EVENTS_EXCHANGE,
     PRODUCT_EVENTS_EXCHANGE,
 } from '../product-view/constants/product-view-events';
+import { SEARCH_EXCHANGE } from '../search/constants/search-events';
 
 // ============================================================================
 // OutboxPublisher — background service publish PENDING events lên RabbitMQ.
@@ -53,6 +54,9 @@ const AGGREGATE_EXCHANGE_MAP: Record<string, string> = {
     Inventory: INVENTORY_EVENTS_EXCHANGE,
     FlashSaleItem: FLASH_SALE_EVENTS_EXCHANGE,
     FlashSaleCampaign: FLASH_SALE_EVENTS_EXCHANGE,
+    // Phase 11: Search sync — outbox emit từ ProductService dùng aggregateType
+    // 'SearchSync' để route vào search.events exchange (tách stream khỏi ProductWrite).
+    SearchSync: SEARCH_EXCHANGE,
 };
 
 function resolveExchange(aggregateType: string): string {

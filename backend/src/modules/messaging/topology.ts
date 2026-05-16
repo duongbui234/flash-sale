@@ -8,6 +8,7 @@ import {
     PRODUCT_EVENTS_EXCHANGE,
 } from 'src/modules/product-view/constants/product-view-events';
 import { REVIEW_DLX_EXCHANGE, REVIEW_EVENTS_EXCHANGE } from 'src/modules/review/constants/review-events';
+import { SEARCH_DLQ, SEARCH_DLX_EXCHANGE, SEARCH_EXCHANGE } from 'src/modules/search/constants/search-events';
 
 // ============================================================================
 // AMQP Topology — Phase 7 Order Processing Saga + Phase 5.5 Product Reviews.
@@ -105,6 +106,21 @@ export const RABBITMQ_EXCHANGES: RabbitMQExchangeConfig[] = [
         options: { durable: true },
         createExchangeIfNotExists: true,
     },
+    // Phase 11: Search sync pipeline. Cô lập exchange + DLX để search consumer
+    // failure không ảnh hưởng read-model ProductView (cùng nguồn event nhưng
+    // tách stream → tách monitoring + DLQ replay).
+    {
+        name: SEARCH_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+    {
+        name: SEARCH_DLX_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
 ];
 
 // ============================================================================
@@ -147,6 +163,15 @@ export const RABBITMQ_QUEUES: RabbitMQQueueConfig[] = [
     {
         name: 'flash_sale.events.dlq',
         exchange: FLASH_SALE_DLX_EXCHANGE,
+        routingKey: '#',
+        options: { durable: true },
+        createQueueIfNotExists: true,
+    },
+    // Phase 11: bind search DLQ vào DLX với wildcard `#` để mọi search.* event
+    // Nack được giữ lại cho DLQ replay (POST /admin/search/dlq/replay).
+    {
+        name: SEARCH_DLQ,
+        exchange: SEARCH_DLX_EXCHANGE,
         routingKey: '#',
         options: { durable: true },
         createQueueIfNotExists: true,
