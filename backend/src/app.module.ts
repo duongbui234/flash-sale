@@ -49,6 +49,8 @@ import { RefundModule } from '@modules/refund/refund.module';
 import { ReviewModule } from '@modules/review/review.module';
 import { FlashSaleModule } from '@modules/flash-sale/flash-sale.module';
 import { NotificationModule } from '@modules/notification/notification.module';
+import { ProductViewModule } from './modules/product-view/product-view.module';
+import { SearchModule } from './modules/search/search.module';
 
 @Module({
     imports: [
@@ -86,6 +88,8 @@ import { NotificationModule } from '@modules/notification/notification.module';
         ReviewModule,
         FlashSaleModule,
         NotificationModule,
+        ProductViewModule,
+        SearchModule,
         OutboxModule,
         MessagingModule,
         HealthModule,

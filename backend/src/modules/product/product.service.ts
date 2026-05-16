@@ -1,4 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from 'src/core/database/prisma.service';
+import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
+import { PRODUCT_ROUTING_KEYS } from '@modules/product-view/constants/product-view-events';
+import { SEARCH_ROUTING_KEYS } from '@modules/search/constants/search-events';
 import { ProductRepository } from './product.repository';
 import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
@@ -15,6 +19,8 @@ export class ProductService {
         private readonly productRepository: ProductRepository,
         private readonly shopRepository: ShopRepository,
         private readonly categoryService: CategoryService,
+        private readonly prisma: PrismaService,
+        private readonly outbox: OutboxWriterService,
     ) {}
 
     async create(data: CreateProductDto, user: { id: string; role: string }) {
@@ -52,7 +58,27 @@ export class ProductService {
             }
         }
 
-        return this.productRepository.create(data, shopId);
+        // Atomic: tạo product + emit product.created outbox event trong 1 tx.
+        // Phase 5.6 Slice 3a — Product-View consumer subscribe để rebuild snapshot.
+        return this.prisma.$transaction(async (tx) => {
+            const product = await this.productRepository.createInTx(tx, data, shopId);
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'ProductWrite',
+                aggregateId: product.id,
+                eventType: PRODUCT_ROUTING_KEYS.CREATED,
+                payload: { productId: product.id },
+            });
+            // Phase 11: emit search upsert event để SearchSyncConsumer index ES.
+            // 2 outbox row độc lập → 2 exchange tách biệt (product.events + search.events)
+            // → ProductView consumer và Search consumer không share queue, fail isolation.
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'SearchSync',
+                aggregateId: product.id,
+                eventType: SEARCH_ROUTING_KEYS.PRODUCT_UPSERTED,
+                payload: { productId: product.id },
+            });
+            return product;
+        });
     }
 
     async findAll(page: number, limit: number) {
@@ -102,12 +128,34 @@ export class ProductService {
         return product;
     }
 
+    // Phase 5.6 Slice 4: detail endpoint compose ProductView (root) + variants từ đây.
+    async findAttributesAndSkus(id: string) {
+        return this.productRepository.findAttributesAndSkus(id);
+    }
+
     async update(id: string, data: UpdateProductDto) {
         const product = await this.productRepository.findOne(id);
         if (!product) {
             throw new NotFoundException('Không tìm thấy sản phẩm');
         }
-        return this.productRepository.update(id, data);
+        // Atomic: UPDATE product + emit product.updated outbox event trong 1 tx.
+        return this.prisma.$transaction(async (tx) => {
+            const updated = await this.productRepository.updateInTx(tx, id, data);
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'ProductWrite',
+                aggregateId: id,
+                eventType: PRODUCT_ROUTING_KEYS.UPDATED,
+                payload: { productId: id },
+            });
+            // Phase 11: search upsert event (same routing key as create — handler idempotent).
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'SearchSync',
+                aggregateId: id,
+                eventType: SEARCH_ROUTING_KEYS.PRODUCT_UPSERTED,
+                payload: { productId: id },
+            });
+            return updated;
+        });
     }
 
     async softDelete(id: string) {
@@ -115,7 +163,24 @@ export class ProductService {
         if (!product) {
             throw new NotFoundException('Không tìm thấy sản phẩm');
         }
-        return this.productRepository.softDelete(id);
+        // Atomic: soft-delete SKUs + product + emit product.deleted outbox event trong 1 tx.
+        return this.prisma.$transaction(async (tx) => {
+            const deleted = await this.productRepository.softDeleteInTx(tx, id);
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'ProductWrite',
+                aggregateId: id,
+                eventType: PRODUCT_ROUTING_KEYS.DELETED,
+                payload: { productId: id },
+            });
+            // Phase 11: search delete event → consumer xóa doc khỏi ES.
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'SearchSync',
+                aggregateId: id,
+                eventType: SEARCH_ROUTING_KEYS.PRODUCT_DELETED,
+                payload: { productId: id },
+            });
+            return deleted;
+        });
     }
 
     async restore(id: string) {

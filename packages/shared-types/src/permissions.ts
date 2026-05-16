@@ -92,10 +92,21 @@ export const PERMISSION_DEFS = {
             description: 'Manage own notification preferences (per channel/type)',
         },
     },
+    PRODUCT_VIEW: {
+        REBUILD: { key: 'product-view:rebuild', description: 'Admin rebuild ProductView row' },
+    },
     // Phase 5.5 Slice 1 — Reviews CRUD (CREATE/READ_OWN/DELETE_OWN).
     // Slice 3 thêm REPORT (user-report) + MODERATE (admin queue + status transition).
     // Slice 4 thêm VOTE (toggle helpful). Slice 6 thêm UPDATE_OWN (edit window 24h, ≤3 lần).
     // Slice 7 thêm REPLY (seller reply, one-shot).
+    // Phase 11 — Search & Discovery admin actions (reindex, alias swap, etc).
+    // ADMIN gets it implicitly via ROLE_PERMISSIONS.ADMIN = '__ALL__'.
+    SEARCH: {
+        ADMIN: {
+            key: 'search:admin',
+            description: 'Admin search lifecycle: trigger reindex, alias swap, cleanup old indices',
+        },
+    },
     REVIEW: {
         CREATE: {
             key: 'review:create',

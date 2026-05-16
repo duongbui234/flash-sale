@@ -5,6 +5,12 @@ import { context, propagation, ROOT_CONTEXT } from '@opentelemetry/api';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { ORDERS_EVENTS_EXCHANGE } from '../messaging/topology';
 import { REVIEW_EVENTS_EXCHANGE } from '../review/constants/review-events';
+import {
+    FLASH_SALE_EVENTS_EXCHANGE,
+    INVENTORY_EVENTS_EXCHANGE,
+    PRODUCT_EVENTS_EXCHANGE,
+} from '../product-view/constants/product-view-events';
+import { SEARCH_EXCHANGE } from '../search/constants/search-events';
 
 // ============================================================================
 // OutboxPublisher — background service publish PENDING events lên RabbitMQ.
@@ -36,11 +42,21 @@ const BATCH_SIZE = 100;
 const AGGREGATE_EXCHANGE_MAP: Record<string, string> = {
     // Phase 5.5 Product Reviews
     ProductReview: REVIEW_EVENTS_EXCHANGE,
-    Product: REVIEW_EVENTS_EXCHANGE,
+    Product: REVIEW_EVENTS_EXCHANGE, // review → rating.aggregated → 'Product' aggregateType
     // Phase 7+ Orders (default fallback nhưng list explicit cho dễ đọc)
     Order: ORDERS_EVENTS_EXCHANGE,
     Payment: ORDERS_EVENTS_EXCHANGE,
     Shop: ORDERS_EVENTS_EXCHANGE,
+    // Phase 5.6 Product View — write-side events for read-model rebuild.
+    // 'ProductWrite' tách khỏi 'Product' (review domain) để 2 stream không chồng
+    // exchange. Inventory + FlashSale có exchange riêng theo domain.
+    ProductWrite: PRODUCT_EVENTS_EXCHANGE,
+    Inventory: INVENTORY_EVENTS_EXCHANGE,
+    FlashSaleItem: FLASH_SALE_EVENTS_EXCHANGE,
+    FlashSaleCampaign: FLASH_SALE_EVENTS_EXCHANGE,
+    // Phase 11: Search sync — outbox emit từ ProductService dùng aggregateType
+    // 'SearchSync' để route vào search.events exchange (tách stream khỏi ProductWrite).
+    SearchSync: SEARCH_EXCHANGE,
 };
 
 function resolveExchange(aggregateType: string): string {

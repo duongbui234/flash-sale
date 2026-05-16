@@ -181,6 +181,22 @@ export class ProductRepository {
         });
     }
 
+    // Phase 5.6 Slice 4: chỉ load attributes + skus cho detail endpoint;
+    // root fields (name/price/stock/rating) đến từ ProductView snapshot.
+    async findAttributesAndSkus(id: string) {
+        return this.prisma.product.findFirst({
+            where: { id, deleted: 0 },
+            select: {
+                id: true,
+                attributes: {
+                    orderBy: { position: 'asc' },
+                    include: { values: { orderBy: { position: 'asc' } } },
+                },
+                skus: { include: { inventory: true } },
+            },
+        });
+    }
+
     async update(id: string, data: UpdateProductDto) {
         return this.prisma.product.update({ where: { id }, data });
     }
@@ -198,6 +214,75 @@ export class ProductRepository {
                 data: { deleted: 1, deletedAt: new Date() },
             }),
         ]);
+    }
+
+    // ── *InTx variants — chạy trong tx của caller để compose với outbox write ──
+    // ProductService.create/update/softDelete wrap prisma.$transaction + emit
+    // outbox event → cần repository method accept tx thay vì tự open transaction.
+
+    async createInTx(tx: Prisma.TransactionClient, data: CreateProductDto, shopId: string) {
+        return tx.product.create({
+            data: {
+                shopId: shopId,
+                categoryId: data.categoryId,
+                name: data.name,
+                description: data.description,
+                attributes: {
+                    create: data.attributes.map((attr, idx) => ({
+                        name: attr.name,
+                        position: attr.position ?? idx,
+                        values: {
+                            create: attr.values.map((value, valIdx) => ({
+                                value,
+                                position: valIdx,
+                            })),
+                        },
+                    })),
+                },
+                skus: {
+                    create: data.skus.map((sku) => ({
+                        sku: sku.sku,
+                        price: sku.price,
+                        originalPrice: sku.originalPrice,
+                        attributes: sku.attributes,
+                        inventory: {
+                            create: {
+                                totalStock: sku.stock,
+                            },
+                        },
+                    })),
+                },
+            },
+            include: {
+                attributes: {
+                    include: {
+                        values: true,
+                    },
+                },
+                skus: {
+                    include: {
+                        inventory: true,
+                    },
+                },
+            },
+        });
+    }
+
+    async updateInTx(tx: Prisma.TransactionClient, id: string, data: UpdateProductDto) {
+        return tx.product.update({ where: { id }, data });
+    }
+
+    async softDeleteInTx(tx: Prisma.TransactionClient, id: string) {
+        // 1. Soft-delete tất cả SKUs của product
+        await tx.productSku.updateMany({
+            where: { productId: id },
+            data: { status: 0 },
+        });
+        // 2. Soft-delete product
+        return tx.product.update({
+            where: { id },
+            data: { deleted: 1, deletedAt: new Date() },
+        });
     }
 
     async restore(id: string) {

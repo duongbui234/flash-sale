@@ -1,0 +1,36 @@
+model ProductView {
+    id          String @id @db.Uuid                       // = Product.id (KHÔNG dbgenerated)
+    name        String
+    status      Int
+    deleted     Int    @default(0)
+    shopId      String @map("shop_id") @db.Uuid
+    shopName    String @map("shop_name")
+    categoryId  String? @map("category_id") @db.Uuid
+
+    minPrice    Decimal? @map("min_price") @db.Decimal(19, 4)
+    maxPrice    Decimal? @map("max_price") @db.Decimal(19, 4)
+    totalStock  Int      @default(0) @map("total_stock")
+    skuCount    Int      @default(0) @map("sku_count")
+
+    avgRating   Decimal? @map("avg_rating") @db.Decimal(3, 2)
+    reviewCount Int      @default(0) @map("review_count")
+
+    isFlashSale     Boolean  @default(false) @map("is_flash_sale")
+    flashSalePrice  Decimal? @map("flash_sale_price") @db.Decimal(19, 4)
+    flashSaleStock  Int?     @map("flash_sale_stock")
+
+    createdAt   DateTime @map("created_at")
+    updatedAt   DateTime @updatedAt @map("updated_at")
+    viewedAt    DateTime @default(now()) @map("viewed_at")
+
+    @@index([status, deleted, createdAt(sort: Desc), id(sort: Desc)], map: "idx_pv_listing")
+    @@index([categoryId, status, deleted, createdAt(sort: Desc)], map: "idx_pv_category")
+    @@index([shopId, status, deleted, createdAt(sort: Desc)], map: "idx_pv_shop")
+    // idx_pv_flash dùng partial index WHERE is_flash_sale = true — Prisma không support
+    // `where` clause cho @@index nên định nghĩa raw SQL trong migration. Boolean leading
+    // column cardinality cực thấp → partial index 95% nhỏ hơn full index.
+    @@index([status, deleted, avgRating(sort: Desc), reviewCount(sort: Desc)], map: "idx_pv_popular")
+    @@index([status, deleted, minPrice], map: "idx_pv_price")
+    @@map("product_view")
+    @@schema("catalog")
+}

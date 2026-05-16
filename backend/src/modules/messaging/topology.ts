@@ -1,5 +1,14 @@
 import type { RabbitMQExchangeConfig, RabbitMQQueueConfig } from '@golevelup/nestjs-rabbitmq';
+import {
+    FLASH_SALE_DLX_EXCHANGE,
+    FLASH_SALE_EVENTS_EXCHANGE,
+    INVENTORY_DLX_EXCHANGE,
+    INVENTORY_EVENTS_EXCHANGE,
+    PRODUCT_DLX_EXCHANGE,
+    PRODUCT_EVENTS_EXCHANGE,
+} from 'src/modules/product-view/constants/product-view-events';
 import { REVIEW_DLX_EXCHANGE, REVIEW_EVENTS_EXCHANGE } from 'src/modules/review/constants/review-events';
+import { SEARCH_DLQ, SEARCH_DLX_EXCHANGE, SEARCH_EXCHANGE } from 'src/modules/search/constants/search-events';
 
 // ============================================================================
 // AMQP Topology — Phase 7 Order Processing Saga + Phase 5.5 Product Reviews.
@@ -59,6 +68,59 @@ export const RABBITMQ_EXCHANGES: RabbitMQExchangeConfig[] = [
         options: { durable: true },
         createExchangeIfNotExists: true,
     },
+    // Phase 5.6: ProductView read-model — product/inventory/flash_sale event streams.
+    // Mỗi domain có cặp (events, dlx) riêng → cô lập failure giữa các consumer.
+    {
+        name: PRODUCT_EVENTS_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+    {
+        name: PRODUCT_DLX_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+    {
+        name: INVENTORY_EVENTS_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+    {
+        name: INVENTORY_DLX_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+    {
+        name: FLASH_SALE_EVENTS_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+    {
+        name: FLASH_SALE_DLX_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+    // Phase 11: Search sync pipeline. Cô lập exchange + DLX để search consumer
+    // failure không ảnh hưởng read-model ProductView (cùng nguồn event nhưng
+    // tách stream → tách monitoring + DLQ replay).
+    {
+        name: SEARCH_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+    {
+        name: SEARCH_DLX_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
 ];
 
 // ============================================================================
@@ -80,6 +142,37 @@ export const RABBITMQ_QUEUES: RabbitMQQueueConfig[] = [
         name: 'review.events.dlq',
         exchange: REVIEW_DLX_EXCHANGE,
         routingKey: '#', // topic wildcard — match mọi routing key route vào DLX
+        options: { durable: true },
+        createQueueIfNotExists: true,
+    },
+    // Phase 5.6 ProductView DLQ — bind `#` để không silent-drop bất kỳ failed event nào.
+    {
+        name: 'product.events.dlq',
+        exchange: PRODUCT_DLX_EXCHANGE,
+        routingKey: '#',
+        options: { durable: true },
+        createQueueIfNotExists: true,
+    },
+    {
+        name: 'inventory.events.dlq',
+        exchange: INVENTORY_DLX_EXCHANGE,
+        routingKey: '#',
+        options: { durable: true },
+        createQueueIfNotExists: true,
+    },
+    {
+        name: 'flash_sale.events.dlq',
+        exchange: FLASH_SALE_DLX_EXCHANGE,
+        routingKey: '#',
+        options: { durable: true },
+        createQueueIfNotExists: true,
+    },
+    // Phase 11: bind search DLQ vào DLX với wildcard `#` để mọi search.* event
+    // Nack được giữ lại cho DLQ replay (POST /admin/search/dlq/replay).
+    {
+        name: SEARCH_DLQ,
+        exchange: SEARCH_DLX_EXCHANGE,
+        routingKey: '#',
         options: { durable: true },
         createQueueIfNotExists: true,
     },
