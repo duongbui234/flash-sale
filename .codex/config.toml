@@ -1,0 +1,22 @@
+# Repo-local Codex MCP config template.
+#
+# Codex CLI reads MCP servers from ~/.codex/config.toml by default.
+# To enable these servers for your machine, copy/merge this block into
+# ~/.codex/config.toml, or run the equivalent `codex mcp add ...` commands.
+
+[mcp_servers.postgres]
+command = "uvx"
+args = ["postgres-mcp", "--access-mode=restricted"]
+
+[mcp_servers.postgres.env]
+DATABASE_URI = "postgresql://claude_ro:password@localhost:5432/flashsale"
+
+[mcp_servers.redis-mcp-server]
+command = "uvx"
+args = [
+    "--from",
+    "redis-mcp-server@latest",
+    "redis-mcp-server",
+    "--url",
+    "redis://claude_ro:password@localhost:6379/0",
+]
