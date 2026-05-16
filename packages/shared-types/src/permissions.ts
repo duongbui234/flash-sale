@@ -99,6 +99,14 @@ export const PERMISSION_DEFS = {
     // Slice 3 thêm REPORT (user-report) + MODERATE (admin queue + status transition).
     // Slice 4 thêm VOTE (toggle helpful). Slice 6 thêm UPDATE_OWN (edit window 24h, ≤3 lần).
     // Slice 7 thêm REPLY (seller reply, one-shot).
+    // Phase 11 — Search & Discovery admin actions (reindex, alias swap, etc).
+    // ADMIN gets it implicitly via ROLE_PERMISSIONS.ADMIN = '__ALL__'.
+    SEARCH: {
+        ADMIN: {
+            key: 'search:admin',
+            description: 'Admin search lifecycle: trigger reindex, alias swap, cleanup old indices',
+        },
+    },
     REVIEW: {
         CREATE: {
             key: 'review:create',

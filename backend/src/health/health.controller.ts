@@ -3,6 +3,7 @@ import { HealthCheck, HealthCheckService, HealthCheckResult, HealthIndicatorResu
 import { PrismaService } from '../core/database/prisma.service';
 import { RedisService } from '../core/cache/redis.service';
 import { Public } from '../common/decorators/public.decorator';
+import { ElasticsearchHealthIndicator } from '../modules/search/infrastructure/elasticsearch.health';
 
 @Controller('health')
 export class HealthController {
@@ -10,6 +11,7 @@ export class HealthController {
         private readonly health: HealthCheckService,
         private readonly prisma: PrismaService,
         private readonly redis: RedisService,
+        private readonly esIndicator: ElasticsearchHealthIndicator,
     ) {}
 
     @Get()
@@ -25,6 +27,7 @@ export class HealthController {
                 await this.redis.getClient().ping();
                 return { redis: { status: 'up' } };
             },
+            (): Promise<HealthIndicatorResult> => this.esIndicator.isHealthy('elasticsearch'),
         ]);
     }
 }

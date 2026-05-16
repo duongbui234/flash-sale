@@ -1,0 +1,29 @@
+// ============================================================================
+// Phase 11 Slice 7 — search_log analytics table.
+//
+// Partitioned BY RANGE (created_at) theo tháng. Prisma không generate được
+// `PARTITION BY` statement → migration.sql phải overwrite handcrafted (xem
+// migrations/<ts>_phase_11_search_log/migration.sql).
+//
+// Snake_case columns + @map để match raw SQL của SearchPopularService
+// (FROM search_log WHERE created_at > ... AND result_count > 0).
+//
+// Cron `SearchLogPartitionService` (slice 7.4) tạo partition tháng kế tiếp
+// + drop partition > 90 ngày. Initial partitions: 2026-05 và 2026-06.
+// ============================================================================
+
+model SearchLog {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String?  @map("user_id") @db.Uuid
+  sessionId        String?  @map("session_id") @db.VarChar(64)
+  query            String   @db.VarChar(200)
+  filtersHash      String?  @map("filters_hash") @db.VarChar(64)
+  resultCount      Int      @map("result_count")
+  clickedProductId String?  @map("clicked_product_id") @db.Uuid
+  source           String?  @db.VarChar(20)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  @@index([query, createdAt])
+  @@map("search_log")
+  @@schema("search")
+}

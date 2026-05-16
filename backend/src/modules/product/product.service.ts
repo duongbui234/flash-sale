@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { PrismaService } from 'src/core/database/prisma.service';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { PRODUCT_ROUTING_KEYS } from '@modules/product-view/constants/product-view-events';
+import { SEARCH_ROUTING_KEYS } from '@modules/search/constants/search-events';
 import { ProductRepository } from './product.repository';
 import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
@@ -65,6 +66,15 @@ export class ProductService {
                 aggregateType: 'ProductWrite',
                 aggregateId: product.id,
                 eventType: PRODUCT_ROUTING_KEYS.CREATED,
+                payload: { productId: product.id },
+            });
+            // Phase 11: emit search upsert event để SearchSyncConsumer index ES.
+            // 2 outbox row độc lập → 2 exchange tách biệt (product.events + search.events)
+            // → ProductView consumer và Search consumer không share queue, fail isolation.
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'SearchSync',
+                aggregateId: product.id,
+                eventType: SEARCH_ROUTING_KEYS.PRODUCT_UPSERTED,
                 payload: { productId: product.id },
             });
             return product;
@@ -137,6 +147,13 @@ export class ProductService {
                 eventType: PRODUCT_ROUTING_KEYS.UPDATED,
                 payload: { productId: id },
             });
+            // Phase 11: search upsert event (same routing key as create — handler idempotent).
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'SearchSync',
+                aggregateId: id,
+                eventType: SEARCH_ROUTING_KEYS.PRODUCT_UPSERTED,
+                payload: { productId: id },
+            });
             return updated;
         });
     }
@@ -153,6 +170,13 @@ export class ProductService {
                 aggregateType: 'ProductWrite',
                 aggregateId: id,
                 eventType: PRODUCT_ROUTING_KEYS.DELETED,
+                payload: { productId: id },
+            });
+            // Phase 11: search delete event → consumer xóa doc khỏi ES.
+            await this.outbox.writeEvent(tx, {
+                aggregateType: 'SearchSync',
+                aggregateId: id,
+                eventType: SEARCH_ROUTING_KEYS.PRODUCT_DELETED,
                 payload: { productId: id },
             });
             return deleted;
