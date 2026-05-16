@@ -1,0 +1,22 @@
+// Phase 5.7 — ProductImage: tách media khỏi Product để Phase 11.5 denormalize
+// thumbnailUrl vào ProductView.search. Chưa wire MinIO upload (defer Phase 5.7.5):
+// client gọi /upload/presigned trước, sau đó POST URL về endpoint này.
+//
+// Invariant 1 main / product enforce qua partial unique index trong migration
+// (Prisma KHÔNG hỗ trợ partial unique trong DSL — phải hand-edit migration.sql).
+model ProductImage {
+  id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  productId String   @map("product_id") @db.Uuid
+  url       String
+  alt       String?
+  position  Int      @default(0)
+  isMain    Boolean  @default(false) @map("is_main")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, position])
+  @@map("product_images")
+  @@schema("catalog")
+}

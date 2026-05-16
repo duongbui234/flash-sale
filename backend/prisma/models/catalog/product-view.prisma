@@ -19,6 +19,18 @@ model ProductView {
     flashSalePrice  Decimal? @map("flash_sale_price") @db.Decimal(19, 4)
     flashSaleStock  Int?     @map("flash_sale_stock")
 
+    // Phase 11.5 — denormalized fields cho search results (loại bỏ placeholders trong
+    // SearchSyncService/SearchFallbackService). Nullable vì Phase 5.6 sản phẩm deleted/
+    // chưa-rebuild có thể có data NULL — defer SET NOT NULL.
+    slug          String?  @unique
+    description   String?
+    thumbnailUrl  String?  @map("thumbnail_url")
+    soldCount     Int      @default(0) @map("sold_count")
+    skuAttributes Json?    @map("sku_attributes")
+    // categoryPath = ancestors UUIDs ORDER BY depth DESC (root → leaf không bao gồm).
+    // Empty array khi categoryId NULL.
+    categoryPath  String[] @default([]) @map("category_path") @db.Uuid
+
     createdAt   DateTime @map("created_at")
     updatedAt   DateTime @updatedAt @map("updated_at")
     viewedAt    DateTime @default(now()) @map("viewed_at")
@@ -31,6 +43,9 @@ model ProductView {
     // column cardinality cực thấp → partial index 95% nhỏ hơn full index.
     @@index([status, deleted, avgRating(sort: Desc), reviewCount(sort: Desc)], map: "idx_pv_popular")
     @@index([status, deleted, minPrice], map: "idx_pv_price")
+    // Phase 11.5 partial index cho sort "Bán chạy" — chỉ index visible products.
+    // Prisma DSL không support partial WHERE → định nghĩa raw SQL trong migration.
+    // GIN idx_pv_sku_attributes / idx_pv_category_path cũng raw SQL.
     @@map("product_view")
     @@schema("catalog")
 }

@@ -6,6 +6,8 @@ import {
     INVENTORY_EVENTS_EXCHANGE,
     PRODUCT_DLX_EXCHANGE,
     PRODUCT_EVENTS_EXCHANGE,
+    PRODUCT_VIEW_DLX_EXCHANGE,
+    PRODUCT_VIEW_EXCHANGE,
 } from 'src/modules/product-view/constants/product-view-events';
 import { REVIEW_DLX_EXCHANGE, REVIEW_EVENTS_EXCHANGE } from 'src/modules/review/constants/review-events';
 import { SEARCH_DLQ, SEARCH_DLX_EXCHANGE, SEARCH_EXCHANGE } from 'src/modules/search/constants/search-events';
@@ -121,6 +123,22 @@ export const RABBITMQ_EXCHANGES: RabbitMQExchangeConfig[] = [
         options: { durable: true },
         createExchangeIfNotExists: true,
     },
+    // Phase 11.5: ProductView read-model emit `product-view.updated` SAU rebuild
+    // commit thành công → fix race (Gap 2): SearchSyncConsumer subscribe stream
+    // này thay vì write-side `product.created` → guarantee view đã sẵn sàng
+    // trước khi consumer index ES.
+    {
+        name: PRODUCT_VIEW_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
+    {
+        name: PRODUCT_VIEW_DLX_EXCHANGE,
+        type: 'topic',
+        options: { durable: true },
+        createExchangeIfNotExists: true,
+    },
 ];
 
 // ============================================================================
@@ -172,6 +190,15 @@ export const RABBITMQ_QUEUES: RabbitMQQueueConfig[] = [
     {
         name: SEARCH_DLQ,
         exchange: SEARCH_DLX_EXCHANGE,
+        routingKey: '#',
+        options: { durable: true },
+        createQueueIfNotExists: true,
+    },
+    // Phase 11.5: ProductView DLQ — bind `#` để mọi product-view.* event Nack
+    // được giữ lại (tránh silent-drop). Replay via reindex (POST /admin/search/reindex).
+    {
+        name: 'product-view.events.dlq',
+        exchange: PRODUCT_VIEW_DLX_EXCHANGE,
         routingKey: '#',
         options: { durable: true },
         createQueueIfNotExists: true,

@@ -5,6 +5,7 @@ import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { BaseConsumer } from 'src/modules/messaging/consumers/base-consumer';
 import { ProcessedEventService } from 'src/modules/messaging/consumers/processed-event.service';
+import { OutboxWriterService } from 'src/modules/outbox/outbox-writer.service';
 import {
     REVIEW_DLX_EXCHANGE,
     REVIEW_EVENTS_EXCHANGE,
@@ -20,6 +21,7 @@ import {
     PRODUCT_DLX_EXCHANGE,
     PRODUCT_EVENTS_EXCHANGE,
     PRODUCT_ROUTING_KEYS,
+    PRODUCT_VIEW_ROUTING_KEYS,
 } from '../constants/product-view-events';
 import { ProductViewService } from '../product-view.service';
 
@@ -40,6 +42,11 @@ import { ProductViewService } from '../product-view.service';
 // Campaign handler (activated/ended) loop qua affectedProductIds + catch lỗi
 // từng product để 1 product fail không nuốt cả batch. Phần fail-record route
 // về DLX vẫn xảy ra nếu toàn bộ handler throw — ở đây swallow per-product.
+//
+// Phase 11.5 — Fix Gap 2 (race với SearchSyncConsumer): sau khi rebuild/markDeleted
+// commit thành công trong dispatch tx, emit outbox event `product-view.updated`
+// (Option A — atomic). SearchSyncConsumer subscribe stream này thay vì write-side
+// `product.created` → guarantee view đã sẵn sàng trước khi index ES.
 // ============================================================================
 
 interface ProductPayload {
@@ -73,8 +80,23 @@ export class ProductViewConsumer extends BaseConsumer {
         prisma: PrismaService,
         processedEvents: ProcessedEventService,
         private readonly svc: ProductViewService,
+        private readonly outbox: OutboxWriterService,
     ) {
         super(prisma, processedEvents);
+    }
+
+    /**
+     * Phase 11.5 — emit `product-view.updated` outbox event trong cùng tx dispatch
+     * (atomic với rebuild/markDeleted). SearchSyncConsumer subscribe stream này
+     * → happens-after view đã commit → fix race (Gap 2).
+     */
+    private async emitViewUpdated(tx: Prisma.TransactionClient, productId: string): Promise<void> {
+        await this.outbox.writeEvent(tx, {
+            aggregateType: 'ProductView',
+            aggregateId: productId,
+            eventType: PRODUCT_VIEW_ROUTING_KEYS.UPDATED,
+            payload: { productId },
+        });
     }
 
     @RabbitSubscribe({
@@ -84,8 +106,9 @@ export class ProductViewConsumer extends BaseConsumer {
         queueOptions: { deadLetterExchange: PRODUCT_DLX_EXCHANGE, durable: true },
     })
     async onProductCreated(payload: ProductPayload, raw: ConsumeMessage): Promise<Nack | undefined> {
-        return this.dispatch(payload, raw, async (p) => {
-            await this.svc.rebuild(p.productId);
+        return this.dispatch(payload, raw, async (p, tx) => {
+            await this.svc.rebuild(p.productId, tx);
+            await this.emitViewUpdated(tx, p.productId);
         });
     }
 
@@ -96,8 +119,9 @@ export class ProductViewConsumer extends BaseConsumer {
         queueOptions: { deadLetterExchange: PRODUCT_DLX_EXCHANGE, durable: true },
     })
     async onProductUpdated(payload: ProductPayload, raw: ConsumeMessage): Promise<Nack | undefined> {
-        return this.dispatch(payload, raw, async (p) => {
-            await this.svc.rebuild(p.productId);
+        return this.dispatch(payload, raw, async (p, tx) => {
+            await this.svc.rebuild(p.productId, tx);
+            await this.emitViewUpdated(tx, p.productId);
         });
     }
 
@@ -108,8 +132,11 @@ export class ProductViewConsumer extends BaseConsumer {
         queueOptions: { deadLetterExchange: PRODUCT_DLX_EXCHANGE, durable: true },
     })
     async onProductDeleted(payload: ProductPayload, raw: ConsumeMessage): Promise<Nack | undefined> {
-        return this.dispatch(payload, raw, async (p) => {
-            await this.svc.markDeleted(p.productId);
+        return this.dispatch(payload, raw, async (p, tx) => {
+            await this.svc.markDeleted(p.productId, tx);
+            // View vẫn emit `product-view.updated` (không cần routing key riêng cho delete)
+            // → SearchSync.upsertProduct detect view.deleted=1 → auto-delete khỏi ES.
+            await this.emitViewUpdated(tx, p.productId);
         });
     }
 
@@ -120,8 +147,9 @@ export class ProductViewConsumer extends BaseConsumer {
         queueOptions: { deadLetterExchange: INVENTORY_DLX_EXCHANGE, durable: true },
     })
     async onInventoryChanged(payload: InventoryPayload, raw: ConsumeMessage): Promise<Nack | undefined> {
-        return this.dispatch(payload, raw, async (p) => {
+        return this.dispatch(payload, raw, async (p, tx) => {
             await this.svc.applyStockUpdate(p.productId);
+            await this.emitViewUpdated(tx, p.productId);
         });
     }
 
@@ -132,9 +160,10 @@ export class ProductViewConsumer extends BaseConsumer {
         queueOptions: { deadLetterExchange: REVIEW_DLX_EXCHANGE, durable: true },
     })
     async onRatingAggregated(payload: RatingAggregatedPayload, raw: ConsumeMessage): Promise<Nack | undefined> {
-        return this.dispatch(payload, raw, async (p) => {
+        return this.dispatch(payload, raw, async (p, tx) => {
             const avg = p.avgRating !== null && p.avgRating !== undefined ? new Prisma.Decimal(p.avgRating) : null;
             await this.svc.applyRatingUpdate(p.productId, avg, p.reviewCount);
+            await this.emitViewUpdated(tx, p.productId);
         });
     }
 
@@ -145,8 +174,9 @@ export class ProductViewConsumer extends BaseConsumer {
         queueOptions: { deadLetterExchange: FLASH_SALE_DLX_EXCHANGE, durable: true },
     })
     async onFlashSaleItemAdded(payload: FlashSaleItemPayload, raw: ConsumeMessage): Promise<Nack | undefined> {
-        return this.dispatch(payload, raw, async (p) => {
-            await this.svc.rebuild(p.productId);
+        return this.dispatch(payload, raw, async (p, tx) => {
+            await this.svc.rebuild(p.productId, tx);
+            await this.emitViewUpdated(tx, p.productId);
         });
     }
 
@@ -157,8 +187,9 @@ export class ProductViewConsumer extends BaseConsumer {
         queueOptions: { deadLetterExchange: FLASH_SALE_DLX_EXCHANGE, durable: true },
     })
     async onFlashSaleItemRemoved(payload: FlashSaleItemPayload, raw: ConsumeMessage): Promise<Nack | undefined> {
-        return this.dispatch(payload, raw, async (p) => {
-            await this.svc.rebuild(p.productId);
+        return this.dispatch(payload, raw, async (p, tx) => {
+            await this.svc.rebuild(p.productId, tx);
+            await this.emitViewUpdated(tx, p.productId);
         });
     }
 
@@ -172,12 +203,13 @@ export class ProductViewConsumer extends BaseConsumer {
         payload: FlashSaleCampaignPayload,
         raw: ConsumeMessage,
     ): Promise<Nack | undefined> {
-        return this.dispatch(payload, raw, async (p) => {
+        return this.dispatch(payload, raw, async (p, tx) => {
             // Loop qua từng product — swallow lỗi per-product để 1 row hỏng
             // không nuốt cả batch (toàn bộ campaign coi như fail → DLX).
             for (const productId of p.affectedProductIds) {
                 try {
-                    await this.svc.rebuild(productId);
+                    await this.svc.rebuild(productId, tx);
+                    await this.emitViewUpdated(tx, productId);
                 } catch (e) {
                     this.log.warn(`rebuild ${productId} failed: ${String(e)}`);
                 }
@@ -192,10 +224,11 @@ export class ProductViewConsumer extends BaseConsumer {
         queueOptions: { deadLetterExchange: FLASH_SALE_DLX_EXCHANGE, durable: true },
     })
     async onFlashSaleCampaignEnded(payload: FlashSaleCampaignPayload, raw: ConsumeMessage): Promise<Nack | undefined> {
-        return this.dispatch(payload, raw, async (p) => {
+        return this.dispatch(payload, raw, async (p, tx) => {
             for (const productId of p.affectedProductIds) {
                 try {
-                    await this.svc.rebuild(productId);
+                    await this.svc.rebuild(productId, tx);
+                    await this.emitViewUpdated(tx, productId);
                 } catch (e) {
                     this.log.warn(`rebuild ${productId} failed: ${String(e)}`);
                 }

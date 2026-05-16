@@ -5,6 +5,12 @@ export const INVENTORY_DLX_EXCHANGE = 'inventory.events.dlx';
 export const FLASH_SALE_EVENTS_EXCHANGE = 'flash_sale.events';
 export const FLASH_SALE_DLX_EXCHANGE = 'flash_sale.events.dlx';
 
+// Phase 11.5 — ProductView read-model phát event SAU KHI rebuild() commit thành công.
+// Tách stream khỏi product.events (write-side) để SearchSyncConsumer subscribe
+// HAPPENS-AFTER view đã sẵn sàng → không còn race với ProductService.create.
+export const PRODUCT_VIEW_EXCHANGE = 'product-view.events';
+export const PRODUCT_VIEW_DLX_EXCHANGE = 'product-view.events.dlx';
+
 export const PRODUCT_ROUTING_KEYS = {
     CREATED: 'product.created',
     UPDATED: 'product.updated',

@@ -51,6 +51,7 @@ import { FlashSaleModule } from '@modules/flash-sale/flash-sale.module';
 import { NotificationModule } from '@modules/notification/notification.module';
 import { ProductViewModule } from './modules/product-view/product-view.module';
 import { SearchModule } from './modules/search/search.module';
+import { ProductImageModule } from './modules/product-image/product-image.module';
 
 @Module({
     imports: [
@@ -90,6 +91,7 @@ import { SearchModule } from './modules/search/search.module';
         NotificationModule,
         ProductViewModule,
         SearchModule,
+        ProductImageModule,
         OutboxModule,
         MessagingModule,
         HealthModule,

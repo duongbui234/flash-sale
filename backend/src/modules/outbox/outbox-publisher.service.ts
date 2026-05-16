@@ -9,6 +9,7 @@ import {
     FLASH_SALE_EVENTS_EXCHANGE,
     INVENTORY_EVENTS_EXCHANGE,
     PRODUCT_EVENTS_EXCHANGE,
+    PRODUCT_VIEW_EXCHANGE,
 } from '../product-view/constants/product-view-events';
 import { SEARCH_EXCHANGE } from '../search/constants/search-events';
 
@@ -54,9 +55,15 @@ const AGGREGATE_EXCHANGE_MAP: Record<string, string> = {
     Inventory: INVENTORY_EVENTS_EXCHANGE,
     FlashSaleItem: FLASH_SALE_EVENTS_EXCHANGE,
     FlashSaleCampaign: FLASH_SALE_EVENTS_EXCHANGE,
-    // Phase 11: Search sync — outbox emit từ ProductService dùng aggregateType
-    // 'SearchSync' để route vào search.events exchange (tách stream khỏi ProductWrite).
+    // Phase 11: Search sync — KEEP mapping (defer Phase 12+ có thể dùng cho manual
+    // reindex events). Sau Phase 11.5, ProductService KHÔNG còn emit aggregateType
+    // 'SearchSync' nữa — luồng giờ là Product mutation → ProductView rebuild →
+    // ProductView emits 'product-view.updated' → SearchSyncConsumer index ES.
     SearchSync: SEARCH_EXCHANGE,
+    // Phase 11.5: ProductView read-model emit `product-view.updated` SAU rebuild
+    // commit thành công. SearchSyncConsumer subscribe stream này để fix race
+    // (Gap 2) — guarantee view đã sẵn sàng trước khi index ES.
+    ProductView: PRODUCT_VIEW_EXCHANGE,
 };
 
 function resolveExchange(aggregateType: string): string {

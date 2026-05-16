@@ -3,6 +3,7 @@ model Product {
   shopId      String  @map("shop_id") @db.Uuid
   categoryId  String? @map("category_id") @db.Uuid
   name        String
+  slug        String  @unique // Phase 5.9: SEO-friendly URL — unaccent(name) + short(id)
   description String?
 
   status  Int @default(1) // 1: Đang bán, 0: Tạm ẩn
@@ -13,6 +14,9 @@ model Product {
   starDistribution Json      @default("{\"1\":0,\"2\":0,\"3\":0,\"4\":0,\"5\":0}") @map("star_distribution")
   ratingUpdatedAt  DateTime? @map("rating_updated_at")
 
+  // Phase 5.9: aggregate sold_count cho sort "Bán chạy" + facet ở Phase 11 search
+  soldCount Int @default(0) @map("sold_count")
+
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")
   deletedAt DateTime? @map("deleted_at")
@@ -22,6 +26,7 @@ model Product {
   attributes ProductAttribute[]
   skus       ProductSku[]
   reviews    ProductReview[]
+  images     ProductImage[]
 
   @@index([shopId])
   @@index([categoryId])
@@ -68,6 +73,10 @@ model ProductSku {
   currencyCode  String  @default("VND") @map("currency_code")
   attributes    Json // {"Màu sắc":"Đỏ","Size":"XL"}
   status        Int     @default(1) // 1: active, 0: inactive
+
+  // Phase 5.9: SKU-level sold_count — tăng khi order.completed (StockService.confirmSold).
+  // Product.soldCount = SUM(ProductSku.soldCount), maintained inside cùng tx của confirmSold.
+  soldCount Int @default(0) @map("sold_count")
 
   product        Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
   inventory      Inventory?

@@ -18,10 +18,9 @@ import { SearchResultDto, SearchResultItem } from '../dto/search-result.dto';
  *   - LIMIT cap 24 → tránh full-table scan khi tsquery quá loose.
  *   - degraded=true để FE hiển thị banner "Đang chế độ phục hồi".
  *
- * Column mapping (catalog.product_view dùng snake_case @@map):
- *   id, name, shop_id, min_price, max_price, avg_rating, review_count,
- *   is_flash_sale, status, deleted. `slug`/`thumbnailUrl`/`soldCount` không có
- *   → default '' / id / 0 cùng convention với SearchSyncService.
+ * Phase 11.5: select thêm slug/thumbnail_url/sold_count (đã denormalize vào
+ * ProductView ở Track C) → FE render đầy đủ ngay cả khi ES sập. Fallback id /
+ * '' / 0 chỉ áp dụng cho rows legacy chưa rebuild.
  */
 @Injectable()
 export class SearchFallbackService {
@@ -67,6 +66,9 @@ export class SearchFallbackService {
             id: string;
             shop_id: string;
             name: string;
+            slug: string | null;
+            thumbnail_url: string | null;
+            sold_count: number;
             min_price: Prisma.Decimal | null;
             max_price: Prisma.Decimal | null;
             avg_rating: Prisma.Decimal | null;
@@ -79,6 +81,9 @@ export class SearchFallbackService {
                 "id",
                 "shop_id",
                 "name",
+                "slug",
+                "thumbnail_url",
+                "sold_count",
                 "min_price",
                 "max_price",
                 "avg_rating",
@@ -94,14 +99,15 @@ export class SearchFallbackService {
             productId: r.id,
             shopId: r.shop_id,
             name: r.name,
-            // ProductView không có slug/thumbnailUrl → cùng default với SearchSyncService.
-            slug: r.id,
-            thumbnailUrl: '',
+            // Phase 11.5: slug/thumbnailUrl từ ProductView denormalized; fallback
+            // chỉ áp dụng rows legacy chưa rebuild.
+            slug: r.slug ?? r.id,
+            thumbnailUrl: r.thumbnail_url ?? '',
             minPrice: this.toNumber(r.min_price),
             maxPrice: this.toNumber(r.max_price),
             avgRating: this.toNumber(r.avg_rating),
             reviewCount: r.review_count,
-            soldCount: 0,
+            soldCount: r.sold_count,
             isFlashSale: r.is_flash_sale,
         }));
 

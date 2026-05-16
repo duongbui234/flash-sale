@@ -1,19 +1,28 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import type { GetMessage } from 'amqplib';
-import { SEARCH_DLQ, SEARCH_EXCHANGE, SEARCH_ROUTING_KEYS } from '../constants/search-events';
+import {
+    PRODUCT_VIEW_EXCHANGE,
+    PRODUCT_VIEW_ROUTING_KEYS,
+} from 'src/modules/product-view/constants/product-view-events';
 
 // ============================================================================
 // SearchDlqService — replay messages từ search DLQ về exchange chính.
 //
 // Workflow: ops kích hoạt POST /admin/search/dlq/replay khi cluster ES /
 // ProductView lag đã clear. Service basic.get từng message (no-ack), republish
-// vào SEARCH_EXCHANGE với routing key gốc rồi ack message DLQ. Nếu publish
+// vào PRODUCT_VIEW_EXCHANGE với routing key gốc rồi ack message DLQ. Nếu publish
 // fail → KHÔNG ack → message giữ nguyên trên DLQ cho retry sau.
+//
+// Phase 11.5: target DLQ đổi từ search.sync.product.dlq → product-view.events.dlq
+// (search-sync.consumer giờ subscribe product-view.events stream, không phải
+// search.events).
 //
 // Limit mặc định 100/replay để không hang event-loop khi DLQ phình lớn. Ops
 // có thể gọi liên tiếp.
 // ============================================================================
+
+const PRODUCT_VIEW_DLQ = 'product-view.events.dlq';
 
 @Injectable()
 export class SearchDlqService {
@@ -31,23 +40,16 @@ export class SearchDlqService {
 
         for (let i = 0; i < limit; i++) {
             // get() trả về GetMessage | false (false khi queue rỗng).
-            const msg: GetMessage | false = await channelWrapper.get(SEARCH_DLQ, { noAck: false });
+            const msg: GetMessage | false = await channelWrapper.get(PRODUCT_VIEW_DLQ, { noAck: false });
             if (!msg) break;
 
             try {
                 const content = JSON.parse(msg.content.toString('utf8')) as { productId?: string };
-                // Routing key gốc lưu trong fields.routingKey lúc message vào DLQ.
-                // Nếu null/missing → fallback theo eventType/routingKey trong header.
-                const headers = (msg.properties.headers ?? {}) as Record<string, unknown>;
-                const rawOriginal = headers['x-original-routing-key'];
-                const originalRoutingKey = typeof rawOriginal === 'string' ? rawOriginal : msg.fields.routingKey;
-                // Nếu routing key DLQ không match search.product.* (do binding `#`), fallback upserted.
-                const routingKey =
-                    originalRoutingKey === SEARCH_ROUTING_KEYS.PRODUCT_DELETED
-                        ? SEARCH_ROUTING_KEYS.PRODUCT_DELETED
-                        : SEARCH_ROUTING_KEYS.PRODUCT_UPSERTED;
+                // Phase 11.5: chỉ 1 routing key duy nhất (product-view.updated) — upsert/delete
+                // được SearchSyncService.upsertProduct tự handle dựa vào view.deleted.
+                const routingKey = PRODUCT_VIEW_ROUTING_KEYS.UPDATED;
 
-                await this.amqp.publish(SEARCH_EXCHANGE, routingKey, content, {
+                await this.amqp.publish(PRODUCT_VIEW_EXCHANGE, routingKey, content, {
                     messageId: (msg.properties.messageId as string | undefined) ?? undefined,
                     type: routingKey,
                     persistent: true,
@@ -74,7 +76,7 @@ export class SearchDlqService {
 
     async dlqSize(): Promise<number> {
         // checkQueue trả về { queue, messageCount, consumerCount }.
-        const info = await this.amqp.managedChannel.checkQueue(SEARCH_DLQ);
+        const info = await this.amqp.managedChannel.checkQueue(PRODUCT_VIEW_DLQ);
         return info.messageCount;
     }
 }

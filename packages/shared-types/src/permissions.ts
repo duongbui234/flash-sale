@@ -34,6 +34,15 @@ export const PERMISSION_DEFS = {
             description: 'Manage sub-resources: attributes, skus',
         },
     },
+    // Phase 5.7 — quản lý ảnh product (CRUD + set main). Gộp về 1 key MANAGE thay vì
+    // chia CREATE/UPDATE/DELETE vì ownership đã enforce ở service layer; permission
+    // chỉ cần phân biệt "có quyền sửa ảnh hay không" — SELLER có, USER thì không.
+    PRODUCT_IMAGE: {
+        MANAGE: {
+            key: 'product:image:manage',
+            description: 'Manage product images (add/set-main/delete)',
+        },
+    },
     ORDER: defineResource('order'),
     CART: defineResource('cart'),
     SHOP: defineResource('shop'),
@@ -176,6 +185,8 @@ export const ROLE_PERMISSIONS = {
         PERMISSIONS.PRODUCT.UPDATE,
         PERMISSIONS.PRODUCT.DELETE,
         PERMISSIONS.PRODUCT.MANAGE_SUB,
+        // Phase 5.7 — seller được phép quản lý ảnh product (ownership check ở service).
+        PERMISSIONS.PRODUCT_IMAGE.MANAGE,
         PERMISSIONS.SHOP.READ,
         PERMISSIONS.SHOP.UPDATE,
         PERMISSIONS.UPLOAD.CREATE,

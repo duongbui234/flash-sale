@@ -13,12 +13,14 @@ interface FindOneOptions {
 export class ProductRepository {
     constructor(private prisma: PrismaService) {}
 
-    async create(data: CreateProductDto, shopId: string) {
+    async create(data: CreateProductDto, shopId: string, slug: string) {
+        // Phase 5.9: slug bắt buộc (NOT NULL trong DB). Caller phải gen qua generateProductSlug + uuidv7.
         return this.prisma.product.create({
             data: {
                 shopId: shopId,
                 categoryId: data.categoryId,
                 name: data.name,
+                slug,
                 description: data.description,
                 attributes: {
                     create: data.attributes.map((attr, idx) => ({
@@ -220,12 +222,23 @@ export class ProductRepository {
     // ProductService.create/update/softDelete wrap prisma.$transaction + emit
     // outbox event → cần repository method accept tx thay vì tự open transaction.
 
-    async createInTx(tx: Prisma.TransactionClient, data: CreateProductDto, shopId: string) {
+    async createInTx(
+        tx: Prisma.TransactionClient,
+        data: CreateProductDto,
+        shopId: string,
+        productId: string,
+        slug: string,
+    ) {
+        // Phase 5.9: caller provide id + slug client-side để khớp deterministic.
+        // id từ uuidv7() (timestamp-ordered, không lệch monotonic so với dbgenerated).
+        // slug derived từ id tail → guarantee unique không cần thêm tiebreaker.
         return tx.product.create({
             data: {
+                id: productId,
                 shopId: shopId,
                 categoryId: data.categoryId,
                 name: data.name,
+                slug,
                 description: data.description,
                 attributes: {
                     create: data.attributes.map((attr, idx) => ({

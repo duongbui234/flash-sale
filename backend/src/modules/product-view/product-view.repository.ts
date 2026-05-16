@@ -69,6 +69,12 @@ export class ProductViewRepository {
         return this.prisma.productView.findUnique({ where: { id } });
     }
 
+    // Phase 11.5: ProductView.slug giờ là @unique → findUnique safe (Prisma client
+    // đã có `slug` trong WhereUniqueInput). Trả null nếu chưa từng rebuild.
+    findBySlug(slug: string) {
+        return this.prisma.productView.findUnique({ where: { slug } });
+    }
+
     findManyByIds(ids: string[]) {
         if (ids.length === 0) return Promise.resolve([]);
         return this.prisma.productView.findMany({ where: { id: { in: ids } } });

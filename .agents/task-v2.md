@@ -334,6 +334,42 @@
 - [x] **[Frontend] useProductsQuery** migrated to useInfiniteQuery + "Tải thêm" button
 - [ ] **[NestJS] Apply to**: GET /orders (-> Phase 7), GET /reviews (-> Phase 5.5), GET /notifications (-> Phase 10 [DONE])
 
+### 5.8 **[NEW] Product Image Module** [DONE — 2026-05-16]
+> WHY: Phase 11 search cần `thumbnailUrl` cho SearchResultCard. Trước đó project KHÔNG có model nào lưu ảnh product → search results phải fallback placeholder 📦.
+> SCOPE: BE-only (model + service + controller + seed). FE upload UI defer sang Phase 5.8.5.
+
+- [x] **[Prisma] ProductImage model**: id, productId, url, alt?, position, isMain, createdAt, updatedAt
+- [x] **[Migration]** CREATE TABLE catalog.product_images + FK CASCADE + index (product_id, position) + **partial unique** `ux_product_images_main (product_id) WHERE is_main = true` (đảm bảo 1 main image/product)
+- [x] **[NestJS] ProductImageService**: list / create / setMain (tx clear old main + set new) / delete + ownership check (Shop.ownerId === user.id, ADMIN bypass)
+- [x] **[NestJS] ProductImageController**: GET (public) / POST / PATCH /:imageId/main / DELETE (`product:image:manage` permission)
+- [x] **[Shared-types]** Permission `product:image:manage` cấp cho SELLER
+- [x] **[Seed]** 150,000 ProductImage rows từ Lorem Picsum (3 ảnh/product × 50k products, idempotent — skip product đã có ảnh)
+- [ ] **[Frontend 5.8.5]** Seller dashboard image upload UI + reorder + MinIO multipart endpoint — DEFERRED
+
+### 5.9 **[NEW] Product Slug + SoldCount Tracking** [DONE — 2026-05-16]
+> WHY: Phase 11 search results cần `slug` (SEO-friendly URL) + `soldCount` (sort "Bán chạy" + facet bucket). Trước đó URL dùng UUID thuần (`/products/019e03b9-...`) — không SEO, không readable; và không có signal "bán chạy" để rank.
+> SCOPE: BE-only (Prisma + migration + service hook). Read path đã consume cột mới ở Phase 11 search.
+
+- [x] **[Prisma] Product.slug** `String @unique` — SEO URL (vd `ao-thun-nam-dep-e98ceffd5423`)
+- [x] **[Prisma] Product.soldCount + ProductSku.soldCount** `Int @default(0)` — denorm aggregate cho sort + facet
+- [x] **[Migration]** 2-step approach: ADD COLUMN nullable → backfill SQL (50k product, 377k SKU, 400k order_items) → SET NOT NULL + unique index
+- [x] **[Migration]** Slug backfill: `regexp_replace(lower(catalog.immutable_unaccent(name)), '[^a-z0-9]+', '-', 'g')` + `'-' + substring(replace(id, '-', ''), 21, 12)` (12 hex random tail) → guarantee unique
+- [x] **[Migration]** SoldCount backfill: CTE-JOIN pattern (O(N+M)) thay vì correlated subquery (O(N*M)) — quan trọng với 377k × 400k = 150B ops không scale
+- [x] **[NestJS] ProductService.create**: gen `uuidv7()` + `generateProductSlug()` client-side, pass cả 2 vào `createInTx(tx, data, shopId, productId, slug)`
+- [x] **[NestJS] helper] `backend/src/modules/product/helpers/slug.helper.ts`**: `slug(name, { mode: 'rfc3986' }) + '-' + idTail` — khớp deterministic với SQL backfill
+- [x] **[NestJS] StockService.confirmSold**: sau khi appendLedger thành công, increment `ProductSku.soldCount` + `Product.soldCount` cùng tx; gate qua `ledgerInserted` để retry không double-count
+
+### 5.10 **[NEW] ProductView Denormalization Extension (Phase 11.5 Track C)** [DONE — 2026-05-16]
+> WHY: Phase 11 SearchSyncService + SearchFallbackService bị buộc fallback placeholder (`thumbnailUrl: ''`, `soldCount: 0`, `skuAttributes: []`, `categoryPath: [categoryId]`) vì ProductView chưa denormalize đủ fields. Sync emit indexing được nhưng search results thiếu signal → ranking sai, FE render thumbnail rỗng.
+> SCOPE: BE-only (Prisma model + migration + SELECT helper + service UPSERT). Track B sẽ wire vào search-document mapper ở slice riêng.
+
+- [x] **[Prisma] ProductView extend**: `slug? @unique`, `description?`, `thumbnailUrl?`, `soldCount @default(0)`, `skuAttributes? Json`, `categoryPath String[] @db.Uuid @default([])` — defer SET NOT NULL trên slug (Phase 5.6 deleted/inactive products có thể NULL).
+- [x] **[Migration]** ADD COLUMN IF NOT EXISTS cho 6 fields → backfill JOIN-CTE pattern (per Phase 5.9 lesson: O(N+M) thay vì correlated O(N*M)) cho slug/description/sold_count từ Product, thumbnail_url từ product_images main, sku_attributes qua `jsonb_each_text + jsonb_object_agg DISTINCT`, category_path qua `array_agg(ancestor_id ORDER BY depth DESC)` từ category_closures.
+- [x] **[Migration]** GIN indexes trên sku_attributes (JSONB facet filter) + category_path (UUID[] ancestor filter) + partial btree `(sold_count DESC) WHERE status=1 AND deleted=0` cho sort "Bán chạy".
+- [x] **[Helper] `buildProductViewSelectSQL`**: thêm 4 LATERAL aggregations (img / attrs / paths) + 3 plain SELECT cols (p.slug, p.description, p.sold_count). Single source of truth giữa rebuild và backfill — drift detected khi mismatch.
+- [x] **[Service] ProductViewService.rebuild**: INSERT columns + ON CONFLICT SET clauses bao gồm 6 fields mới (atomic UPSERT).
+- [x] **[Verify]** 50001 rows backfilled: 50001 slug/description/category_path, 49999 thumbnail_url (2 sản phẩm chưa có main image — expected), 50000 sku_attributes (1 smoke product không có active SKU — expected), 266 sold_count > 0 (matches Phase 5.9 COMPLETED orders count).
+
 ---
 
 ## Phase 6: Cart & Checkout [PARTIALLY DONE]
@@ -939,6 +975,36 @@
 - [ ] **[NestJS] Admin endpoint** `POST /admin/search/dlq/replay` (ADMIN)
 - [ ] **[NestJS] BackfillService**: stream Product table → bulk index 500/batch, 4 workers parallel
 
+> **Gap 2 (race condition) RESOLVED — Phase 11.5**: Trước đây ProductService emit
+> `search.product.upserted` trong cùng tx với product insert → SearchSyncConsumer
+> có thể fire TRƯỚC khi ProductViewConsumer kịp rebuild view → upsertProduct thấy
+> view null → fallback delete no-op → ES thiếu doc. **Fix**: SearchSyncConsumer
+> giờ subscribe `product-view.updated` event do ProductViewConsumer phát trong
+> CÙNG tx với rebuild() (atomic). Happens-after semantic guaranteed. ProductService
+> chỉ emit `product.created/updated/deleted` (write-side). DLQ chuyển sang
+> `product-view.events.dlq`. E2E lag ~2-3s end-to-end. Files: `topology.ts`,
+> `outbox-publisher.service.ts` (AGGREGATE_EXCHANGE_MAP), `product-view.consumer.ts`,
+> `product-view.service.ts` (rebuild/markDeleted accept tx), `search-sync.consumer.ts`,
+> `search-dlq.service.ts`, `product.service.ts` (remove SearchSync outbox emits).
+
+> **Gap 1 (placeholder defaults) RESOLVED — Phase 11.5 Track E+F**: `thumbnailUrl`,
+> `slug`, `soldCount`, `skuAttributes`, `categoryPath`, `description` đã được Track C
+> denormalize vào ProductView (Phase 5.10) → Track E wire `toSearchDocument()` map
+> trực tiếp từ view, **bỏ** placeholder defaults (`thumbnailUrl: ''`, `slug: view.id`,
+> `soldCount: 0`, `skuAttributes: []`) và **bỏ** separate `prisma.product.findUnique`
+> fetch description (cũ N+1 trong `bulkUpsert`). `flattenSkuAttributes()` chuyển
+> JSON `{"Size":["S","M"]}` → array `[{key,value}]` cho ES nested mapping. Full
+> reindex 50001 docs / 7s, 0 errors. Track F: FE `SearchResultCard`/`SearchAutocomplete`
+> giờ render real picsum thumbnail + slug-based link; `next.config.ts` whitelist
+> `picsum.photos` + `fastly.picsum.photos`. BE `GET /products/:idOrSlug` accept cả
+> UUID + slug (regex detect, dispatch `productViewRepo.findById` vs `findBySlug`)
+> để search results link `/products/luxurious-rubber-pants-a7e987927914` resolve
+> đúng product detail. Files: `search-document.ts`, `search-sync.service.ts`
+> (drop PrismaService dep), `search-fallback.service.ts` (SELECT thêm slug/
+> thumbnail_url/sold_count), `product.controller.ts` (`:idOrSlug` + `isUuid`
+> helper), `product-view.repository.ts` (`findBySlug`), `next.config.ts`,
+> `SearchResultCard.tsx`, `SearchAutocomplete.tsx`.
+
 ### 11.4 Search API
 - [ ] **[NestJS] SearchService.search(dto)**:
   - `function_score` query: BM25 base × log1p(soldCount) × (avgRating/5) × (1.3 if isFlashSale)
@@ -1098,6 +1164,21 @@
   - RabbitMQ connectivity
   - Elasticsearch connectivity
   - Disk space / memory usage
+
+### 13.6 **[NEW] Rate Limiting** [Phase 11 Gap 3 — DEFERRED to here]
+> WHY: Phase 11 search endpoints (`/search`, `/search/suggest`, `/search/popular`) hiện KHÔNG có rate limit → bot abuse có thể overload ES cluster. Phase 11 đã defer + để TODO comment trong `SearchController`.
+
+- [ ] **[NestJS]** Install `@nestjs/throttler` + config named throttlers trong `app.module.ts`:
+  - `default`: 100 req/min/IP
+  - `search`: 60 req/min anon, 120 req/min auth
+  - `suggest`: 300 req/min (autocomplete fires often)
+  - `popular`: 30 req/min (heavy cache, low priority)
+- [ ] **[NestJS] @Throttle decorators** trên SearchController endpoints + remove TODO comments
+- [ ] **[NestJS] IP identification**: trust proxy `X-Forwarded-For` (nginx/CDN aware). Verify `app.set('trust proxy', true)` đã có (Phase 1 bootstrap)
+- [ ] **[NestJS] Custom tracker**: identify by `req.user?.id ?? req.ip` (auth users get higher limit)
+- [ ] **[NestJS] Throttle Redis store**: dùng `@nest-lab/throttler-storage-redis` để distributed (multi-instance) — không lose state khi container restart
+- [ ] **[Test]** Burst test: `for i in {1..70}; do curl /search?q=test$i; done` → expect ~60 OK + ~10 × 429
+- [ ] **[Other endpoints]** Apply rate limit cho login (5/min), checkout (10/min), payment webhook (no limit — provider-controlled)
 
 ---
 

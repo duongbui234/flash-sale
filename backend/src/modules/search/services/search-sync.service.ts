@@ -1,10 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Client } from '@elastic/elasticsearch';
-import { PrismaService } from 'src/core/database/prisma.service';
 import { ProductViewRepository } from '@modules/product-view/product-view.repository';
 import { ELASTICSEARCH_CLIENT } from '../infrastructure/elasticsearch-client.provider';
 import { SEARCH_INDEX_ALIAS } from '../constants/search-events';
-import { ProductExtrasForIndex, ProductViewForIndex, toSearchDocument } from '../domain/search-document';
+import { ProductViewForIndex, toSearchDocument } from '../domain/search-document';
 
 // ============================================================================
 // SearchSyncService — ES write logic (upsert + delete + bulk).
@@ -12,8 +11,9 @@ import { ProductExtrasForIndex, ProductViewForIndex, toSearchDocument } from '..
 // Caller responsibility: consumer hoặc backfill gọi service này. Service KHÔNG
 // trực tiếp subscribe AMQP — tách concern giúp test/replay dễ hơn.
 //
-// `description` không có trong ProductView → fetch lazy từ bảng products bằng
-// 1 query con. Backfill `bulkUpsert` batch-fetch description để giảm round-trip.
+// Phase 11.5: description/slug/thumbnailUrl/soldCount/skuAttributes/categoryPath
+// đã denormalize vào ProductView → bỏ extra Product.findUnique fetch (đỡ 1
+// round-trip per upsert + đỡ N+1 ở bulkUpsert). Toàn bộ data lấy thẳng từ view.
 // ============================================================================
 
 @Injectable()
@@ -23,7 +23,6 @@ export class SearchSyncService {
     constructor(
         @Inject(ELASTICSEARCH_CLIENT) private readonly es: Client,
         private readonly viewRepo: ProductViewRepository,
-        private readonly prisma: PrismaService,
     ) {}
 
     /**
@@ -38,13 +37,7 @@ export class SearchSyncService {
             return;
         }
 
-        const product = await this.prisma.product.findUnique({
-            where: { id: productId },
-            select: { description: true },
-        });
-        const doc = toSearchDocument(view, {
-            description: product?.description ?? null,
-        });
+        const doc = toSearchDocument(view);
 
         await this.es.index({
             index: SEARCH_INDEX_ALIAS,
@@ -72,25 +65,15 @@ export class SearchSyncService {
     }
 
     /**
-     * Bulk upsert cho backfill. Batch-fetch description từ products để giảm
-     * N+1. Trả về số doc indexed thành công + số error.
+     * Bulk upsert cho backfill. Phase 11.5: bỏ batch-fetch Product.description
+     * — ProductView đã có sẵn description denormalized. 1 ES round-trip duy nhất.
      */
     async bulkUpsert(views: ProductViewForIndex[]): Promise<{ indexed: number; errors: number }> {
         if (views.length === 0) return { indexed: 0, errors: 0 };
 
-        const productIds = views.map((v) => v.id);
-        const products = await this.prisma.product.findMany({
-            where: { id: { in: productIds } },
-            select: { id: true, description: true },
-        });
-        const descByProductId = new Map<string, string | null>(products.map((p) => [p.id, p.description]));
-
         const operations: unknown[] = [];
         for (const v of views) {
-            const extras: ProductExtrasForIndex = {
-                description: descByProductId.get(v.id) ?? null,
-            };
-            const doc = toSearchDocument(v, extras);
+            const doc = toSearchDocument(v);
             operations.push({ index: { _index: SEARCH_INDEX_ALIAS, _id: v.id } });
             operations.push(doc);
         }

@@ -26,6 +26,13 @@ import { RequirePermissions } from '@modules/authz/decorators/check-policies.dec
 import { OwnershipGuard } from '@modules/authz/guards/ownership.guard';
 import { CheckOwnership } from '@modules/authz/decorators/check-ownership.decorator';
 
+// RFC 4122 UUID (bao gồm v4 + v7 hex case-insensitive). Slug Phase 5.9 luôn append
+// 12-hex tail → KHÔNG khớp pattern dưới (slug có dash giữa words, không phải vị trí UUID).
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUuid(value: string): boolean {
+    return UUID_REGEX.test(value);
+}
+
 @ApiTags('Product')
 @Controller('products')
 export class ProductController {
@@ -75,21 +82,29 @@ export class ProductController {
         return this.productService.searchSkus(q, parsedLimit);
     }
 
-    @Get(':id')
-    @ApiOperation({ summary: 'Lấy thông tin sản phẩm' })
+    @Get(':idOrSlug')
+    @ApiOperation({ summary: 'Lấy thông tin sản phẩm (theo UUID hoặc slug)' })
     @ResponseMessage('Lấy thông tin sản phẩm thành công')
     @ApiResponse({ status: 200, description: 'Lấy thông tin sản phẩm thành công' })
     @ApiResponse({ status: 404, description: 'Không tìm thấy sản phẩm' })
-    async findOne(@Param('id') id: string) {
+    async findOne(@Param('idOrSlug') idOrSlug: string) {
         // Phase 5.6 Slice 4: root fields đến từ ProductView snapshot,
         // attributes/skus query trực tiếp Product (write-side) vì FE cần đầy đủ variants.
-        const [view, variants] = await Promise.all([
-            this.productViewRepo.findById(id),
-            this.productService.findAttributesAndSkus(id),
-        ]);
+        //
+        // Phase 11.5: route param chấp nhận UUID hoặc slug. Search results dùng
+        // slug nay là "ao-thun-nam-dep-e98ceffd5423" → cần resolve sang real id
+        // trước khi join attributes/skus. UUID detect bằng regex chính tắc — slug
+        // luôn chứa dash + id tail, nhưng nó cũng có thể trông gần giống UUID nếu
+        // name rỗng → ưu tiên UUID parse first.
+        const view = isUuid(idOrSlug)
+            ? await this.productViewRepo.findById(idOrSlug)
+            : await this.productViewRepo.findBySlug(idOrSlug);
+
         if (!view || view.deleted === 1 || view.status !== 1) {
             throw new NotFoundException('Không tìm thấy sản phẩm');
         }
+        // findAttributesAndSkus key vào productId (UUID) — view.id luôn UUID.
+        const variants = await this.productService.findAttributesAndSkus(view.id);
         return {
             ...view,
             attributes: variants?.attributes ?? [],
