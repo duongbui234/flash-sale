@@ -6,6 +6,7 @@ import { PaymentService } from '@modules/payment/payment.service';
 import { OrderStatus, PaymentStatus, Prisma, RefundRequestStatus } from 'src/generated/prisma/client';
 import { CreateRefundRequestDto } from './dto/create-refund-request.dto';
 import { RefundRequestFilterDto } from './dto/refund-request-filter.dto';
+import { REFUND_ROUTING_KEYS } from './constants/refund-events';
 import { toAdminRefundRequestDto, toRefundRequestDto, type RefundRequestWithAdminDetail } from './refund.mapper';
 
 const REFUND_WINDOW_DAYS = 7;
@@ -169,7 +170,7 @@ export class RefundService {
             await this.outboxWriter.writeEvent(tx, {
                 aggregateType: 'RefundRequest',
                 aggregateId: id,
-                eventType: 'refund.approved',
+                eventType: REFUND_ROUTING_KEYS.APPROVED,
                 payload: {
                     refundRequestId: id,
                     orderId: req.orderId,
@@ -208,7 +209,7 @@ export class RefundService {
             await this.outboxWriter.writeEvent(tx, {
                 aggregateType: 'RefundRequest',
                 aggregateId: id,
-                eventType: 'refund.rejected',
+                eventType: REFUND_ROUTING_KEYS.REJECTED,
                 payload: { refundRequestId: id, orderId: req.orderId, buyerId: req.userId, reason: adminNote },
             });
             return req;

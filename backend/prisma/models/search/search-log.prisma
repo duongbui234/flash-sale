@@ -13,7 +13,7 @@
 // ============================================================================
 
 model SearchLog {
-  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  id               String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId           String?  @map("user_id") @db.Uuid
   sessionId        String?  @map("session_id") @db.VarChar(64)
   query            String   @db.VarChar(200)
@@ -23,6 +23,7 @@ model SearchLog {
   source           String?  @db.VarChar(20)
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamp(6)
 
+  @@id([id, createdAt], map: "search_log_pkey")
   @@index([query, createdAt])
   @@map("search_log")
   @@schema("search")

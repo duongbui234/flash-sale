@@ -11,33 +11,21 @@ import { EmailDispatcher } from '../dispatchers/email.dispatcher';
 import { SocketDispatcher } from '../dispatchers/socket.dispatcher';
 import { NotificationTemplateService } from '../services/notification-template.service';
 import { NotificationPreferenceService } from '../services/notification-preference.service';
-import { EVENT_NOTIFICATION_MAP, NotificationSpec } from '../mappings/event-notification.map';
+import {
+    EVENT_NOTIFICATION_MAP,
+    NOTIFICATION_ROUTING_KEYS,
+    NotificationSpec,
+    REVIEW_NOTIFICATION_ROUTING_KEYS,
+} from '../mappings/event-notification.map';
 import type { EventPayload } from '../mappings/event-notification.map';
 
 const QUEUE_NAME = 'notifications.dispatch.q';
 const REVIEW_QUEUE_NAME = 'notifications.dispatch.review.q';
 
-const ROUTING_KEYS = [
-    'order.placed',
-    'order.paid',
-    'order.shipped',
-    'order.delivered',
-    'order.cancelled',
-    'payment.failed',
-    'refund.requested',
-    'refund.approved',
-    'seller.application.approved',
-    'seller.application.rejected',
-    'flash_sale.checkout_ready',
-    'flash_sale.reminder',
-];
-
 // Phase 5.5 Slice 7 — review.events exchange dùng routing key tách biệt với orders.
 // Subscribe trên queue riêng `notifications.dispatch.review.q` để giữ exchange/DLX
 // cô lập theo domain (Outbox publisher đã route `aggregateType=ProductReview` về
 // REVIEW_EVENTS_EXCHANGE — xem AGGREGATE_EXCHANGE_MAP).
-const REVIEW_ROUTING_KEYS = ['review.created', 'review.replied', 'review.flagged'];
-
 @Injectable()
 export class NotificationDispatchConsumer extends BaseConsumer {
     protected readonly consumerName = 'notification-dispatch';
@@ -56,7 +44,7 @@ export class NotificationDispatchConsumer extends BaseConsumer {
 
     @RabbitSubscribe({
         exchange: ORDERS_EVENTS_EXCHANGE,
-        routingKey: ROUTING_KEYS,
+        routingKey: NOTIFICATION_ROUTING_KEYS,
         queue: QUEUE_NAME,
         queueOptions: { durable: true, deadLetterExchange: ORDERS_DLX_EXCHANGE },
     })
@@ -77,7 +65,7 @@ export class NotificationDispatchConsumer extends BaseConsumer {
      */
     @RabbitSubscribe({
         exchange: REVIEW_EVENTS_EXCHANGE,
-        routingKey: REVIEW_ROUTING_KEYS,
+        routingKey: REVIEW_NOTIFICATION_ROUTING_KEYS,
         queue: REVIEW_QUEUE_NAME,
         queueOptions: { durable: true, deadLetterExchange: REVIEW_DLX_EXCHANGE },
     })

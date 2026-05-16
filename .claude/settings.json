@@ -59,9 +59,7 @@
     "superpowers@claude-plugins-official": true,
     "frontend-design@claude-plugins-official": true,
     "code-review@claude-plugins-official": true,
-    "claude-mem@thedotmack": true,
-    "superpowers@superpowers-marketplace": true,
-    "andrej-karpathy-skills@karpathy-skills": true,
-    "context7@claude-plugins-official": true
+    "context7@claude-plugins-official": true,
+    "agentmemory@agentmemory": true
   }
 }

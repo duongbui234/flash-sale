@@ -1,4 +1,10 @@
 import { NotificationChannel, NotificationType } from 'src/generated/prisma/client';
+import { FLASH_SALE_NOTIFICATION_ROUTING_KEYS } from 'src/modules/flash-sale/constants/flash-sale-events';
+import { ORDER_ROUTING_KEYS } from 'src/modules/messaging/topology';
+import { PAYMENT_ROUTING_KEYS } from 'src/modules/payment/constants/payment-events';
+import { REFUND_ROUTING_KEYS } from 'src/modules/refund/constants/refund-events';
+import { REVIEW_ROUTING_KEYS } from 'src/modules/review/constants/review-events';
+import { SELLER_APPLICATION_ROUTING_KEYS } from 'src/modules/seller-application/constants/seller-application-events';
 
 /**
  * Payload event domain — loose shape (publisher-defined, không strongly-typed cross-module).
@@ -28,8 +34,29 @@ const arr = (p: EventPayload, k: string): string[] => {
 
 const any = (p: EventPayload, k: string): unknown => p[k];
 
+export const NOTIFICATION_ROUTING_KEYS = [
+    ORDER_ROUTING_KEYS.PLACED,
+    ORDER_ROUTING_KEYS.PAID,
+    ORDER_ROUTING_KEYS.SHIPPED,
+    ORDER_ROUTING_KEYS.DELIVERED,
+    ORDER_ROUTING_KEYS.CANCELLED,
+    PAYMENT_ROUTING_KEYS.FAILED,
+    REFUND_ROUTING_KEYS.REQUESTED,
+    REFUND_ROUTING_KEYS.APPROVED,
+    SELLER_APPLICATION_ROUTING_KEYS.APPROVED,
+    SELLER_APPLICATION_ROUTING_KEYS.REJECTED,
+    FLASH_SALE_NOTIFICATION_ROUTING_KEYS.CHECKOUT_READY,
+    FLASH_SALE_NOTIFICATION_ROUTING_KEYS.REMINDER,
+];
+
+export const REVIEW_NOTIFICATION_ROUTING_KEYS = [
+    REVIEW_ROUTING_KEYS.CREATED,
+    REVIEW_ROUTING_KEYS.REPLIED,
+    REVIEW_ROUTING_KEYS.FLAGGED,
+];
+
 export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
-    'order.placed': [
+    [ORDER_ROUTING_KEYS.PLACED]: [
         {
             type: 'ORDER_PLACED',
             channels: ['IN_APP', 'SOCKET', 'EMAIL'],
@@ -61,7 +88,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             metadata: (p) => ({ orderId: str(p, 'orderId'), link: `/seller/orders/${str(p, 'orderId') ?? ''}` }),
         },
     ],
-    'order.paid': [
+    [ORDER_ROUTING_KEYS.PAID]: [
         {
             type: 'ORDER_PAID',
             channels: ['IN_APP', 'SOCKET', 'EMAIL'],
@@ -71,7 +98,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             metadata: (p) => ({ orderId: str(p, 'orderId'), link: `/orders/${str(p, 'orderId') ?? ''}` }),
         },
     ],
-    'order.shipped': [
+    [ORDER_ROUTING_KEYS.SHIPPED]: [
         {
             type: 'ORDER_SHIPPED',
             channels: ['IN_APP', 'SOCKET', 'EMAIL'],
@@ -86,7 +113,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             metadata: (p) => ({ orderId: str(p, 'orderId'), link: `/orders/${str(p, 'orderId') ?? ''}` }),
         },
     ],
-    'order.delivered': [
+    [ORDER_ROUTING_KEYS.DELIVERED]: [
         {
             type: 'ORDER_DELIVERED',
             channels: ['IN_APP', 'SOCKET'],
@@ -96,7 +123,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             metadata: (p) => ({ orderId: str(p, 'orderId'), link: `/orders/${str(p, 'orderId') ?? ''}` }),
         },
     ],
-    'order.cancelled': [
+    [ORDER_ROUTING_KEYS.CANCELLED]: [
         {
             type: 'ORDER_CANCELLED',
             channels: ['IN_APP', 'SOCKET', 'EMAIL'],
@@ -106,7 +133,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             metadata: (p) => ({ orderId: str(p, 'orderId'), link: `/orders/${str(p, 'orderId') ?? ''}` }),
         },
     ],
-    'payment.failed': [
+    [PAYMENT_ROUTING_KEYS.FAILED]: [
         {
             type: 'PAYMENT_FAILED',
             channels: ['IN_APP', 'SOCKET', 'EMAIL'],
@@ -116,7 +143,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             metadata: (p) => ({ orderId: str(p, 'orderId'), link: `/orders/${str(p, 'orderId') ?? ''}` }),
         },
     ],
-    'refund.requested': [
+    [REFUND_ROUTING_KEYS.REQUESTED]: [
         {
             type: 'REFUND_REQUESTED',
             channels: ['IN_APP', 'SOCKET', 'EMAIL'],
@@ -129,7 +156,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             }),
         },
     ],
-    'refund.approved': [
+    [REFUND_ROUTING_KEYS.APPROVED]: [
         {
             type: 'REFUND_APPROVED',
             channels: ['IN_APP', 'SOCKET', 'EMAIL'],
@@ -142,7 +169,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             }),
         },
     ],
-    'seller.application.approved': [
+    [SELLER_APPLICATION_ROUTING_KEYS.APPROVED]: [
         {
             type: 'SELLER_APPLICATION_APPROVED',
             channels: ['IN_APP', 'SOCKET', 'EMAIL'],
@@ -152,7 +179,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             metadata: (p) => ({ applicationId: str(p, 'applicationId'), link: `/seller/dashboard` }),
         },
     ],
-    'seller.application.rejected': [
+    [SELLER_APPLICATION_ROUTING_KEYS.REJECTED]: [
         {
             type: 'SELLER_APPLICATION_REJECTED',
             channels: ['IN_APP', 'SOCKET', 'EMAIL'],
@@ -162,7 +189,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             metadata: (p) => ({ applicationId: str(p, 'applicationId'), link: `/seller/apply` }),
         },
     ],
-    'flash_sale.reminder': [
+    [FLASH_SALE_NOTIFICATION_ROUTING_KEYS.REMINDER]: [
         {
             type: 'FLASH_SALE_REMINDER',
             channels: ['IN_APP', 'SOCKET'],
@@ -172,7 +199,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             metadata: (p) => ({ campaignId: str(p, 'campaignId'), link: `/flash-sale/${str(p, 'campaignId') ?? ''}` }),
         },
     ],
-    'flash_sale.checkout_ready': [
+    [FLASH_SALE_NOTIFICATION_ROUTING_KEYS.CHECKOUT_READY]: [
         {
             type: 'FLASH_SALE_CHECKOUT_READY',
             channels: ['SOCKET'],
@@ -198,7 +225,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
     //     trước khi emitCreated, HOẶC NotificationDispatchConsumer query DB từ shopId.
     //   - `review.flagged` không có cơ chế broadcast theo role: hiện trả `[]` luôn →
     //     consumer skip. Admin queue UI vẫn refresh được qua GET /admin/reviews (poll).
-    'review.created': [
+    [REVIEW_ROUTING_KEYS.CREATED]: [
         {
             type: 'REVIEW_CREATED_SELLER',
             channels: ['IN_APP', 'SOCKET'],
@@ -218,7 +245,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             }),
         },
     ],
-    'review.replied': [
+    [REVIEW_ROUTING_KEYS.REPLIED]: [
         {
             type: 'REVIEW_REPLIED_BUYER',
             channels: ['IN_APP', 'SOCKET'],
@@ -236,7 +263,7 @@ export const EVENT_NOTIFICATION_MAP: Record<string, NotificationSpec[]> = {
             }),
         },
     ],
-    'review.flagged': [
+    [REVIEW_ROUTING_KEYS.FLAGGED]: [
         {
             type: 'REVIEW_FLAGGED_ADMIN',
             channels: ['IN_APP'],
