@@ -1,6 +1,7 @@
 import { faker } from '@faker-js/faker/locale/vi';
 import { v7 as uuidv7 } from 'uuid';
 import { createPrisma, config, batchCreate, pickRandom } from './shared.js';
+import { generateProductSlug } from '../../src/modules/product/helpers/slug.helper.js';
 
 const prisma = createPrisma();
 
@@ -36,11 +37,15 @@ async function seedProducts(): Promise<void> {
             Array.from({ length: size }, () => {
                 const shop = pickRandom(shops);
                 const category = leafCategories.length > 0 ? pickRandom(leafCategories) : null;
+                const id = uuidv7();
+                const name = faker.commerce.productName();
+
                 return {
-                    id: uuidv7(),
+                    id,
                     shopId: shop.id,
                     categoryId: category?.id ?? null,
-                    name: faker.commerce.productName(),
+                    name,
+                    slug: generateProductSlug(name, id),
                     description: faker.commerce.productDescription(),
                 };
             }),
