@@ -82,7 +82,6 @@ model ProductSku {
   inventory      Inventory?
   flashSaleItems FlashSaleItem[]
 
-  @@index([productId])
   @@index([productId, status])
   @@map("product_skus")
   @@schema("catalog")
