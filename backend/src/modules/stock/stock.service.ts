@@ -108,6 +108,9 @@ export class StockService {
      * Confirm sold — order completed: chuyển reserved → sold.
      * total_stock - qty, reserved_stock - qty, sold_count + qty.
      * Idempotent qua ledger key.
+     *
+     * Phase 5.9: cũng tăng sold_count trên ProductSku + Product (denorm aggregate)
+     * — bọc trong block `if (ledgerInserted)` để retry không double-count.
      */
     async confirmSold(tx: Prisma.TransactionClient, params: StockOperationParams): Promise<StockOperationResult> {
         const { skuId, qty, orderId, actorId, reason } = params;
@@ -145,6 +148,24 @@ export class StockService {
             actorId,
             reason: reason ?? null,
         });
+
+        // Phase 5.9: incremental sold_count cho sort "Bán chạy" + facet ở Phase 11.
+        // Gate qua `ledgerInserted` để skip retry — appendLedger ON CONFLICT DO NOTHING
+        // trả false khi ledger key đã tồn tại (cùng orderId+skuId+COMMIT). Same-tx UPDATE
+        // ledger + soldCount → atomic; consumer retry sẽ thấy ledger duplicate và skip cả 2.
+        if (ledgerInserted) {
+            // 1 round-trip UPDATE: tăng ProductSku.sold_count + bóc productId ngay từ RETURNING
+            // để pass sang aggregate Product.sold_count, tránh extra SELECT.
+            const skuRow = await tx.productSku.update({
+                where: { id: skuId },
+                data: { soldCount: { increment: qty } },
+                select: { productId: true },
+            });
+            await tx.product.update({
+                where: { id: skuRow.productId },
+                data: { soldCount: { increment: qty } },
+            });
+        }
 
         return { balanceAfter, ledgerInserted };
     }

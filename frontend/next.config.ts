@@ -9,6 +9,16 @@ const nextConfig: NextConfig = {
     turbopack: {
         root: path.join(__dirname, '..'),
     },
+    // Phase 11.5 — ProductImage seed dùng Lorem Picsum CDN. Whitelist domain để
+    // <Image> hoạt động (search components hiện dùng <img> để tránh blocker; có
+    // thể migrate dần). fastly.picsum.photos là CDN downstream sau khi picsum
+    // redirect — cần riêng host.
+    images: {
+        remotePatterns: [
+            { protocol: 'https', hostname: 'picsum.photos' },
+            { protocol: 'https', hostname: 'fastly.picsum.photos' },
+        ],
+    },
 };
 
 export default nextConfig;

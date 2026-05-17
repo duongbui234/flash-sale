@@ -9,15 +9,24 @@ export class ProductViewService {
 
     constructor(private readonly prisma: PrismaService) {}
 
-    /** Idempotent UPSERT 1 row. INSERT … ON CONFLICT (id) DO UPDATE. */
-    async rebuild(productId: string): Promise<void> {
+    /** Idempotent UPSERT 1 row. INSERT … ON CONFLICT (id) DO UPDATE.
+     *  Phase 11.5: thêm slug, description, thumbnail_url, sold_count,
+     *  sku_attributes, category_path vào INSERT + ON CONFLICT SET.
+     *
+     *  `tx` optional — nếu được truyền (vd từ ProductViewConsumer.dispatch tx),
+     *  chạy inside tx của caller để atomic với outbox emit `product-view.updated`.
+     *  Nếu null → fallback global prisma (legacy call site: rebuildAll). */
+    async rebuild(productId: string, tx?: Prisma.TransactionClient): Promise<void> {
         const selectSQL = buildProductViewSelectSQL(true);
-        await this.prisma.$executeRawUnsafe(
+        const executor = tx ?? this.prisma;
+        await executor.$executeRawUnsafe(
             `INSERT INTO catalog.product_view (
                 id, name, status, deleted, shop_id, shop_name, category_id,
                 min_price, max_price, total_stock, sku_count,
                 avg_rating, review_count,
                 is_flash_sale, flash_sale_price, flash_sale_stock,
+                slug, description, sold_count,
+                thumbnail_url, sku_attributes, category_path,
                 created_at, updated_at, viewed_at
              )
              ${selectSQL}
@@ -37,6 +46,12 @@ export class ProductViewService {
                 is_flash_sale    = EXCLUDED.is_flash_sale,
                 flash_sale_price = EXCLUDED.flash_sale_price,
                 flash_sale_stock = EXCLUDED.flash_sale_stock,
+                slug             = EXCLUDED.slug,
+                description      = EXCLUDED.description,
+                sold_count       = EXCLUDED.sold_count,
+                thumbnail_url    = EXCLUDED.thumbnail_url,
+                sku_attributes   = EXCLUDED.sku_attributes,
+                category_path    = EXCLUDED.category_path,
                 updated_at       = EXCLUDED.updated_at,
                 viewed_at        = NOW();`,
             productId,
@@ -118,8 +133,9 @@ export class ProductViewService {
             });
     }
 
-    async markDeleted(productId: string): Promise<void> {
-        await this.prisma.productView
+    async markDeleted(productId: string, tx?: Prisma.TransactionClient): Promise<void> {
+        const executor = tx ?? this.prisma;
+        await executor.productView
             .update({
                 where: { id: productId },
                 data: { deleted: 1, viewedAt: new Date() },

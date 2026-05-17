@@ -10,10 +10,15 @@ interface Props {
  * từ BE — render via dangerouslySetInnerHTML; BE chỉ emit literal `<mark>` quanh
  * query terms (no scripts), an toàn.
  *
- * ProductView gap workaround:
- *   - thumbnailUrl='' → render placeholder box (📦) thay vì <img src="">
- *   - slug có thể là UUID → /products/{slug} vẫn match được vì route [id] catch cả UUID
+ * Phase 11.5: thumbnailUrl / slug / soldCount giờ là dữ liệu thật từ ProductView
+ * denormalized (không còn placeholder). Fallback vẫn giữ cho safety:
+ *   - thumbnailUrl='' → placeholder 📦 (legacy rows chưa rebuild ProductImage)
+ *   - slug fallback UUID (BE đã accept cả /products/{uuid} và /products/{slug})
  *   - soldCount=0 → ẩn dòng "Đã bán"
+ *
+ * Dùng <img> thay <Image>: search list có thể lên tới 24 items mỗi page, Next/
+ * Image preload + LCP optimization overhead không xứng đáng cho aspect-square
+ * 200px. picsum.photos đã whitelist trong next.config nếu cần migrate sau.
  */
 export function SearchResultCard({ item }: Props) {
     const nameHTML = item.nameHighlight ?? item.name;

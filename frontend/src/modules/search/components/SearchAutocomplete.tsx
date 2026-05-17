@@ -14,8 +14,8 @@ interface Props {
  * Hybrid autocomplete: products (top 5) + query suggestions (top 5).
  * Keyboard: ArrowUp/Down chọn item, Enter activate, Escape đóng.
  *
- * ProductView gap workaround: thumbnailUrl có thể là '' → fallback icon.
- * slug có thể là UUID → vẫn navigate được vì /products/[id] match cả UUID.
+ * Phase 11.5: thumbnailUrl / slug giờ data thật từ ProductView denormalized.
+ * Fallback giữ cho legacy rows chưa rebuild + BE GET /products/:id accept cả slug.
  */
 export function SearchAutocomplete({
     query,
@@ -82,7 +82,8 @@ export function SearchAutocomplete({
                                 hoverIndex === i ? 'bg-orange-50' : ''
                             }`}
                         >
-                            {/* ProductView chưa có thumbnailUrl thực → placeholder. */}
+                            {/* Phase 11.5 — thumbnailUrl real từ ProductView; fallback 📦
+                                cho rows legacy chưa rebuild. */}
                             {p.thumbnailUrl ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img

@@ -19,6 +19,7 @@ const steps = [
     { label: '🗂  Categories',        script: 'prisma/seeds/seed-categories.ts' },
     { label: '📦 Products',          script: 'prisma/seeds/seed-products.ts' },
     { label: '🏷️  SKUs + Inventories', script: 'prisma/seeds/seed-skus.ts' },
+    { label: '🖼  Product Images',    script: 'prisma/seeds/seed-product-images.ts' },
     { label: '🎯 Campaigns + 🎟️ Coupons', script: 'prisma/seeds/seed-campaigns.ts' },
     { label: '🛒 Carts + 🛍️ CartItems',    script: 'prisma/seeds/seed-carts.ts' },
     { label: '📝 Orders + 📄 OrderItems',  script: 'prisma/seeds/seed-orders.ts' },
