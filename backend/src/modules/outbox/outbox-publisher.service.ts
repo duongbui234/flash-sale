@@ -3,7 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import { context, propagation, ROOT_CONTEXT } from '@opentelemetry/api';
 import { PrismaService } from 'src/core/database/prisma.service';
-import { ORDERS_EVENTS_EXCHANGE } from '../messaging/topology';
+import { ORDERS_EVENTS_EXCHANGE } from '../order/constants/order-events';
 import { REVIEW_EVENTS_EXCHANGE } from '../review/constants/review-events';
 import {
     FLASH_SALE_EVENTS_EXCHANGE,

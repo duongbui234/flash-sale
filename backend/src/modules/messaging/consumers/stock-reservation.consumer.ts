@@ -5,7 +5,7 @@ import { PrismaService } from 'src/core/database/prisma.service';
 import { StockService } from 'src/modules/stock/stock.service';
 import { BaseConsumer } from './base-consumer';
 import { ProcessedEventService } from './processed-event.service';
-import { ORDER_ROUTING_KEYS, ORDERS_DLX_EXCHANGE, ORDERS_EVENTS_EXCHANGE } from '../topology';
+import { ORDER_ROUTING_KEYS, ORDERS_DLX_EXCHANGE, ORDERS_EVENTS_EXCHANGE } from '../../order/constants/order-events';
 
 // ============================================================================
 // Payload schema cho event "order.cancelled" — bắt buộc match với OrderService

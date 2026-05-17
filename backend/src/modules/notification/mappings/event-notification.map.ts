@@ -1,6 +1,6 @@
 import { NotificationChannel, NotificationType } from 'src/generated/prisma/client';
 import { FLASH_SALE_NOTIFICATION_ROUTING_KEYS } from 'src/modules/flash-sale/constants/flash-sale-events';
-import { ORDER_ROUTING_KEYS } from 'src/modules/messaging/topology';
+import { ORDER_ROUTING_KEYS } from 'src/modules/order/constants/order-events';
 import { PAYMENT_ROUTING_KEYS } from 'src/modules/payment/constants/payment-events';
 import { REFUND_ROUTING_KEYS } from 'src/modules/refund/constants/refund-events';
 import { REVIEW_ROUTING_KEYS } from 'src/modules/review/constants/review-events';

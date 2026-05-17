@@ -4,7 +4,7 @@ import type { ConsumeMessage } from 'amqplib';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { ProcessedEventService } from 'src/modules/messaging/consumers/processed-event.service';
 import { BaseConsumer } from 'src/modules/messaging/consumers/base-consumer';
-import { ORDERS_DLX_EXCHANGE, ORDERS_EVENTS_EXCHANGE } from 'src/modules/messaging/topology';
+import { ORDERS_DLX_EXCHANGE, ORDERS_EVENTS_EXCHANGE } from 'src/modules/order/constants/order-events';
 import { REVIEW_DLX_EXCHANGE, REVIEW_EVENTS_EXCHANGE } from 'src/modules/review/constants/review-events';
 import { InAppDispatcher } from '../dispatchers/in-app.dispatcher';
 import { EmailDispatcher } from '../dispatchers/email.dispatcher';

@@ -1,4 +1,5 @@
 import type { RabbitMQExchangeConfig, RabbitMQQueueConfig } from '@golevelup/nestjs-rabbitmq';
+import { ORDERS_DLX_EXCHANGE, ORDERS_EVENTS_EXCHANGE } from 'src/modules/order/constants/order-events';
 import {
     FLASH_SALE_DLX_EXCHANGE,
     FLASH_SALE_EVENTS_EXCHANGE,
@@ -15,30 +16,11 @@ import { SEARCH_DLQ, SEARCH_DLX_EXCHANGE, SEARCH_EXCHANGE } from 'src/modules/se
 // ============================================================================
 // AMQP Topology — Phase 7 Order Processing Saga + Phase 5.5 Product Reviews.
 //
-// Single source of truth cho exchange names + routing keys. Mọi producer
-// (OutboxPublisher) và consumer tham chiếu hằng số ở file này, không hard-code
-// string magic.
+// File này chỉ giữ AMQP infrastructure wiring (exchange + DLQ declarations).
+// Event vocabulary (exchange names + routing keys) co-locate trong từng domain
+// (vd order/constants/order-events.ts, review/constants/review-events.ts) →
+// bounded context sở hữu event của chính nó.
 // ============================================================================
-
-// Exchange names — đặt theo convention `domain.role` (vd "orders.events", "orders.dlx").
-export const ORDERS_EVENTS_EXCHANGE = 'orders.events';
-export const ORDERS_DLX_EXCHANGE = 'orders.dlx';
-
-// Routing keys cho Order lifecycle events. Dùng dotted notation để topic
-// exchange wildcard match được (vd consumer subscribe "order.*" nhận hết).
-export const ORDER_ROUTING_KEYS = {
-    PLACED: 'order.placed', // Checkout tạo order PENDING
-    PAID: 'order.paid', // Payment provider confirm (Phase 8)
-    PROCESSING: 'order.processing', // Seller xác nhận đơn → đang chuẩn bị
-    SHIPPED: 'order.shipped', // Seller giao cho carrier
-    DELIVERED: 'order.delivered', // Carrier xác nhận đã giao
-    COMPLETED: 'order.completed', // Auto-complete sau 7 ngày không khiếu nại
-    CANCELLED: 'order.cancelled', // User cancel hoặc auto-cancel timeout
-    REFUNDED: 'order.refunded', // Admin/seller refund flow
-} as const;
-
-// Type union cho mọi routing key — dùng trong OutboxWriter để type-safe event publishing.
-export type OrderRoutingKey = (typeof ORDER_ROUTING_KEYS)[keyof typeof ORDER_ROUTING_KEYS];
 
 // Exchange declarations — pass vào RabbitMQModule.forRootAsync({ exchanges: [...] }).
 // `durable: true` — exchange tồn tại qua broker restart (không phải transient).

@@ -18,7 +18,7 @@ import { CartService } from '@modules/cart/cart.service';
 import { CartValidationService } from '@modules/cart/cart-validation.service';
 import { StockService } from '@modules/stock/stock.service';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
-import { ORDER_ROUTING_KEYS } from '@modules/messaging/topology';
+import { ORDER_ROUTING_KEYS } from '@modules/order/constants/order-events';
 import { OrderPlacedEvent } from '@modules/order/events/order-placed.event';
 import { RESERVATION_EXPIRY_QUEUE } from '@modules/jobs/jobs.constants';
 
