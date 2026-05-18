@@ -1,23 +1,44 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { RedisService } from 'src/core/cache/redis.service';
 
 /**
  * Phase 11 Slice 5.5 — Redis cache wrapper với stampede prevention.
  *
- * Pattern:
+ * Pattern (sửa lại 2026-05-19 — fix lock-stealing race + stampede ES P99):
  *   1. GET key — cache hit → return.
- *   2. Cache miss → SETNX lock:<key> EX 5 NX
- *      - Acquired → fetch, SET cache, DEL lock.
- *      - Not acquired (someone else fetching) → wait 100ms, retry GET cache.
- *        Nếu vẫn miss (lock holder chết / cache fail) → fetch ngay (không deadlock).
- *   3. TTL lock 5s đủ cho ES query (~1s p99) + buffer; lock holder die → lock tự
- *      hết hạn, request kế tiếp sẽ acquire được.
+ *   2. Cache miss → SETNX lock:<key> <token> EX 5 NX
+ *      - Acquired → fetch, SET cache, atomic-release lock (Lua compare-and-delete).
+ *      - Not acquired → poll cache mỗi 250ms × 3 lần (tổng 750ms, cover ES P95).
+ *        Nếu vẫn miss sau cap → fetch own (CircuitBreaker + Postgres fallback đã
+ *        có ở SearchService, không deadlock).
+ *   3. TTL lock 5s đủ cho ES query (~1s p99) + buffer.
+ *
+ * Lock correctness (fenced lock pattern):
+ *   - Lock value là `randomUUID()` thay vì literal '1' → mỗi acquire có token riêng.
+ *   - Release qua Lua script atomic GET-COMPARE-DEL — chỉ xóa nếu value còn match
+ *     token. Không thì có race nguy hiểm: A acquire → A slow → lock TTL expire →
+ *     B acquire (token mới) → A finally chạy DEL → xóa nhầm lock của B.
+ *   - Chỉ release khi `acquired === true` — non-holder KHÔNG touch lock.
  *
  * `__noCache` marker: caller có thể trả `{ ...value, __noCache: true }` để
  * báo wrapper không cache (vd degraded response). Wrapper strip marker trước
  * khi return.
  */
+
+// Lua atomic compare-and-delete. Chạy single-threaded trong Redis → không interleave.
+const LOCK_RELEASE_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+else
+    return 0
+end
+`;
+
+// Poll cap = 750ms cover ES P95 ~300-500ms. Sau cap → fetch own (CB sẽ bảo vệ ES).
+const POLL_INTERVAL_MS = 250;
+const MAX_POLL_RETRIES = 3;
+
 @Injectable()
 export class SearchCacheService {
     private readonly logger = new Logger(SearchCacheService.name);
@@ -39,34 +60,35 @@ export class SearchCacheService {
     async getOrFetch<T>(key: string, ttlSeconds: number, fetcher: () => Promise<T>): Promise<T> {
         const client = this.redis.getClient();
 
+        // Bước 1: cache hit?
         const cached = await client.get(key);
         if (cached) {
-            try {
-                return JSON.parse(cached) as T;
-            } catch {
-                this.logger.warn(`Corrupt cache value at ${key}, refetching`);
-            }
+            const parsed = this.tryParse<T>(cached, key);
+            if (parsed !== undefined) return parsed;
         }
 
+        // Bước 2: try acquire lock với unique token (fenced lock).
         const lockKey = `lock:${key}`;
-        const acquired = await client.set(lockKey, '1', 'EX', 5, 'NX');
-        if (acquired !== 'OK') {
-            // Một request khác đang fetch — đợi 100ms rồi probe lại cache.
-            await new Promise((r) => setTimeout(r, 100));
-            const second = await client.get(key);
-            if (second) {
-                try {
-                    return JSON.parse(second) as T;
-                } catch {
-                    // fall through to fetch ourselves
+        const token = randomUUID();
+        const acquired = (await client.set(lockKey, token, 'EX', 5, 'NX')) === 'OK';
+
+        // Bước 3: nếu không acquire → poll cache (cover ES P95) trước khi fetch own.
+        if (!acquired) {
+            for (let i = 0; i < MAX_POLL_RETRIES; i++) {
+                await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+                const polled = await client.get(key);
+                if (polled) {
+                    const parsed = this.tryParse<T>(polled, key);
+                    if (parsed !== undefined) return parsed;
                 }
             }
-            // Lock holder có thể đã die — fetch ngay, KHÔNG deadlock.
+            // Fall through: lock holder slow (>750ms) hoặc đã die → fetch own.
+            // CircuitBreaker ở SearchService sẽ trigger fallback Postgres nếu ES sick.
         }
 
+        // Bước 4: fetch + cache + atomic release lock.
         try {
             const value = await fetcher();
-            // Marker `__noCache` (vd degraded response) — KHÔNG ghi cache, strip trước khi return.
             const record = value as unknown as { __noCache?: boolean };
             if (record && typeof record === 'object' && record.__noCache) {
                 const rest = { ...record };
@@ -76,7 +98,13 @@ export class SearchCacheService {
             await client.set(key, JSON.stringify(value), 'EX', ttlSeconds);
             return value;
         } finally {
-            await client.del(lockKey).catch(() => undefined);
+            // CHỈ release nếu chính mình acquire, và atomic check token.
+            // Non-holder KHÔNG touch lock → không cascade lock-stealing.
+            if (acquired) {
+                await client.eval(LOCK_RELEASE_LUA, 1, lockKey, token).catch((err: unknown) => {
+                    this.logger.warn(`Lock release failed for ${lockKey}: ${(err as Error).message}`);
+                });
+            }
         }
     }
 
@@ -85,5 +113,15 @@ export class SearchCacheService {
         const keys = await client.keys(pattern);
         if (keys.length === 0) return 0;
         return client.del(...keys);
+    }
+
+    /** Safe JSON parse — corrupt cache value → warn + treat as miss. */
+    private tryParse<T>(raw: string, key: string): T | undefined {
+        try {
+            return JSON.parse(raw) as T;
+        } catch {
+            this.logger.warn(`Corrupt cache value at ${key}, treating as miss`);
+            return undefined;
+        }
     }
 }
