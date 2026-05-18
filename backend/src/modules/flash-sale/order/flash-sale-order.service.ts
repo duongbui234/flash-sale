@@ -4,7 +4,7 @@ import { OrderStatus, Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
-import { INVENTORY_ROUTING_KEYS } from '@modules/product-view/constants/product-view-events';
+import { INVENTORY_ROUTING_KEYS } from '@modules/stock/constants/inventory-events';
 
 import { PlaceFlashSaleOrderDto } from '../dto/place-flash-sale-order.dto';
 import {

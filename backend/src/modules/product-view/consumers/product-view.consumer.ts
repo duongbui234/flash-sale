@@ -15,14 +15,18 @@ import {
     FLASH_SALE_DLX_EXCHANGE,
     FLASH_SALE_EVENTS_EXCHANGE,
     FLASH_SALE_ROUTING_KEYS,
-    INVENTORY_DLX_EXCHANGE,
-    INVENTORY_EVENTS_EXCHANGE,
-    INVENTORY_ROUTING_KEYS,
+} from 'src/modules/flash-sale/constants/flash-sale-events';
+import {
     PRODUCT_DLX_EXCHANGE,
     PRODUCT_EVENTS_EXCHANGE,
     PRODUCT_ROUTING_KEYS,
-    PRODUCT_VIEW_ROUTING_KEYS,
-} from '../constants/product-view-events';
+} from 'src/modules/product/constants/product-events';
+import {
+    INVENTORY_DLX_EXCHANGE,
+    INVENTORY_EVENTS_EXCHANGE,
+    INVENTORY_ROUTING_KEYS,
+} from 'src/modules/stock/constants/inventory-events';
+import { PRODUCT_VIEW_ROUTING_KEYS } from '../constants/product-view-events';
 import { ProductViewService } from '../product-view.service';
 
 // ============================================================================

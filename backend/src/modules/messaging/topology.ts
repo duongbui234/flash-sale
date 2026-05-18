@@ -1,17 +1,27 @@
 import type { RabbitMQExchangeConfig, RabbitMQQueueConfig } from '@golevelup/nestjs-rabbitmq';
-import { ORDERS_DLX_EXCHANGE, ORDERS_EVENTS_EXCHANGE } from 'src/modules/order/constants/order-events';
 import {
+    FLASH_SALE_DLQ,
     FLASH_SALE_DLX_EXCHANGE,
     FLASH_SALE_EVENTS_EXCHANGE,
-    INVENTORY_DLX_EXCHANGE,
-    INVENTORY_EVENTS_EXCHANGE,
+} from 'src/modules/flash-sale/constants/flash-sale-events';
+import { ORDERS_DLX_EXCHANGE, ORDERS_EVENTS_EXCHANGE } from 'src/modules/order/constants/order-events';
+import {
+    PRODUCT_DLQ,
     PRODUCT_DLX_EXCHANGE,
     PRODUCT_EVENTS_EXCHANGE,
+} from 'src/modules/product/constants/product-events';
+import {
+    PRODUCT_VIEW_DLQ,
     PRODUCT_VIEW_DLX_EXCHANGE,
     PRODUCT_VIEW_EXCHANGE,
 } from 'src/modules/product-view/constants/product-view-events';
-import { REVIEW_DLX_EXCHANGE, REVIEW_EVENTS_EXCHANGE } from 'src/modules/review/constants/review-events';
+import { REVIEW_DLQ, REVIEW_DLX_EXCHANGE, REVIEW_EVENTS_EXCHANGE } from 'src/modules/review/constants/review-events';
 import { SEARCH_DLQ, SEARCH_DLX_EXCHANGE, SEARCH_EXCHANGE } from 'src/modules/search/constants/search-events';
+import {
+    INVENTORY_DLQ,
+    INVENTORY_DLX_EXCHANGE,
+    INVENTORY_EVENTS_EXCHANGE,
+} from 'src/modules/stock/constants/inventory-events';
 
 // ============================================================================
 // AMQP Topology — Phase 7 Order Processing Saga + Phase 5.5 Product Reviews.
@@ -139,7 +149,7 @@ export const RABBITMQ_EXCHANGES: RabbitMQExchangeConfig[] = [
 // ============================================================================
 export const RABBITMQ_QUEUES: RabbitMQQueueConfig[] = [
     {
-        name: 'review.events.dlq',
+        name: REVIEW_DLQ,
         exchange: REVIEW_DLX_EXCHANGE,
         routingKey: '#', // topic wildcard — match mọi routing key route vào DLX
         options: { durable: true },
@@ -147,21 +157,21 @@ export const RABBITMQ_QUEUES: RabbitMQQueueConfig[] = [
     },
     // Phase 5.6 ProductView DLQ — bind `#` để không silent-drop bất kỳ failed event nào.
     {
-        name: 'product.events.dlq',
+        name: PRODUCT_DLQ,
         exchange: PRODUCT_DLX_EXCHANGE,
         routingKey: '#',
         options: { durable: true },
         createQueueIfNotExists: true,
     },
     {
-        name: 'inventory.events.dlq',
+        name: INVENTORY_DLQ,
         exchange: INVENTORY_DLX_EXCHANGE,
         routingKey: '#',
         options: { durable: true },
         createQueueIfNotExists: true,
     },
     {
-        name: 'flash_sale.events.dlq',
+        name: FLASH_SALE_DLQ,
         exchange: FLASH_SALE_DLX_EXCHANGE,
         routingKey: '#',
         options: { durable: true },
@@ -179,7 +189,7 @@ export const RABBITMQ_QUEUES: RabbitMQQueueConfig[] = [
     // Phase 11.5: ProductView DLQ — bind `#` để mọi product-view.* event Nack
     // được giữ lại (tránh silent-drop). Replay via reindex (POST /admin/search/reindex).
     {
-        name: 'product-view.events.dlq',
+        name: PRODUCT_VIEW_DLQ,
         exchange: PRODUCT_VIEW_DLX_EXCHANGE,
         routingKey: '#',
         options: { durable: true },

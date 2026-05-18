@@ -5,7 +5,8 @@ import { FlashSaleCampaignStatus } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
-import { FLASH_SALE_ROUTING_KEYS, INVENTORY_ROUTING_KEYS } from '@modules/product-view/constants/product-view-events';
+import { FLASH_SALE_ROUTING_KEYS } from '@modules/flash-sale/constants/flash-sale-events';
+import { INVENTORY_ROUTING_KEYS } from '@modules/stock/constants/inventory-events';
 
 import { FlashSaleCampaignRepository } from '../campaign/flash-sale-campaign.repository';
 import { FlashSaleGateway } from '../realtime/flash-sale.gateway';

@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
-import { PRODUCT_ROUTING_KEYS } from '@modules/product-view/constants/product-view-events';
+import { PRODUCT_ROUTING_KEYS } from '@modules/product/constants/product-events';
 import { v7 as uuidv7 } from 'uuid';
 import { ProductRepository } from './product.repository';
 import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';

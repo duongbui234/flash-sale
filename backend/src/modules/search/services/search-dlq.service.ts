@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import type { GetMessage } from 'amqplib';
 import {
+    PRODUCT_VIEW_DLQ,
     PRODUCT_VIEW_EXCHANGE,
     PRODUCT_VIEW_ROUTING_KEYS,
 } from 'src/modules/product-view/constants/product-view-events';
@@ -21,8 +22,6 @@ import {
 // Limit mặc định 100/replay để không hang event-loop khi DLQ phình lớn. Ops
 // có thể gọi liên tiếp.
 // ============================================================================
-
-const PRODUCT_VIEW_DLQ = 'product-view.events.dlq';
 
 @Injectable()
 export class SearchDlqService {

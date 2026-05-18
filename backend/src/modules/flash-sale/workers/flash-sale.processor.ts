@@ -7,7 +7,7 @@ import { RedisService } from '@core/cache/redis.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
-import { FLASH_SALE_ROUTING_KEYS } from '@modules/product-view/constants/product-view-events';
+import { FLASH_SALE_ROUTING_KEYS } from '@modules/flash-sale/constants/flash-sale-events';
 
 import { FlashSaleCampaignRepository } from '../campaign/flash-sale-campaign.repository';
 import { FlashSaleQueueService } from '../queue/flash-sale-queue.service';

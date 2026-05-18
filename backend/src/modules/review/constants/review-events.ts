@@ -1,5 +1,6 @@
 export const REVIEW_EVENTS_EXCHANGE = 'review.events';
 export const REVIEW_DLX_EXCHANGE = 'review.events.dlx';
+export const REVIEW_DLQ = 'review.events.dlq';
 
 export const REVIEW_ROUTING_KEYS = {
     CREATED: 'review.created',
