@@ -76,4 +76,13 @@ export class SearchMetrics {
         buckets: [0.5, 1, 2, 5, 10, 30],
         registers: [this.registry],
     });
+
+    // Daily cron refresh popular searches errors — Phase 15 alert khi count > 0
+    // trong 24h window (cron fail liên tục → popular searches stale → UX kém).
+    readonly popularRefreshErrors = new Counter({
+        name: 'search_popular_refresh_errors_total',
+        help: 'Popular searches daily cron refresh errors',
+        labelNames: ['error_type'] as const,
+        registers: [this.registry],
+    });
 }
