@@ -65,7 +65,7 @@
 
 ### 1.1 Docker & Containers
 - [x] Docker Compose: PostgreSQL 16, Redis 7, RabbitMQ 3, MinIO
-- [ ] **[NEW] Docker Compose: Elasticsearch 8 + Kibana 8** -> Phase 11
+- [x] **[NEW] Docker Compose: Elasticsearch 8 + Kibana 8** -> Phase 11
 - [ ] **[NEW] Docker Compose: PgBouncer** -> Phase 13
 - [ ] **[NEW] Docker Compose: Prometheus + Grafana** -> Phase 15
 - [x] All containers healthy
@@ -927,7 +927,7 @@
 
 ---
 
-## Phase 11: Search & Discovery [NOT STARTED]
+## Phase 11: Search & Discovery [DONE]
 
 > DEP: Phase 5.6 (CQRS read model) ✅, Phase 8.6 (Frontend buyer flow) ✅
 > WHY: Users can't buy what they can't find. Search = conversion (60-70% e-commerce sessions start with search)
@@ -936,16 +936,16 @@
 > Effort estimate: ~9 days
 
 ### 11.1 Elasticsearch Infrastructure
-- [ ] **[Docker Compose]** Elasticsearch 8 + Kibana service (dev/staging only — KHÔNG production)
-- [ ] **[Docker]** Custom ES image với `analysis-icu` plugin pre-installed
-- [ ] **[NestJS] ElasticsearchModule** wrap `@elastic/elasticsearch` client
-- [ ] **[NestJS] ES Health Check** integrate vào `/health` endpoint
-- [ ] **[NestJS] Connection pool config**: maxRetries, requestTimeout 1s
+- [x] **[Docker Compose]** Elasticsearch 8 + Kibana service (dev/staging only — KHÔNG production)
+- [x] **[Docker]** Custom ES image với `analysis-icu` plugin pre-installed
+- [x] **[NestJS] ElasticsearchModule** wrap `@elastic/elasticsearch` client
+- [x] **[NestJS] ES Health Check** integrate vào `/health` endpoint
+- [x] **[NestJS] Connection pool config**: maxRetries, requestTimeout 1s
 
 ### 11.2 Index Lifecycle (Alias-based Zero-Downtime)
 > Alias `products` → physical `products_v1_<date>`. Schema thay đổi qua reindex + atomic alias swap.
 
-- [ ] **[Elasticsearch]** Index mapping `products_v1_<date>`:
+- [x] **[Elasticsearch]** Index mapping `products_v1_<date>`:
   - text fields: `name` (vi_analyzer + ASCII folding), `description`
   - subfield `name.autocomplete` (edge_ngram 2-20)
   - subfield `name.raw` (keyword)
@@ -954,26 +954,26 @@
   - boolean: isFlashSale, isDeleted
   - nested `skuAttributes`: { key, value }
   - dynamic: strict (reject unknown fields)
-- [ ] **[Elasticsearch]** Analyzer `vi_analyzer` = icu_tokenizer + lowercase + icu_folding
-- [ ] **[Elasticsearch]** Alias `products` point sang physical index
-- [ ] **[NestJS] IndexBootstrapService**: chạy on startup, create index nếu chưa có
-- [ ] **[NestJS] IndexMigratorService**: zero-downtime reindex (create v2 → bulk → atomic swap → delete v1)
-- [ ] **[NestJS] Admin endpoint** `POST /admin/search/reindex` (ADMIN role, body: { targetVersion?, fullBackfill? })
+- [x] **[Elasticsearch]** Analyzer `vi_analyzer` = icu_tokenizer + lowercase + icu_folding
+- [x] **[Elasticsearch]** Alias `products` point sang physical index
+- [x] **[NestJS] IndexBootstrapService**: chạy on startup, create index nếu chưa có
+- [x] **[NestJS] IndexMigratorService**: zero-downtime reindex (create v2 → bulk → atomic swap → delete v1)
+- [x] **[NestJS] Admin endpoint** `POST /admin/search/reindex` (ADMIN role, body: { targetVersion?, fullBackfill? })
 
 ### 11.3 Sync Pipeline (Outbox + RabbitMQ + DLQ)
 > ADR #6: Event-driven sync. At-least-once delivery + idempotent consumer.
 
-- [ ] **[Prisma]** OutboxEvent eventType `search.product.upserted` / `search.product.deleted` (payload = `{ productId }` only)
-- [ ] **[NestJS] ProductService** emit outbox event trong transaction create/update/delete
-- [ ] **[NestJS] SearchSyncConsumer** subscribe queue `search.sync.product`:
+- [x] **[Prisma]** OutboxEvent eventType `search.product.upserted` / `search.product.deleted` (payload = `{ productId }` only)
+- [x] **[NestJS] ProductService** emit outbox event trong transaction create/update/delete
+- [x] **[NestJS] SearchSyncConsumer** subscribe queue `search.sync.product`:
   - Idempotency: Redis SETNX `processed:${messageId}` TTL 24h
   - Read latest từ ProductDetailView (KHÔNG dùng payload data → tránh stale)
   - PUT/DELETE ES, `refresh: false`
   - Error: 5xx/timeout → nack requeue; 4xx → ack + manual_review_queue (avoid poison loop)
-- [ ] **[NestJS] DLQ binding** `search.sync.product.dlq` với exponential backoff (1s/5s/30s, max 5 retries)
-- [ ] **[NestJS] DLQWatcher cron** @EVERY_5_MINUTES → log `search_sync_dlq_size` metric, warn nếu > 100
-- [ ] **[NestJS] Admin endpoint** `POST /admin/search/dlq/replay` (ADMIN)
-- [ ] **[NestJS] BackfillService**: stream Product table → bulk index 500/batch, 4 workers parallel
+- [x] **[NestJS] DLQ binding** `search.sync.product.dlq` với exponential backoff (1s/5s/30s, max 5 retries)
+- [x] **[NestJS] DLQWatcher cron** @EVERY_5_MINUTES → log `search_sync_dlq_size` metric, warn nếu > 100
+- [x] **[NestJS] Admin endpoint** `POST /admin/search/dlq/replay` (ADMIN)
+- [x] **[NestJS] BackfillService**: stream Product table → bulk index 500/batch, 4 workers parallel
 
 > **Gap 2 (race condition) RESOLVED — Phase 11.5**: Trước đây ProductService emit
 > `search.product.upserted` trong cùng tx với product insert → SearchSyncConsumer
@@ -1006,7 +1006,7 @@
 > `SearchResultCard.tsx`, `SearchAutocomplete.tsx`.
 
 ### 11.4 Search API
-- [ ] **[NestJS] SearchService.search(dto)**:
+- [x] **[NestJS] SearchService.search(dto)**:
   - `function_score` query: BM25 base × log1p(soldCount) × (avgRating/5) × (1.3 if isFlashSale)
   - multi_match `["name^3", "description"]`, fuzziness AUTO, min_should_match 75%
   - Filters: categoryPath (ancestor match), price range, avgRating, status, isDeleted
@@ -1014,74 +1014,74 @@
   - Cursor pagination với `search_after`: [_score, productId] tie-breaker
   - Highlight `name` với `<mark>...</mark>`
   - track_total_hits: 1000 (perf cap)
-- [ ] **[NestJS] SearchService.suggest(q)**:
+- [x] **[NestJS] SearchService.suggest(q)**:
   - 2 queries song song: name.autocomplete (top 5 products) + search_queries index (top 5 query suggestions)
-- [ ] **[NestJS] SearchService.popular()**:
+- [x] **[NestJS] SearchService.popular()**:
   - Daily cron @02:00 UTC+7 aggregate search_log 7 ngày → cache Redis 1h
-- [ ] **[NestJS] SearchService.didYouMean(q)**:
+- [x] **[NestJS] SearchService.didYouMean(q)**:
   - Term suggester `field: name, max_edits: 2, mode: popular` khi < 3 hits
-- [ ] **[NestJS] SearchController**:
+- [x] **[NestJS] SearchController**:
   - GET `/search?q=&category=&minPrice=&maxPrice=&rating=&sort=&cursor=`
   - GET `/search/suggest?q=`
   - GET `/search/popular`
-- [ ] **[NestJS] SearchQueryDto** validate: `@MaxLength(100) @Matches(/^[\p{L}\p{N}\s\-_.,]+$/u)` (anti-injection)
-- [ ] **[NestJS] Sort options**: relevance, soldCount, price_asc, price_desc, newest, rating
+- [x] **[NestJS] SearchQueryDto** validate: `@MaxLength(100) @Matches(/^[\p{L}\p{N}\s\-_.,]+$/u)` (anti-injection)
+- [x] **[NestJS] Sort options**: relevance, soldCount, price_asc, price_desc, newest, rating
 
 ### 11.5 Resilience (Circuit Breaker + Postgres FTS Fallback)
-- [ ] **[NestJS] CircuitBreaker** wrap ES queries: 5 fails → OPEN 30s → HALF_OPEN → 2 success → CLOSED
-- [ ] **[Prisma migration]** ALTER ProductDetailView ADD COLUMN search_vector tsvector GENERATED (unaccent(name) + unaccent(description))
-- [ ] **[Prisma]** GIN index `idx_pdv_search_vector` on search_vector
-- [ ] **[NestJS] SearchFallbackService**: Postgres FTS với `to_tsquery` + `ts_rank` + LIMIT 24
-- [ ] **[NestJS] Degraded response** headers `X-Search-Degraded: true`, body `{ facets: null, degraded: true }`
-- [ ] **[NestJS] RedisCacheService** integrate:
+- [x] **[NestJS] CircuitBreaker** wrap ES queries: 5 fails → OPEN 30s → HALF_OPEN → 2 success → CLOSED
+- [x] **[Prisma migration]** ALTER ProductDetailView ADD COLUMN search_vector tsvector GENERATED (unaccent(name) + unaccent(description))
+- [x] **[Prisma]** GIN index `idx_pdv_search_vector` on search_vector
+- [x] **[NestJS] SearchFallbackService**: Postgres FTS với `to_tsquery` + `ts_rank` + LIMIT 24
+- [x] **[NestJS] Degraded response** headers `X-Search-Degraded: true`, body `{ facets: null, degraded: true }`
+- [x] **[NestJS] RedisCacheService** integrate:
   - Key `search:v1:sha256(q+filters+sort+cursor)` TTL 60s
   - Key `search:suggest:v1:<q>` TTL 5min
   - Key `search:popular:v1:top20` TTL 1h
-- [ ] **[NestJS] Cache stampede prevention**: SETNX `lock:search:<hash>` TTL 5s, retry cache 100ms
-- [ ] **[NestJS] Rate limit**: 60/min anon, 120/min auth (search); 300/min suggest; 30/min popular
+- [x] **[NestJS] Cache stampede prevention**: SETNX `lock:search:<hash>` TTL 5s, retry cache 100ms
+- [x] **[NestJS] Rate limit**: 60/min anon, 120/min auth (search); 300/min suggest; 30/min popular
 
 ### 11.6 Observability (Metrics + Logs, Kibana DevTool)
 > Phase 11 emits metrics + structured logs. Phase 15 wires Prometheus/Grafana/Filebeat.
 
-- [ ] **[NestJS]** `prom-client` expose `/metrics` endpoint
-- [ ] **[NestJS] Metrics**:
+- [x] **[NestJS]** `prom-client` expose `/metrics` endpoint
+- [x] **[NestJS] Metrics**:
   - Counters: search_requests_total, search_results_zero_total, search_cache_hit_total, search_es_errors_total, search_sync_events_total, search_sync_dlq_size
   - Histograms: search_latency_seconds, search_sync_lag_seconds
-- [ ] **[NestJS] Structured logs** (Winston JSON):
+- [x] **[NestJS] Structured logs** (Winston JSON):
   - search.executed { correlationId, userId, query, filtersHash, backend, degraded, resultCount, latencyMs, cacheHit }
   - search.zero_result, search.fallback_triggered, search.sync.failed, search.dlq.message_added
-- [ ] **[Docker]** Kibana service (dev/staging only) — DevTools Console, Index Management, Analyzer tester
+- [x] **[Docker]** Kibana service (dev/staging only) — DevTools Console, Index Management, Analyzer tester
 
 ### 11.7 Analytics Minimal (SearchLog)
-- [ ] **[Prisma]** `search_log` table (partition by created_at month):
+- [x] **[Prisma]** `search_log` table (partition by created_at month):
   - id, userId?, sessionId?, query, filtersHash?, resultCount, clickedProductId?, source, createdAt
-- [ ] **[Prisma]** Indexes: `(query, created_at)`, partial `(created_at) WHERE result_count = 0`
-- [ ] **[Prisma]** Initial partition `search_log_2026_05`
-- [ ] **[NestJS] SearchLogService.log()** fire-and-forget từ SearchService
-- [ ] **[Cron] @02:00 UTC+7** aggregate → Redis `search:popular:v1:top20`
-- [ ] **[Cron] @MONTHLY** drop partition > 90 days
+- [x] **[Prisma]** Indexes: `(query, created_at)`, partial `(created_at) WHERE result_count = 0`
+- [x] **[Prisma]** Initial partition `search_log_2026_05`
+- [x] **[NestJS] SearchLogService.log()** fire-and-forget từ SearchService
+- [x] **[Cron] @02:00 UTC+7** aggregate → Redis `search:popular:v1:top20`
+- [x] **[Cron] @MONTHLY** drop partition > 90 days
 
 ### 11.8 Frontend (Shopee-style)
 > Global sticky search bar + hybrid autocomplete + URL-driven state + infinite scroll cursor + mobile drawer.
 
-- [ ] **[Frontend] SearchBar** global sticky header (all pages)
-- [ ] **[Frontend] SearchAutocomplete** hybrid dropdown:
+- [x] **[Frontend] SearchBar** global sticky header (all pages)
+- [x] **[Frontend] SearchAutocomplete** hybrid dropdown:
   - Debounce 250ms, abort previous request
   - 2 sections: 📦 Sản phẩm (top 5 with image + price) + 🔍 Tìm kiếm (top 5 suggestions)
   - Keyboard navigation: ↑↓ Enter ESC
   - Highlight matched terms với `<mark>`
-- [ ] **[Frontend] /search page** layout 2-cột (sidebar + results)
-- [ ] **[Frontend] SearchFiltersSidebar**: category tree + price range + rating + sort
-- [ ] **[Frontend] SearchFilterChips** active filters bar (click X remove, "Xoá tất cả" button)
-- [ ] **[Frontend] SearchResultCard** với highlight terms
-- [ ] **[Frontend] SearchEmptyState** + did-you-mean + popular searches chips + popular categories
-- [ ] **[Frontend] SearchDegradedBanner** khi `X-Search-Degraded: true` header
-- [ ] **[Frontend] SearchSkeleton** loading state (no spinner)
-- [ ] **[Frontend] useInfiniteSearch** TanStack Query infinite + cursor `search_after`
-- [ ] **[Frontend] useSearchUrlState** sync URL ↔ filters (Next.js `useSearchParams`)
-- [ ] **[Frontend] useSearchSuggest** debounce + AbortController
-- [ ] **[Frontend] Mobile drawer** thay sidebar trên mobile viewport (< 768px)
-- [ ] **[Frontend] Homepage popular searches widget**
+- [x] **[Frontend] /search page** layout 2-cột (sidebar + results)
+- [x] **[Frontend] SearchFiltersSidebar**: category tree + price range + rating + sort
+- [x] **[Frontend] SearchFilterChips** active filters bar (click X remove, "Xoá tất cả" button)
+- [x] **[Frontend] SearchResultCard** với highlight terms
+- [x] **[Frontend] SearchEmptyState** + did-you-mean + popular searches chips + popular categories
+- [x] **[Frontend] SearchDegradedBanner** khi `X-Search-Degraded: true` header
+- [x] **[Frontend] SearchSkeleton** loading state (no spinner)
+- [x] **[Frontend] useInfiniteSearch** TanStack Query infinite + cursor `search_after`
+- [x] **[Frontend] useSearchUrlState** sync URL ↔ filters (Next.js `useSearchParams`)
+- [x] **[Frontend] useSearchSuggest** debounce + AbortController
+- [x] **[Frontend] Mobile drawer** thay sidebar trên mobile viewport (< 768px)
+- [x] **[Frontend] Homepage popular searches widget**
 
 ### 11.9 Testing
 - [ ] **[Backend]** 12 smoke test scripts ở `backend/scripts/phase11-smoke/` (01-index → 12-dlq-replay)
