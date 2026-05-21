@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventBus } from '@nestjs/cqrs';
 import { PrismaService } from 'src/core/database/prisma.service';
+import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { StockService } from '@modules/stock/stock.service';
 import { OrderStatus, type Prisma } from 'src/generated/prisma/client';
@@ -128,7 +129,7 @@ export class OrderService {
             // Consumer Step 7 (StockReservationConsumer) subscribe order.cancelled.
             const eventType = `order.${toStatus.toLowerCase()}`;
             await this.outboxWriter.writeEvent(tx, {
-                aggregateType: 'Order',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.ORDER,
                 aggregateId: orderId,
                 eventType,
                 payload: {

@@ -6,6 +6,7 @@ import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
+import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { FLASH_SALE_ROUTING_KEYS } from '@modules/flash-sale/constants/flash-sale-events';
 
@@ -186,7 +187,7 @@ export class FlashSaleProcessor extends WorkerHost {
             const productIds = [...new Set(skus.map((s) => s.productId))];
 
             await this.outbox.writeEvent(tx, {
-                aggregateType: 'FlashSaleCampaign',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.FLASH_SALE_CAMPAIGN,
                 aggregateId: campaignId,
                 eventType: FLASH_SALE_ROUTING_KEYS.CAMPAIGN_ACTIVATED,
                 payload: { campaignId, affectedProductIds: productIds },

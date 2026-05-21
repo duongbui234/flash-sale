@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from 'src/generated/prisma/client';
+import { OUTBOX_AGGREGATE_TYPES } from 'src/modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from 'src/modules/outbox/outbox-writer.service';
 import { REVIEW_ROUTING_KEYS } from '../constants/review-events';
 
@@ -76,7 +77,7 @@ export class ReviewEventDispatcher {
 
     emitCreated(tx: Prisma.TransactionClient, p: ReviewCreatedPayload) {
         return this.outbox.writeEvent(tx, {
-            aggregateType: 'ProductReview',
+            aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT_REVIEW,
             aggregateId: p.reviewId,
             eventType: REVIEW_ROUTING_KEYS.CREATED,
             payload: p as unknown as Record<string, unknown>,
@@ -85,7 +86,7 @@ export class ReviewEventDispatcher {
 
     emitEdited(tx: Prisma.TransactionClient, p: ReviewEditedPayload) {
         return this.outbox.writeEvent(tx, {
-            aggregateType: 'ProductReview',
+            aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT_REVIEW,
             aggregateId: p.reviewId,
             eventType: REVIEW_ROUTING_KEYS.EDITED,
             payload: p as unknown as Record<string, unknown>,
@@ -94,7 +95,7 @@ export class ReviewEventDispatcher {
 
     emitRemoved(tx: Prisma.TransactionClient, p: ReviewRemovedPayload) {
         return this.outbox.writeEvent(tx, {
-            aggregateType: 'ProductReview',
+            aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT_REVIEW,
             aggregateId: p.reviewId,
             eventType: REVIEW_ROUTING_KEYS.REMOVED,
             payload: p as unknown as Record<string, unknown>,
@@ -103,7 +104,7 @@ export class ReviewEventDispatcher {
 
     emitReplied(tx: Prisma.TransactionClient, p: ReviewRepliedPayload) {
         return this.outbox.writeEvent(tx, {
-            aggregateType: 'ProductReview',
+            aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT_REVIEW,
             aggregateId: p.reviewId,
             eventType: REVIEW_ROUTING_KEYS.REPLIED,
             payload: p as unknown as Record<string, unknown>,
@@ -112,7 +113,7 @@ export class ReviewEventDispatcher {
 
     emitFlagged(tx: Prisma.TransactionClient, p: ReviewFlaggedPayload) {
         return this.outbox.writeEvent(tx, {
-            aggregateType: 'ProductReview',
+            aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT_REVIEW,
             aggregateId: p.reviewId,
             eventType: REVIEW_ROUTING_KEYS.FLAGGED,
             payload: p as unknown as Record<string, unknown>,
@@ -121,7 +122,7 @@ export class ReviewEventDispatcher {
 
     emitStatusChanged(tx: Prisma.TransactionClient, p: ReviewStatusChangedPayload) {
         return this.outbox.writeEvent(tx, {
-            aggregateType: 'ProductReview',
+            aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT_REVIEW,
             aggregateId: p.reviewId,
             eventType: REVIEW_ROUTING_KEYS.STATUS_CHANGED,
             payload: p as unknown as Record<string, unknown>,
@@ -132,7 +133,7 @@ export class ReviewEventDispatcher {
     // không phải review row. Giúp downstream filter event theo aggregate nếu cần.
     emitAggregated(tx: Prisma.TransactionClient, p: RatingAggregatedPayload) {
         return this.outbox.writeEvent(tx, {
-            aggregateType: 'Product',
+            aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT,
             aggregateId: p.productId,
             eventType: REVIEW_ROUTING_KEYS.AGGREGATED,
             payload: p as unknown as Record<string, unknown>,

@@ -17,6 +17,7 @@ import { OrderStatus, Prisma } from 'src/generated/prisma/client';
 import { CartService } from '@modules/cart/cart.service';
 import { CartValidationService } from '@modules/cart/cart-validation.service';
 import { StockService } from '@modules/stock/stock.service';
+import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { ORDER_ROUTING_KEYS } from '@modules/order/constants/order-events';
 import { OrderPlacedEvent } from '@modules/order/events/order-placed.event';
@@ -173,7 +174,7 @@ export class CheckoutService {
                 // Publisher (Step 5) sẽ poll + publish lên RabbitMQ → consumer downstream
                 // (stock reservation, seller notification, payment trigger Phase 8) react async.
                 await this.outboxWriter.writeEvent(tx, {
-                    aggregateType: 'Order',
+                    aggregateType: OUTBOX_AGGREGATE_TYPES.ORDER,
                     aggregateId: orderId,
                     eventType: ORDER_ROUTING_KEYS.PLACED,
                     payload: {

@@ -19,6 +19,3 @@ export const VALID_PAYMENT_TRANSITIONS: Record<PaymentStatus, PaymentStatus[]> =
     EXPIRED: [],
     REFUNDED: [],
 };
-
-// Outbox event types
-export const OUTBOX_AGGREGATE_TYPE_PAYMENT = 'Payment';

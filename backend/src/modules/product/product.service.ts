@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/core/database/prisma.service';
+import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { PRODUCT_ROUTING_KEYS } from '@modules/product/constants/product-events';
 import { v7 as uuidv7 } from 'uuid';
@@ -73,7 +74,7 @@ export class ProductService {
         return this.prisma.$transaction(async (tx) => {
             const product = await this.productRepository.createInTx(tx, data, shopId, productId, slug);
             await this.outbox.writeEvent(tx, {
-                aggregateType: 'ProductWrite',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT_WRITE,
                 aggregateId: product.id,
                 eventType: PRODUCT_ROUTING_KEYS.CREATED,
                 payload: { productId: product.id },
@@ -144,7 +145,7 @@ export class ProductService {
         return this.prisma.$transaction(async (tx) => {
             const updated = await this.productRepository.updateInTx(tx, id, data);
             await this.outbox.writeEvent(tx, {
-                aggregateType: 'ProductWrite',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT_WRITE,
                 aggregateId: id,
                 eventType: PRODUCT_ROUTING_KEYS.UPDATED,
                 payload: { productId: id },
@@ -165,7 +166,7 @@ export class ProductService {
         return this.prisma.$transaction(async (tx) => {
             const deleted = await this.productRepository.softDeleteInTx(tx, id);
             await this.outbox.writeEvent(tx, {
-                aggregateType: 'ProductWrite',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT_WRITE,
                 aggregateId: id,
                 eventType: PRODUCT_ROUTING_KEYS.DELETED,
                 payload: { productId: id },

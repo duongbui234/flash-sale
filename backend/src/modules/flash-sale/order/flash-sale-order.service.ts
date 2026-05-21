@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'crypto';
 import { OrderStatus, Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
+import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { INVENTORY_ROUTING_KEYS } from '@modules/stock/constants/inventory-events';
 
@@ -294,7 +295,7 @@ export class FlashSaleOrderService {
             // stock snapshot (totalAvailable / inFlashSale).
             const productId = flashItem.sku.productId;
             await this.outboxWriter.writeEvent(tx, {
-                aggregateType: 'Inventory',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.INVENTORY,
                 aggregateId: skuId,
                 eventType: INVENTORY_ROUTING_KEYS.CHANGED,
                 payload: { skuId, productId },
@@ -302,7 +303,7 @@ export class FlashSaleOrderService {
 
             // 5. Outbox event — published bởi OutboxPublisher tới RabbitMQ.
             await this.outboxWriter.writeEvent(tx, {
-                aggregateType: 'FlashSaleOrder',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.FLASH_SALE_ORDER,
                 aggregateId: order.id,
                 eventType: 'flash-sale.order.placed',
                 payload: {

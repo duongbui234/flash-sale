@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { context, propagation } from '@opentelemetry/api';
 import type { Prisma } from 'src/generated/prisma/client';
+import type { OutboxAggregateType } from './constants/outbox-aggregate-types';
 
 // ============================================================================
 // OutboxWriter — helper ghi event vào outbox_events trong cùng tx với caller.
@@ -18,7 +19,7 @@ import type { Prisma } from 'src/generated/prisma/client';
 
 export interface OutboxEventPayload {
     /** Loại aggregate phát event: "Order" | "Payment" | "Shop" | ... */
-    aggregateType: string;
+    aggregateType: OutboxAggregateType;
     /** ID của aggregate (UUID v7 dạng string). */
     aggregateId: string;
     /** Routing key + event type — vd "order.placed", "order.paid". */

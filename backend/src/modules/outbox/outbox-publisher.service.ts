@@ -10,6 +10,7 @@ import { PRODUCT_VIEW_EXCHANGE } from '../product-view/constants/product-view-ev
 import { REVIEW_EVENTS_EXCHANGE } from '../review/constants/review-events';
 import { SEARCH_EXCHANGE } from '../search/constants/search-events';
 import { INVENTORY_EVENTS_EXCHANGE } from '../stock/constants/inventory-events';
+import { OUTBOX_AGGREGATE_TYPES, type OutboxAggregateType } from './constants/outbox-aggregate-types';
 
 // ============================================================================
 // OutboxPublisher — background service publish PENDING events lên RabbitMQ.
@@ -32,40 +33,43 @@ const BATCH_SIZE = 100;
 // Exchange routing per aggregateType.
 //
 // Mỗi domain (orders, reviews) có 1 exchange riêng để cô lập failure + dễ scaling.
-// Mapping này là source-of-truth — KHÔNG hard-code exchange name ở Writer (Writer
-// chỉ ghi DB row, Publisher mới decide đích publish khi đọc lên).
+// Mapping này là source-of-truth — Writer chỉ ghi aggregateType từ vocabulary
+// chung, Publisher mới decide đích publish khi đọc lên.
 //
 // Default fallback ORDERS_EVENTS_EXCHANGE cho legacy aggregateType chưa có entry
 // (vd Order, Payment, Shop). Khi thêm domain mới chỉ cần thêm 1 entry ở đây.
 // ============================================================================
-const AGGREGATE_EXCHANGE_MAP: Record<string, string> = {
+const AGGREGATE_EXCHANGE_MAP: Record<OutboxAggregateType, string> = {
     // Phase 5.5 Product Reviews
-    ProductReview: REVIEW_EVENTS_EXCHANGE,
-    Product: REVIEW_EVENTS_EXCHANGE, // review → rating.aggregated → 'Product' aggregateType
+    [OUTBOX_AGGREGATE_TYPES.PRODUCT_REVIEW]: REVIEW_EVENTS_EXCHANGE,
+    [OUTBOX_AGGREGATE_TYPES.PRODUCT]: REVIEW_EVENTS_EXCHANGE, // review → rating.aggregated → Product aggregateType
     // Phase 7+ Orders (default fallback nhưng list explicit cho dễ đọc)
-    Order: ORDERS_EVENTS_EXCHANGE,
-    Payment: ORDERS_EVENTS_EXCHANGE,
-    Shop: ORDERS_EVENTS_EXCHANGE,
+    [OUTBOX_AGGREGATE_TYPES.ORDER]: ORDERS_EVENTS_EXCHANGE,
+    [OUTBOX_AGGREGATE_TYPES.PAYMENT]: ORDERS_EVENTS_EXCHANGE,
+    [OUTBOX_AGGREGATE_TYPES.SHOP]: ORDERS_EVENTS_EXCHANGE,
+    [OUTBOX_AGGREGATE_TYPES.REFUND_REQUEST]: ORDERS_EVENTS_EXCHANGE,
     // Phase 5.6 Product View — write-side events for read-model rebuild.
     // 'ProductWrite' tách khỏi 'Product' (review domain) để 2 stream không chồng
-    // exchange. Inventory + FlashSale có exchange riêng theo domain.
-    ProductWrite: PRODUCT_EVENTS_EXCHANGE,
-    Inventory: INVENTORY_EVENTS_EXCHANGE,
-    FlashSaleItem: FLASH_SALE_EVENTS_EXCHANGE,
-    FlashSaleCampaign: FLASH_SALE_EVENTS_EXCHANGE,
+    // exchange. Inventory + FlashSale campaign/item có exchange riêng theo domain.
+    [OUTBOX_AGGREGATE_TYPES.PRODUCT_WRITE]: PRODUCT_EVENTS_EXCHANGE,
+    [OUTBOX_AGGREGATE_TYPES.INVENTORY]: INVENTORY_EVENTS_EXCHANGE,
+    [OUTBOX_AGGREGATE_TYPES.FLASH_SALE_ITEM]: FLASH_SALE_EVENTS_EXCHANGE,
+    [OUTBOX_AGGREGATE_TYPES.FLASH_SALE_CAMPAIGN]: FLASH_SALE_EVENTS_EXCHANGE,
+    // Giữ behavior cũ: FlashSaleOrder trước đây rơi vào fallback orders.events.
+    [OUTBOX_AGGREGATE_TYPES.FLASH_SALE_ORDER]: ORDERS_EVENTS_EXCHANGE,
     // Phase 11: Search sync — KEEP mapping (defer Phase 12+ có thể dùng cho manual
     // reindex events). Sau Phase 11.5, ProductService KHÔNG còn emit aggregateType
     // 'SearchSync' nữa — luồng giờ là Product mutation → ProductView rebuild →
     // ProductView emits 'product-view.updated' → SearchSyncConsumer index ES.
-    SearchSync: SEARCH_EXCHANGE,
+    [OUTBOX_AGGREGATE_TYPES.SEARCH_SYNC]: SEARCH_EXCHANGE,
     // Phase 11.5: ProductView read-model emit `product-view.updated` SAU rebuild
     // commit thành công. SearchSyncConsumer subscribe stream này để fix race
     // (Gap 2) — guarantee view đã sẵn sàng trước khi index ES.
-    ProductView: PRODUCT_VIEW_EXCHANGE,
+    [OUTBOX_AGGREGATE_TYPES.PRODUCT_VIEW]: PRODUCT_VIEW_EXCHANGE,
 };
 
 function resolveExchange(aggregateType: string): string {
-    return AGGREGATE_EXCHANGE_MAP[aggregateType] ?? ORDERS_EVENTS_EXCHANGE;
+    return AGGREGATE_EXCHANGE_MAP[aggregateType as OutboxAggregateType] ?? ORDERS_EVENTS_EXCHANGE;
 }
 
 interface OutboxRow {

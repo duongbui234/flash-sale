@@ -5,6 +5,7 @@ import { Prisma, FlashSaleCampaignStatus } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
 import { AuditService } from '@core/audit/audit.service';
+import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { FLASH_SALE_ROUTING_KEYS } from '@modules/flash-sale/constants/flash-sale-events';
 import { INVENTORY_ROUTING_KEYS } from '@modules/stock/constants/inventory-events';
@@ -262,7 +263,7 @@ export class FlashSaleCampaignService {
 
                 // Phase 5.6 — inventory.changed cho product-view (isFlashSale flag flip).
                 await this.outbox.writeEvent(tx, {
-                    aggregateType: 'Inventory',
+                    aggregateType: OUTBOX_AGGREGATE_TYPES.INVENTORY,
                     aggregateId: input.skuId,
                     eventType: INVENTORY_ROUTING_KEYS.CHANGED,
                     payload: { skuId: input.skuId, productId: sku.productId },
@@ -281,7 +282,7 @@ export class FlashSaleCampaignService {
 
                     // Phase 5.6 — flash_sale.item.added per item cho product-view.
                     await this.outbox.writeEvent(tx, {
-                        aggregateType: 'FlashSaleItem',
+                        aggregateType: OUTBOX_AGGREGATE_TYPES.FLASH_SALE_ITEM,
                         aggregateId: input.skuId,
                         eventType: FLASH_SALE_ROUTING_KEYS.ITEM_ADDED,
                         payload: {
@@ -358,7 +359,7 @@ export class FlashSaleCampaignService {
             });
             // Phase 5.6 — inventory.changed cho product-view.
             await this.outbox.writeEvent(tx, {
-                aggregateType: 'Inventory',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.INVENTORY,
                 aggregateId: item.skuId,
                 eventType: INVENTORY_ROUTING_KEYS.CHANGED,
                 payload: { skuId: item.skuId, productId: sku.productId },
@@ -367,7 +368,7 @@ export class FlashSaleCampaignService {
             await tx.flashSaleItem.delete({ where: { id: item.id } });
             // Phase 5.6 — flash_sale.item.removed cho product-view.
             await this.outbox.writeEvent(tx, {
-                aggregateType: 'FlashSaleItem',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.FLASH_SALE_ITEM,
                 aggregateId: item.skuId,
                 eventType: FLASH_SALE_ROUTING_KEYS.ITEM_REMOVED,
                 payload: {
@@ -511,13 +512,13 @@ export class FlashSaleCampaignService {
                 const productId = productIdBySku.get(item.skuId);
                 if (productId) {
                     await this.outbox.writeEvent(tx, {
-                        aggregateType: 'Inventory',
+                        aggregateType: OUTBOX_AGGREGATE_TYPES.INVENTORY,
                         aggregateId: item.skuId,
                         eventType: INVENTORY_ROUTING_KEYS.CHANGED,
                         payload: { skuId: item.skuId, productId },
                     });
                     await this.outbox.writeEvent(tx, {
-                        aggregateType: 'FlashSaleItem',
+                        aggregateType: OUTBOX_AGGREGATE_TYPES.FLASH_SALE_ITEM,
                         aggregateId: item.skuId,
                         eventType: FLASH_SALE_ROUTING_KEYS.ITEM_REMOVED,
                         payload: {

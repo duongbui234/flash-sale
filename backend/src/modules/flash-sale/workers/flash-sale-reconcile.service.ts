@@ -4,6 +4,7 @@ import type { Queue } from 'bullmq';
 import { FlashSaleCampaignStatus } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
+import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { FLASH_SALE_ROUTING_KEYS } from '@modules/flash-sale/constants/flash-sale-events';
 import { INVENTORY_ROUTING_KEYS } from '@modules/stock/constants/inventory-events';
@@ -159,7 +160,7 @@ export class FlashSaleReconcileService {
                     const productId = productIdBySku.get(item.skuId);
                     if (productId) {
                         await this.outbox.writeEvent(tx, {
-                            aggregateType: 'Inventory',
+                            aggregateType: OUTBOX_AGGREGATE_TYPES.INVENTORY,
                             aggregateId: item.skuId,
                             eventType: INVENTORY_ROUTING_KEYS.CHANGED,
                             payload: { skuId: item.skuId, productId },
@@ -182,7 +183,7 @@ export class FlashSaleReconcileService {
                     data: { status: FlashSaleCampaignStatus.ENDED },
                 });
                 await this.outbox.writeEvent(tx, {
-                    aggregateType: 'FlashSaleCampaign',
+                    aggregateType: OUTBOX_AGGREGATE_TYPES.FLASH_SALE_CAMPAIGN,
                     aggregateId: campaignId,
                     eventType: FLASH_SALE_ROUTING_KEYS.CAMPAIGN_ENDED,
                     payload: { campaignId, affectedProductIds },
@@ -217,7 +218,7 @@ export class FlashSaleReconcileService {
                 const productId = productIdBySku.get(item.skuId);
                 if (productId) {
                     await this.outbox.writeEvent(tx, {
-                        aggregateType: 'Inventory',
+                        aggregateType: OUTBOX_AGGREGATE_TYPES.INVENTORY,
                         aggregateId: item.skuId,
                         eventType: INVENTORY_ROUTING_KEYS.CHANGED,
                         payload: { skuId: item.skuId, productId },

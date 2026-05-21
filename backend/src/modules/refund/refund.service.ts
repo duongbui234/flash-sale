@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from 'src/core/audit/audit.service';
 import { PrismaService } from 'src/core/database/prisma.service';
+import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { PaymentService } from '@modules/payment/payment.service';
 import { OrderStatus, PaymentStatus, Prisma, RefundRequestStatus } from 'src/generated/prisma/client';
@@ -168,7 +169,7 @@ export class RefundService {
             });
 
             await this.outboxWriter.writeEvent(tx, {
-                aggregateType: 'RefundRequest',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.REFUND_REQUEST,
                 aggregateId: id,
                 eventType: REFUND_ROUTING_KEYS.APPROVED,
                 payload: {
@@ -207,7 +208,7 @@ export class RefundService {
 
             const req = await tx.refundRequest.findUniqueOrThrow({ where: { id } });
             await this.outboxWriter.writeEvent(tx, {
-                aggregateType: 'RefundRequest',
+                aggregateType: OUTBOX_AGGREGATE_TYPES.REFUND_REQUEST,
                 aggregateId: id,
                 eventType: REFUND_ROUTING_KEYS.REJECTED,
                 payload: { refundRequestId: id, orderId: req.orderId, buyerId: req.userId, reason: adminNote },

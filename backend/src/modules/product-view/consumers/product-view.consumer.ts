@@ -5,6 +5,7 @@ import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { BaseConsumer } from 'src/modules/messaging/consumers/base-consumer';
 import { ProcessedEventService } from 'src/modules/messaging/consumers/processed-event.service';
+import { OUTBOX_AGGREGATE_TYPES } from 'src/modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from 'src/modules/outbox/outbox-writer.service';
 import {
     REVIEW_DLX_EXCHANGE,
@@ -96,7 +97,7 @@ export class ProductViewConsumer extends BaseConsumer {
      */
     private async emitViewUpdated(tx: Prisma.TransactionClient, productId: string): Promise<void> {
         await this.outbox.writeEvent(tx, {
-            aggregateType: 'ProductView',
+            aggregateType: OUTBOX_AGGREGATE_TYPES.PRODUCT_VIEW,
             aggregateId: productId,
             eventType: PRODUCT_VIEW_ROUTING_KEYS.UPDATED,
             payload: { productId },
