@@ -18,6 +18,11 @@
         "redis-mcp-server",
         "--url", "redis://claude_ro:password@localhost:6379/0"
       ]
+    },
+    "codegraph": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@colbymchenry/codegraph", "serve", "--mcp"]
     }
   }
 }
