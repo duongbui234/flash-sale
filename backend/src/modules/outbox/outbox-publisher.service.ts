@@ -100,62 +100,68 @@ export class OutboxPublisherService {
     async publishPending(): Promise<void> {
         try {
             const startTime = Date.now();
-            const result = await this.prisma.$transaction(async (tx) => {
-                // Lấy batch PENDING events ready to publish (next_retry_at đã qua hoặc null).
-                // FOR UPDATE SKIP LOCKED: mỗi pod lock disjoint rows, không block lẫn nhau.
-                const events = await tx.$queryRaw<OutboxRow[]>`
-                    SELECT id, aggregate_type AS "aggregateType", aggregate_id AS "aggregateId",
-                           event_type AS "eventType", payload, trace_context AS "traceContext",
-                           retry_count AS "retryCount", max_retries AS "maxRetries"
-                    FROM platform.outbox_events
-                    WHERE status = 'PENDING'
-                      AND (next_retry_at IS NULL OR next_retry_at <= NOW())
-                    ORDER BY created_at
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT ${BATCH_SIZE}
-                `;
+            const result = await this.prisma.$transaction(
+                async (tx) => {
+                    // Lấy batch PENDING events ready to publish (next_retry_at đã qua hoặc null).
+                    // FOR UPDATE SKIP LOCKED: mỗi pod lock disjoint rows, không block lẫn nhau.
+                    const events = await tx.$queryRaw<OutboxRow[]>`
+                        SELECT id, aggregate_type AS "aggregateType", aggregate_id AS "aggregateId",
+                            event_type AS "eventType", payload, trace_context AS "traceContext",
+                            retry_count AS "retryCount", max_retries AS "maxRetries"
+                        FROM platform.outbox_events
+                        WHERE status = 'PENDING'
+                        AND (next_retry_at IS NULL OR next_retry_at <= NOW())
+                        ORDER BY created_at
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT ${BATCH_SIZE}
+                    `;
 
-                if (events.length === 0) return { published: 0, failed: 0 };
+                    if (events.length === 0) return { published: 0, failed: 0 };
 
-                let published = 0;
-                let failed = 0;
+                    let published = 0;
+                    let failed = 0;
 
-                for (const event of events) {
-                    const ok = await this.publishOne(event);
-                    if (ok) {
-                        // Mark PUBLISHED — tx vẫn hold lock tới khi commit, an toàn.
-                        await tx.$executeRaw`
-                            UPDATE platform.outbox_events
-                            SET status = 'PUBLISHED', published_at = NOW()
-                            WHERE id = ${event.id}
-                        `;
-                        published++;
-                    } else {
-                        // Retry với exponential backoff retryCount² giây.
-                        const newRetryCount = event.retryCount + 1;
-                        const nextStatus = newRetryCount >= event.maxRetries ? 'FAILED' : 'PENDING';
-                        const delaySec = newRetryCount * newRetryCount;
+                    for (const event of events) {
+                        const ok = await this.publishOne(event);
+                        if (ok) {
+                            // Mark PUBLISHED — tx vẫn hold lock tới khi commit, an toàn.
+                            await tx.$executeRaw`
+                                UPDATE platform.outbox_events
+                                SET status = 'PUBLISHED', published_at = NOW()
+                                WHERE id = ${event.id}
+                            `;
+                            published++;
+                        } else {
+                            // Retry với exponential backoff retryCount² giây.
+                            const newRetryCount = event.retryCount + 1;
+                            const nextStatus = newRetryCount >= event.maxRetries ? 'FAILED' : 'PENDING';
+                            const delaySec = newRetryCount * newRetryCount;
 
-                        await tx.$executeRaw`
-                            UPDATE platform.outbox_events
-                            SET retry_count = ${newRetryCount},
-                                status = ${nextStatus}::"platform"."OutboxStatus",
-                                next_retry_at = NOW() + (${delaySec} || ' seconds')::interval,
-                                last_error = 'AMQP publish returned false'
-                            WHERE id = ${event.id}
-                        `;
-                        failed++;
+                            await tx.$executeRaw`
+                                UPDATE platform.outbox_events
+                                SET retry_count = ${newRetryCount},
+                                    status = ${nextStatus}::"platform"."OutboxStatus",
+                                    next_retry_at = NOW() + (${delaySec} || ' seconds')::interval,
+                                    last_error = 'AMQP publish returned false'
+                                WHERE id = ${event.id}
+                            `;
+                            failed++;
 
-                        if (nextStatus === 'FAILED') {
-                            this.logger.error(
-                                `Outbox event ${event.id} reached max retries (${event.maxRetries}) — marked FAILED. Manual intervention needed.`,
-                            );
+                            if (nextStatus === 'FAILED') {
+                                this.logger.error(
+                                    `Outbox event ${event.id} reached max retries (${event.maxRetries}) — marked FAILED. Manual intervention needed.`,
+                                );
+                            }
                         }
                     }
-                }
 
-                return { published, failed };
-            });
+                    return { published, failed };
+                },
+                // Pass options per-call: Prisma 7 + driver adapter pattern khi extends PrismaClient
+                // có thể không propagate instance-level transactionOptions → fallback default
+                // maxWait 2s gây P2028 transient. Explicit options ở đây fix P2028 spam.
+                { timeout: 30_000, maxWait: 10_000 },
+            );
 
             const duration = Date.now() - startTime;
             if (result.published > 0 || result.failed > 0) {

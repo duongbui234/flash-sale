@@ -7,7 +7,16 @@ import { ConfigService } from '@nestjs/config';
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
     private readonly logger = new Logger(PrismaService.name);
     constructor(private readonly configService: ConfigService) {
-        const adapter = new PrismaPg({ connectionString: configService.getOrThrow<string>('DATABASE_URL') });
+        // Pool config: default pg.Pool max=10 quá nhỏ cho backend này (cron outbox EVERY_SECOND
+        // + N RabbitMQ consumers + N BullMQ workers + saga tx + search bootstrap + HTTP requests).
+        // Pool exhaustion → Prisma $transaction "Unable to start a transaction in the given time" (P2028).
+        // max=30 + connectionTimeout=10s đủ headroom cho dev; production có thể tune theo CPU + workload.
+        const adapter = new PrismaPg({
+            connectionString: configService.getOrThrow<string>('DATABASE_URL'),
+            max: 30,
+            idleTimeoutMillis: 30_000,
+            connectionTimeoutMillis: 10_000,
+        });
         const isProduction = configService.getOrThrow<string>('NODE_ENV') === 'production';
 
         super({
