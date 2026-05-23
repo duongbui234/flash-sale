@@ -2,7 +2,6 @@
 
 import { Store } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Card, CardContent } from '@/components/ui/card';
 import { CartItemRow } from './CartItemRow';
 import { useToggleSelectMutation } from '../hooks/useCartMutations';
 import type { CartShop } from '../types/cart.types';
@@ -17,7 +16,6 @@ export function CartShopCard({ shop }: CartShopCardProps) {
     const someSelected = shop.items.some((i) => i.isSelected) && !allSelected;
 
     const handleToggleAll = (checked: boolean) => {
-        // Toggle từng item — version check đã có ở mutation
         shop.items.forEach((item) => {
             if (item.isSelected !== checked) {
                 toggleSelect.mutate({
@@ -30,24 +28,32 @@ export function CartShopCard({ shop }: CartShopCardProps) {
     };
 
     return (
-        <Card className="mb-3">
-            <CardContent className="p-4">
-                <div className="flex items-center gap-2 pb-3 border-b">
-                    <Checkbox
-                        checked={allSelected}
-                        onCheckedChange={handleToggleAll}
-                        data-state={someSelected ? 'indeterminate' : undefined}
-                    />
-                    <Store className="h-4 w-4 text-muted-foreground" />
-                    <span className="font-medium text-sm">{shop.shopName}</span>
-                </div>
-
-                <div className="mt-1">
-                    {shop.items.map((item) => (
-                        <CartItemRow key={item.id} item={item} />
-                    ))}
-                </div>
-            </CardContent>
-        </Card>
+        <article className="border border-haze bg-card">
+            <div className="flex items-center gap-3 border-b border-haze px-5 py-4">
+                <Checkbox
+                    checked={allSelected}
+                    onCheckedChange={handleToggleAll}
+                    data-state={someSelected ? 'indeterminate' : undefined}
+                />
+                <Store className="h-4 w-4 text-ash" strokeWidth={1.5} />
+                <span className="font-display text-base text-ink tracking-tight">
+                    {shop.shopName}
+                </span>
+            </div>
+            <div>
+                {shop.items.map((item, idx) => (
+                    <div
+                        key={item.id}
+                        className={
+                            idx !== shop.items.length - 1
+                                ? 'border-b border-haze-soft'
+                                : undefined
+                        }
+                    >
+                        <CartItemRow item={item} />
+                    </div>
+                ))}
+            </div>
+        </article>
     );
 }

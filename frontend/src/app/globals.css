@@ -3,13 +3,24 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant ember (&:is(.ember *));
+
+/* ───────────────────────────────────────────────────────────────
+   Editorial chassis — refined neutral palette for catalog,
+   checkout, account. Pairs Fraunces (display) + Geist (body).
+   Flash-sale routes opt-in via the .ember class on a wrapper.
+   ─────────────────────────────────────────────────────────────── */
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
-  --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-sans);
+
+  /* Type stacks — Fraunces serif display + Geist sans body + Geist mono */
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", monospace;
+  --font-display: var(--font-fraunces), Georgia, "Times New Roman", serif;
+  --font-heading: var(--font-fraunces), Georgia, serif;
+
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -39,6 +50,20 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+
+  /* Editorial palette aliases — direct semantic names */
+  --color-bone: var(--bone);
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-ash: var(--ash);
+  --color-haze: var(--haze);
+  --color-ember: var(--ember);
+  --color-ember-soft: var(--ember-soft);
+  --color-amber-glow: var(--amber-glow);
+  --color-moss: var(--moss);
+  --color-rust: var(--rust);
+  --color-velvet: var(--velvet);
+
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -48,73 +73,117 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* ── Editorial chassis (default) ──────────────────────────── */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  /* Semantic palette */
+  --bone: #f5f1eb;          /* warm off-white — primary background */
+  --paper: #ffffff;         /* card/surface */
+  --ink: #0f0f0f;           /* primary text */
+  --ink-2: #1f1f1f;         /* heading/secondary surface */
+  --ash: #5a5853;           /* muted text */
+  --haze: #d9d3c7;          /* borders, dividers */
+  --haze-soft: #ece6da;     /* very subtle separator */
+  --ember: #d24329;         /* flash-sale primary (used as accent in chassis) */
+  --ember-soft: #f3d9d1;    /* ember tint background */
+  --amber-glow: #e8a23a;    /* warm urgency hover */
+  --moss: #4f6c4f;          /* success */
+  --rust: #a8341c;          /* danger */
+  --velvet: #0a0a0a;        /* deep background for showtime */
+
+  /* shadcn token mapping → editorial palette */
+  --background: var(--bone);
+  --foreground: var(--ink);
+  --card: var(--paper);
+  --card-foreground: var(--ink);
+  --popover: var(--paper);
+  --popover-foreground: var(--ink);
+  --primary: var(--ink);
+  --primary-foreground: var(--bone);
+  --secondary: #ebe6da;
+  --secondary-foreground: var(--ink);
+  --muted: #ece8df;
+  --muted-foreground: var(--ash);
+  --accent: var(--ember-soft);
+  --accent-foreground: var(--rust);
+  --destructive: var(--rust);
+  --border: var(--haze);
+  --input: var(--haze);
+  --ring: #b3aa97;
+
+  --chart-1: #d24329;
+  --chart-2: #4f6c4f;
+  --chart-3: #e8a23a;
+  --chart-4: #5a5853;
+  --chart-5: #1f1f1f;
+
+  --radius: 0.5rem;
+
+  --sidebar: var(--paper);
+  --sidebar-foreground: var(--ink);
+  --sidebar-primary: var(--ink);
+  --sidebar-primary-foreground: var(--bone);
+  --sidebar-accent: var(--haze-soft);
+  --sidebar-accent-foreground: var(--ink);
+  --sidebar-border: var(--haze);
+  --sidebar-ring: #b3aa97;
 }
 
+/* ── Flash-sale showtime mode ─────────────────────────────────
+   Wrap a page subtree in <div className="ember">  to opt-in.
+   Inverts the chassis to deep velvet + ember + amber pulses.
+   ────────────────────────────────────────────────────────────── */
+.ember {
+  --background: var(--velvet);
+  --foreground: #f5f1eb;
+  --card: #161616;
+  --card-foreground: #f5f1eb;
+  --popover: #161616;
+  --popover-foreground: #f5f1eb;
+  --primary: #ff4d29;
+  --primary-foreground: #0a0a0a;
+  --secondary: #1f1f1f;
+  --secondary-foreground: #f5f1eb;
+  --muted: #1a1a1a;
+  --muted-foreground: #a8a39a;
+  --accent: #ff4d29;
+  --accent-foreground: #0a0a0a;
+  --destructive: #ff6b4a;
+  --border: rgba(255, 77, 41, 0.18);
+  --input: rgba(255, 255, 255, 0.08);
+  --ring: #ff4d29;
+
+  background-color: var(--velvet);
+  color: #f5f1eb;
+}
+
+/* ── Dark mode (system) ───────────────────────────────────── */
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #0a0a0a;
+  --foreground: #f5f1eb;
+  --card: #161616;
+  --card-foreground: #f5f1eb;
+  --popover: #161616;
+  --popover-foreground: #f5f1eb;
+  --primary: #f5f1eb;
+  --primary-foreground: #0a0a0a;
+  --secondary: #1f1f1f;
+  --secondary-foreground: #f5f1eb;
+  --muted: #1f1f1f;
+  --muted-foreground: #a8a39a;
+  --accent: #1f1f1f;
+  --accent-foreground: #f5f1eb;
+  --destructive: #c84a30;
+  --border: rgba(255, 255, 255, 0.12);
+  --input: rgba(255, 255, 255, 0.15);
+  --ring: #8a857a;
+  --sidebar: #0f0f0f;
+  --sidebar-foreground: #f5f1eb;
+  --sidebar-primary: #f5f1eb;
+  --sidebar-primary-foreground: #0a0a0a;
+  --sidebar-accent: #1a1a1a;
+  --sidebar-accent-foreground: #f5f1eb;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-ring: #8a857a;
 }
 
 @layer base {
@@ -123,8 +192,101 @@
   }
   body {
     @apply bg-background text-foreground;
+    font-family: var(--font-sans);
+    font-feature-settings: "ss01", "cv11";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
   html {
     @apply font-sans;
+  }
+
+  /* Headlines default to Fraunces with optical sizing on */
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    font-optical-sizing: auto;
+    letter-spacing: -0.015em;
+  }
+
+  /* Selection — ember tint on bone */
+  ::selection {
+    background: var(--ember);
+    color: var(--bone);
+  }
+}
+
+/* ── Editorial utilities ─────────────────────────────────── */
+@layer utilities {
+  .font-display {
+    font-family: var(--font-display);
+    font-optical-sizing: auto;
+  }
+  .font-body {
+    font-family: var(--font-sans);
+  }
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+  /* Tiny SHOUTY label used over hero blocks, sections, eyebrows */
+  .eyebrow {
+    font-family: var(--font-sans);
+    font-size: 0.6875rem;       /* 11px */
+    font-weight: 500;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--ash);
+  }
+  /* Numerical tabular variant for prices, countdowns, SKUs */
+  .tabular {
+    font-feature-settings: "tnum" 1, "lnum" 1;
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+  /* Decorative full-width hairline rule */
+  .rule {
+    height: 1px;
+    background: var(--haze);
+    width: 100%;
+  }
+  /* Grain overlay — apply to hero blocks for analog depth */
+  .grain::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.05;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%25' height='100%25' filter='url(%23n)' opacity='0.6'/></svg>");
+  }
+  /* Marquee track for flash-sale strip */
+  .marquee {
+    animation: marquee 28s linear infinite;
+  }
+  @keyframes marquee {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+  }
+  /* Slow pulse for ember countdowns */
+  .pulse-ember {
+    animation: pulse-ember 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse-ember {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(255, 77, 41, 0.35); }
+    50% { box-shadow: 0 0 0 8px rgba(255, 77, 41, 0); }
+  }
+  /* Editorial reveal — used as inline animation-delay on hero stagger */
+  .reveal {
+    animation: reveal 0.7s cubic-bezier(0.2, 0.7, 0, 1) both;
+  }
+  @keyframes reveal {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  /* Hover lift for product cards — restrained, no shadow blowup */
+  .lift {
+    transition: transform 0.35s cubic-bezier(0.2, 0.7, 0, 1),
+                border-color 0.35s ease;
+  }
+  .lift:hover {
+    transform: translateY(-2px);
   }
 }

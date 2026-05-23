@@ -8,8 +8,7 @@ import { ChevronLeft, ChevronRight, LogOut, Home } from 'lucide-react';
 import { useAuthStore } from '@/modules/auth';
 import { SIDEBAR_SECTIONS } from '@/config/sidebar.config';
 import type { SidebarItem } from '@/config/sidebar.config';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { BrandMark } from '@/shared/components/layout/BrandMark';
 import { cn } from '@/lib/utils';
 
 export function DashboardSidebar() {
@@ -22,47 +21,50 @@ export function DashboardSidebar() {
     return (
         <aside
             className={cn(
-                'flex h-screen flex-col border-r bg-card transition-all duration-300 ease-in-out',
-                collapsed ? 'w-[72px]' : 'w-64',
+                'sticky top-0 flex h-screen flex-col border-r border-haze bg-card transition-[width] duration-300 ease-in-out',
+                collapsed ? 'w-[68px]' : 'w-64',
             )}
         >
-            {/* Header */}
-            <div className="flex h-16 items-center border-b px-4">
-                <div className={cn('flex items-center gap-2 overflow-hidden', collapsed && 'justify-center w-full')}>
-                    <span className="text-xl flex-shrink-0">⚡</span>
-                    {!collapsed && (
-                        <span className="text-lg font-bold whitespace-nowrap">Flash Sale</span>
-                    )}
-                </div>
+            {/* Brand */}
+            <div
+                className={cn(
+                    'flex h-16 items-center border-b border-haze',
+                    collapsed ? 'justify-center px-2' : 'px-5',
+                )}
+            >
+                {collapsed ? (
+                    <BrandMark size="sm" href="/dashboard/products" />
+                ) : (
+                    <BrandMark size="md" href="/dashboard/products" />
+                )}
             </div>
 
-            {/* Role Badge */}
-            {user && !collapsed && (
-                <div className="px-4 py-3 border-b">
-                    <div className="flex items-center gap-2">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground flex-shrink-0">
-                            {user.role[0]}
-                        </div>
-                        <div className="overflow-hidden">
-                            <Badge variant="secondary" className="text-xs">{user.role}</Badge>
-                            <p className="text-xs text-muted-foreground truncate mt-0.5">{user.id.slice(0, 8)}...</p>
-                        </div>
-                    </div>
-                </div>
-            )}
-            {user && collapsed && (
-                <div className="flex justify-center py-3 border-b">
-                    <div
-                        className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground"
-                        title={user.role}
-                    >
+            {/* Role chip */}
+            {user && (
+                <div
+                    className={cn(
+                        'flex items-center gap-3 border-b border-haze px-4 py-4',
+                        collapsed && 'justify-center px-2',
+                    )}
+                >
+                    <div className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-bone text-xs font-medium">
                         {user.role[0]}
                     </div>
+                    {!collapsed && (
+                        <div className="overflow-hidden">
+                            <p className="text-[10px] uppercase tracking-[0.18em] text-ash">
+                                {user.role}
+                            </p>
+                            <p className="font-mono tabular text-xs text-ink/80 truncate">
+                                {user.id.slice(0, 8)}…
+                            </p>
+                        </div>
+                    )}
                 </div>
             )}
 
             {/* Navigation */}
-            <nav className="flex-1 overflow-y-auto px-3 py-4">
+            <nav className="flex-1 overflow-y-auto px-2 py-4">
                 {SIDEBAR_SECTIONS.map((section) => {
                     const visibleItems = section.items.filter(
                         (item) => !item.permission || can(item.permission),
@@ -72,12 +74,10 @@ export function DashboardSidebar() {
                     return (
                         <div key={section.title} className="mb-6">
                             {!collapsed && (
-                                <h3 className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                    {section.title}
-                                </h3>
+                                <h3 className="mb-2 px-3 eyebrow text-ash">{section.title}</h3>
                             )}
-                            {collapsed && <div className="mb-2 mx-3 border-t" />}
-                            <ul className="space-y-1">
+                            {collapsed && <div className="mb-2 mx-3 rule" />}
+                            <ul className="space-y-0.5">
                                 {visibleItems.map((item) => (
                                     <SidebarLink
                                         key={item.href}
@@ -92,48 +92,45 @@ export function DashboardSidebar() {
                 })}
             </nav>
 
-            {/* Footer Actions */}
-            <div className="border-t p-3 space-y-1">
+            {/* Footer */}
+            <div className="border-t border-haze p-2 space-y-1">
                 <Link
                     href="/"
-                    title="Về trang chủ"
+                    title="Về cửa hàng"
                     className={cn(
-                        'flex items-center rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
-                        collapsed ? 'justify-center' : '',
+                        'flex items-center rounded-sm px-3 py-2.5 text-sm font-medium text-ash hover:bg-haze-soft hover:text-ink transition-colors',
+                        collapsed && 'justify-center',
                     )}
                 >
-                    <Home className="h-5 w-5 flex-shrink-0" />
-                    {!collapsed && <span className="ml-3">Về trang chủ</span>}
+                    <Home className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                    {!collapsed && <span className="ml-3">Về cửa hàng</span>}
                 </Link>
 
-                <Button
-                    variant="ghost"
-                    size="sm"
+                <button
+                    type="button"
                     onClick={logout}
-                    className={cn(
-                        'w-full text-destructive hover:text-destructive hover:bg-destructive/10',
-                        collapsed ? 'justify-center px-0' : 'justify-start',
-                    )}
                     title="Đăng xuất"
+                    className={cn(
+                        'flex w-full items-center rounded-sm px-3 py-2.5 text-sm font-medium text-rust hover:bg-rust/10 transition-colors',
+                        collapsed && 'justify-center',
+                    )}
                 >
-                    <LogOut className="h-5 w-5 flex-shrink-0" />
+                    <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.5} />
                     {!collapsed && <span className="ml-3">Đăng xuất</span>}
-                </Button>
+                </button>
 
-                {/* Collapse Toggle */}
-                <Button
-                    variant="ghost"
-                    size="sm"
+                <button
+                    type="button"
                     onClick={() => setCollapsed(!collapsed)}
-                    className="w-full justify-center text-muted-foreground"
-                    title={collapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'}
+                    className="flex w-full items-center justify-center rounded-sm px-3 py-2 text-sm text-ash hover:bg-haze-soft hover:text-ink transition-colors"
+                    title={collapsed ? 'Mở rộng' : 'Thu gọn'}
                 >
                     {collapsed ? (
-                        <ChevronRight className="h-5 w-5" />
+                        <ChevronRight className="h-4 w-4" />
                     ) : (
-                        <ChevronLeft className="h-5 w-5" />
+                        <ChevronLeft className="h-4 w-4" />
                     )}
-                </Button>
+                </button>
             </div>
         </aside>
     );
@@ -149,31 +146,24 @@ function SidebarLink({
     collapsed: boolean;
 }) {
     const Icon = item.icon;
-
     return (
         <li>
             <Link
                 href={item.href}
                 title={collapsed ? item.label : undefined}
                 className={cn(
-                    'group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200',
+                    'group relative flex items-center gap-3 rounded-sm px-3 py-2.5 text-sm font-medium transition-colors',
                     collapsed && 'justify-center',
                     isActive
-                        ? 'bg-accent text-accent-foreground shadow-sm'
-                        : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                        ? 'bg-ink text-bone'
+                        : 'text-ink/80 hover:bg-haze-soft hover:text-ink',
                 )}
             >
-                <Icon
-                    className={cn(
-                        'h-5 w-5 flex-shrink-0 transition-colors',
-                        isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground',
-                    )}
-                />
-                {!collapsed && <span>{item.label}</span>}
+                <Icon className={cn('h-4 w-4 shrink-0')} />
+                {!collapsed && <span className="truncate">{item.label}</span>}
 
-                {/* Tooltip on hover when collapsed */}
                 {collapsed && (
-                    <span className="pointer-events-none absolute left-full ml-2 hidden whitespace-nowrap rounded-md bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-lg border group-hover:block z-50">
+                    <span className="pointer-events-none absolute left-full ml-2 hidden whitespace-nowrap rounded-sm bg-ink px-2.5 py-1 text-xs text-bone shadow-lg group-hover:block z-50">
                         {item.label}
                     </span>
                 )}

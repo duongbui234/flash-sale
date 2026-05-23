@@ -3,24 +3,31 @@
 import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { Menu } from 'lucide-react';
+import { Menu, SlidersHorizontal, Plus, Flame } from 'lucide-react';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 
 import { ProductCard, useProductsQuery } from '@/modules/product';
 import { Authorized, PERMISSIONS } from '@/modules/auth';
 import { CategorySidebar, CategoryBreadcrumb } from '@/modules/category';
-import { Button } from '@/components/ui/button';
+import { Container } from '@/shared/components/layout';
 import { ROUTES } from '@/config/routes';
+import { cn } from '@/lib/utils';
 
 type ProductSort = 'recent' | 'popular' | 'price_asc' | 'price_desc';
 
+const sortLabels: Record<ProductSort, string> = {
+    recent: 'Mới nhất',
+    popular: 'Phổ biến',
+    price_asc: 'Giá thấp → cao',
+    price_desc: 'Giá cao → thấp',
+};
+
 export default function ProductsPage() {
-    const limit = 20;
+    const limit = 24;
     const router = useRouter();
     const searchParams = useSearchParams();
     const categoryId = searchParams.get('categoryId') || null;
 
-    // Phase 5.6 — sort + flash sale filter state (local, không sync URL để giữ scope diff nhỏ).
     const [sort, setSort] = useState<ProductSort>('recent');
     const [isFlashSale, setIsFlashSale] = useState(false);
 
@@ -34,8 +41,6 @@ export default function ProductsPage() {
 
     const [drawerOpen, setDrawerOpen] = useState(false);
 
-    // Đồng bộ click sidebar → URL searchParam, giữ các param khác (search/sort/price) cho tương lai.
-    // Slug không dùng trong filter mode (chỉ cần id) — prefix `_` để báo hiệu intentionally unused.
     const handleSelectCategory = (id: string, _slug: string) => {
         void _slug;
         const params = new URLSearchParams(searchParams.toString());
@@ -47,114 +52,193 @@ export default function ProductsPage() {
     };
 
     return (
-        <div className="min-h-screen bg-gray-50">
-            <div className="mx-auto max-w-7xl px-4 py-6">
-                {/* Trigger drawer trên mobile (<lg). Desktop dùng aside cố định bên trái. */}
-                <div className="lg:hidden mb-4">
-                    <Button variant="outline" size="sm" onClick={() => setDrawerOpen(true)}>
-                        <Menu className="h-4 w-4 mr-2" />
+        <div className="bg-bone">
+            {/* Editorial section title strip */}
+            <section className="border-b border-haze bg-bone">
+                <Container size="xl" className="flex flex-col gap-4 py-12 md:flex-row md:items-end md:justify-between md:py-16">
+                    <div>
+                        <p className="eyebrow">Cửa hàng</p>
+                        <h1 className="mt-2 font-display text-4xl md:text-5xl tracking-tight text-ink">
+                            Tất cả sản phẩm
+                        </h1>
+                        <p className="mt-2 text-sm text-ash">
+                            {products.length > 0
+                                ? `${products.length} sản phẩm đang hiển thị`
+                                : 'Đang tải các sản phẩm trên kệ…'}
+                        </p>
+                    </div>
+                    <Authorized permission={PERMISSIONS.PRODUCT.CREATE}>
+                        <Link
+                            href={ROUTES.DASHBOARD.PRODUCTS_NEW}
+                            className="self-start md:self-auto inline-flex items-center gap-2 bg-ink text-bone px-5 py-3 text-[12px] font-medium tracking-[0.15em] uppercase hover:bg-rust transition-colors"
+                        >
+                            <Plus className="h-4 w-4" />
+                            Sản phẩm mới
+                        </Link>
+                    </Authorized>
+                </Container>
+            </section>
+
+            <Container size="xl" className="grid gap-10 py-10 lg:grid-cols-[240px_1fr] lg:gap-12">
+                {/* Mobile filter trigger */}
+                <div className="flex items-center justify-between lg:hidden">
+                    <button
+                        type="button"
+                        onClick={() => setDrawerOpen(true)}
+                        className="inline-flex items-center gap-2 border border-ink px-4 py-2.5 text-[12px] font-medium tracking-[0.15em] uppercase text-ink"
+                    >
+                        <Menu className="h-4 w-4" />
                         Danh mục
-                    </Button>
+                    </button>
+                    <select
+                        value={sort}
+                        onChange={(e) => setSort(e.target.value as ProductSort)}
+                        className="border border-haze bg-card px-3 py-2.5 text-sm text-ink"
+                        aria-label="Sắp xếp"
+                    >
+                        {(Object.entries(sortLabels) as [ProductSort, string][]).map(([k, v]) => (
+                            <option key={k} value={k}>
+                                {v}
+                            </option>
+                        ))}
+                    </select>
                 </div>
 
-                <div className="flex gap-6">
-                    <aside className="hidden lg:block w-60 shrink-0">
-                        <h2 className="font-semibold mb-3 px-2">Danh mục</h2>
-                        <CategorySidebar selectedId={categoryId} onSelect={handleSelectCategory} />
-                    </aside>
-
-                    <main className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between mb-4 gap-2 flex-wrap">
-                            <h1 className="text-2xl font-bold text-gray-900">Sản phẩm ({products.length})</h1>
-                            <Authorized permission={PERMISSIONS.PRODUCT.CREATE}>
-                                <Link
-                                    href={ROUTES.ADMIN.PRODUCTS_NEW}
-                                    className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium transition-colors"
-                                >
-                                    + Tạo sản phẩm
-                                </Link>
-                            </Authorized>
+                {/* Desktop sidebar */}
+                <aside className="hidden lg:block">
+                    <div className="sticky top-28 space-y-8">
+                        <div>
+                            <h3 className="eyebrow mb-4">Danh mục</h3>
+                            <CategorySidebar selectedId={categoryId} onSelect={handleSelectCategory} />
                         </div>
 
-                        {categoryId && (
-                            <div className="mb-4">
-                                <CategoryBreadcrumb categoryId={categoryId} mode="filter" />
-                            </div>
-                        )}
+                        <div className="rule" />
 
-                        {/* Phase 5.6 — Flash Sale toggle + sort dropdown.
-                            Đặt sau breadcrumb để giữ thứ tự visual: category → filter chips → grid. */}
-                        <div className="flex items-center gap-3 mb-4">
+                        <div>
+                            <h3 className="eyebrow mb-3 flex items-center gap-1.5">
+                                <SlidersHorizontal className="h-3 w-3" />
+                                Bộ lọc
+                            </h3>
                             <button
                                 type="button"
                                 onClick={() => setIsFlashSale((v) => !v)}
-                                className={`px-3 py-1.5 rounded-full border text-sm transition-colors ${
+                                className={cn(
+                                    'flex w-full items-center justify-between border px-4 py-3 text-sm transition-colors',
                                     isFlashSale
-                                        ? 'bg-red-500 text-white border-red-500'
-                                        : 'bg-white text-gray-700 hover:bg-red-50'
-                                }`}
+                                        ? 'border-ember bg-ember-soft text-rust'
+                                        : 'border-haze hover:border-ink text-ink',
+                                )}
                             >
-                                🔥 Flash Sale
+                                <span className="inline-flex items-center gap-2">
+                                    <Flame className="h-4 w-4" />
+                                    Đang flash sale
+                                </span>
+                                <span className="font-mono tabular text-xs">
+                                    {isFlashSale ? 'ON' : 'OFF'}
+                                </span>
                             </button>
+                        </div>
+                    </div>
+                </aside>
+
+                <main className="min-w-0">
+                    {/* Desktop sort row */}
+                    <div className="hidden lg:flex items-center justify-between border-b border-haze pb-4 mb-8">
+                        {categoryId ? (
+                            <CategoryBreadcrumb categoryId={categoryId} mode="filter" />
+                        ) : (
+                            <span className="text-sm text-ash">Toàn bộ kệ hàng</span>
+                        )}
+                        <div className="flex items-center gap-3">
+                            <span className="text-[11px] uppercase tracking-[0.18em] text-ash">
+                                Sắp xếp
+                            </span>
                             <select
                                 value={sort}
                                 onChange={(e) => setSort(e.target.value as ProductSort)}
-                                className="ml-auto border rounded px-2 py-1 text-sm bg-white"
+                                className="border-b border-ink bg-transparent py-1 text-sm text-ink focus:outline-none"
                             >
-                                <option value="recent">Mới nhất</option>
-                                <option value="popular">Phổ biến</option>
-                                <option value="price_asc">Giá thấp → cao</option>
-                                <option value="price_desc">Giá cao → thấp</option>
+                                {(Object.entries(sortLabels) as [ProductSort, string][]).map(([k, v]) => (
+                                    <option key={k} value={k}>
+                                        {v}
+                                    </option>
+                                ))}
                             </select>
                         </div>
+                    </div>
 
-                        {isPending ? (
-                            <div className="text-center py-20 text-gray-400">Đang tải...</div>
-                        ) : products.length === 0 ? (
-                            <div className="text-center py-20">
-                                <p className="text-gray-500 mb-4">Không có sản phẩm trong danh mục này</p>
-                                {categoryId && (
-                                    <button
-                                        onClick={() => handleSelectCategory('', '')}
-                                        className="text-blue-600 hover:underline text-sm"
-                                    >
-                                        Xem tất cả sản phẩm
-                                    </button>
-                                )}
-                            </div>
-                        ) : (
-                            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-                                {products.map((product) => (
-                                    <Link key={product.id} href={`/products/${product.id}`}>
-                                        <ProductCard product={product} />
-                                    </Link>
-                                ))}
-                            </div>
-                        )}
-
-                        {hasNextPage && (
-                            <div className="mt-8 flex justify-center">
+                    {isPending ? (
+                        <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4">
+                            {Array.from({ length: 12 }).map((_, i) => (
+                                <div key={i} className="aspect-[4/5] animate-pulse border border-haze bg-haze-soft" />
+                            ))}
+                        </div>
+                    ) : products.length === 0 ? (
+                        <div className="border border-haze py-24 text-center bg-card">
+                            <p className="font-display text-2xl text-ink mb-2">Chưa có sản phẩm</p>
+                            <p className="text-sm text-ash mb-6">Phiên chưa lên kệ hoặc danh mục này trống.</p>
+                            {categoryId && (
                                 <button
-                                    onClick={() => fetchNextPage()}
-                                    disabled={isFetchingNextPage}
-                                    className="rounded-lg border px-6 py-2 text-sm hover:bg-gray-100 disabled:opacity-50"
+                                    onClick={() => handleSelectCategory('', '')}
+                                    className="text-sm text-ink underline underline-offset-4 hover:text-ember"
                                 >
-                                    {isFetchingNextPage ? 'Đang tải...' : 'Tải thêm'}
+                                    Xem tất cả sản phẩm
                                 </button>
-                            </div>
-                        )}
-                    </main>
-                </div>
-            </div>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4">
+                            {products.map((product) => (
+                                <Link key={product.id} href={`/products/${product.id}`}>
+                                    <ProductCard product={product} />
+                                </Link>
+                            ))}
+                        </div>
+                    )}
 
-            {/* Mobile drawer trượt từ trái — dùng @base-ui Dialog primitive trực tiếp để override
-                positioning (Dialog wrapper centered, không phù hợp với drawer). */}
+                    {hasNextPage && (
+                        <div className="mt-12 flex justify-center">
+                            <button
+                                onClick={() => fetchNextPage()}
+                                disabled={isFetchingNextPage}
+                                className="border border-ink bg-card px-8 py-3 text-[12px] font-medium tracking-[0.15em] uppercase text-ink hover:bg-ink hover:text-bone transition-colors disabled:opacity-50"
+                            >
+                                {isFetchingNextPage ? 'Đang tải…' : 'Xem thêm'}
+                            </button>
+                        </div>
+                    )}
+                </main>
+            </Container>
+
+            {/* Mobile drawer */}
             <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
                 <DialogPrimitive.Portal>
-                    <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/40 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 duration-150" />
-                    <DialogPrimitive.Popup className="fixed top-0 left-0 z-50 h-full w-72 max-w-[85vw] bg-background p-4 shadow-xl outline-none data-open:animate-in data-open:slide-in-from-left data-closed:animate-out data-closed:slide-out-to-left duration-200 overflow-y-auto">
-                        <DialogPrimitive.Title className="font-semibold mb-3">Danh mục</DialogPrimitive.Title>
+                    <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-ink/40 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 duration-150" />
+                    <DialogPrimitive.Popup className="fixed top-0 left-0 z-50 h-full w-80 max-w-[85vw] bg-bone p-6 shadow-xl outline-none data-open:animate-in data-open:slide-in-from-left data-closed:animate-out data-closed:slide-out-to-left duration-200 overflow-y-auto">
+                        <DialogPrimitive.Title className="eyebrow mb-5 block">Danh mục</DialogPrimitive.Title>
                         <CategorySidebar selectedId={categoryId} onSelect={handleSelectCategory} />
+                        <div className="rule my-8" />
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setIsFlashSale((v) => !v);
+                                setDrawerOpen(false);
+                            }}
+                            className={cn(
+                                'flex w-full items-center justify-between border px-4 py-3 text-sm',
+                                isFlashSale
+                                    ? 'border-ember bg-ember-soft text-rust'
+                                    : 'border-haze text-ink',
+                            )}
+                        >
+                            <span className="inline-flex items-center gap-2">
+                                <Flame className="h-4 w-4" />
+                                Đang flash sale
+                            </span>
+                            <span className="font-mono tabular text-xs">
+                                {isFlashSale ? 'ON' : 'OFF'}
+                            </span>
+                        </button>
                     </DialogPrimitive.Popup>
                 </DialogPrimitive.Portal>
             </DialogPrimitive.Root>

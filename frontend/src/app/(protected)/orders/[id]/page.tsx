@@ -3,12 +3,11 @@
 import { use, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { ChevronLeft } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
-import { ROUTES } from '@/config/routes';
+import { ChevronLeft, MapPin, Package } from 'lucide-react';
+import { Container } from '@/shared/components/layout';
 import { Button } from '@/components/ui/button';
+import { ROUTES } from '@/config/routes';
+import { cn } from '@/lib/utils';
 import {
     useOrderDetailQuery,
     useOrderTimelineQuery,
@@ -37,7 +36,30 @@ interface PageProps {
 }
 
 const formatVND = (amount: string | number) =>
-    new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(Number(amount));
+    new Intl.NumberFormat('vi-VN', {
+        style: 'currency',
+        currency: 'VND',
+        maximumFractionDigits: 0,
+    }).format(Number(amount));
+
+function Block({
+    eyebrow,
+    children,
+    className,
+}: {
+    eyebrow: string;
+    children: React.ReactNode;
+    className?: string;
+}) {
+    return (
+        <section className={cn('border border-haze bg-card', className)}>
+            <header className="border-b border-haze px-5 py-3.5">
+                <p className="eyebrow">{eyebrow}</p>
+            </header>
+            <div className="px-5 py-5">{children}</div>
+        </section>
+    );
+}
 
 export default function BuyerOrderDetailPage({ params }: PageProps) {
     const { id } = use(params);
@@ -47,86 +69,77 @@ export default function BuyerOrderDetailPage({ params }: PageProps) {
     const { data: refundList } = useMyRefundRequestsQuery();
     const [cancelOpen, setCancelOpen] = useState(false);
     const [refundOpen, setRefundOpen] = useState(false);
-    // Phase 5.5 — id của OrderItem đang được chọn để mở modal review (null = đóng).
     const [reviewingItem, setReviewingItem] = useState<{ id: string; productId: string } | null>(null);
 
     if (isLoading) {
         return (
-            <div className="max-w-[800px] mx-auto p-4 space-y-4">
-                <Skeleton className="h-8 w-1/3" />
-                <Skeleton className="h-32 w-full" />
-                <Skeleton className="h-24 w-full" />
-            </div>
+            <Container size="lg" className="py-14 space-y-4">
+                <div className="h-8 w-1/3 animate-pulse bg-haze-soft" />
+                <div className="h-32 w-full animate-pulse bg-haze-soft" />
+                <div className="h-48 w-full animate-pulse bg-haze-soft" />
+            </Container>
         );
     }
 
     if (error || !order) {
         return (
-            <div className="max-w-[800px] mx-auto p-4">
-                <Card>
-                    <CardContent className="py-8 text-center text-muted-foreground">
-                        Đơn không tồn tại hoặc bạn không có quyền xem.
-                    </CardContent>
-                </Card>
-            </div>
+            <Container size="md" className="py-24 text-center">
+                <p className="font-display text-3xl text-ink mb-2">Không xem được đơn</p>
+                <p className="text-sm text-ash mb-6">
+                    Đơn không tồn tại hoặc bạn không có quyền xem.
+                </p>
+                <Link
+                    href={ROUTES.ORDERS.LIST}
+                    className="inline-flex items-center gap-2 border border-ink px-6 py-3 text-[12px] font-medium tracking-[0.15em] uppercase hover:bg-ink hover:text-bone transition-colors"
+                >
+                    Về danh sách đơn
+                </Link>
+            </Container>
         );
     }
 
-    // Lấy tracking info từ metadata của event SHIPPED trong timeline.
     const shipEvent = timeline?.find((e) => e.toStatus === 'SHIPPED');
     const tracking =
         shipEvent?.metadata && typeof shipEvent.metadata === 'object'
             ? (shipEvent.metadata as { trackingNumber?: string; provider?: ShippingProvider })
             : null;
-    const orderRefund = refundList?.items.find((item) => item.orderId === order.id && item.status !== 'CANCELLED');
+    const orderRefund = refundList?.items.find(
+        (item) => item.orderId === order.id && item.status !== 'CANCELLED',
+    );
     const isRefundEligible =
         !orderRefund &&
         (order.status === 'DELIVERED' || order.status === 'COMPLETED') &&
         !!order.deliveredAt &&
         Date.now() - new Date(order.deliveredAt).getTime() <= 7 * 86_400_000;
-    // Phase 5.5 — gate hiển thị CTA "Đánh giá": chỉ COMPLETED + chưa có refund APPROVED.
-    // BE sẽ enforce lại (rules tại assertReviewable), đây chỉ là UX guard.
     const isReviewable =
         order.status === 'COMPLETED' &&
         (!orderRefund || orderRefund.status !== 'APPROVED');
 
     return (
-        <div className="max-w-[800px] mx-auto p-4 space-y-4">
+        <Container size="lg" className="py-10 md:py-14 space-y-6">
             <div className="flex items-center justify-between">
                 <Link
                     href={ROUTES.ORDERS.LIST}
-                    className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground"
+                    className="group inline-flex items-center gap-1.5 text-sm text-ash hover:text-ink transition-colors"
                 >
-                    <ChevronLeft className="h-4 w-4 mr-1" />
-                    Đơn mua
+                    <ChevronLeft className="h-4 w-4 transition-transform group-hover:-translate-x-0.5" />
+                    Danh sách đơn
                 </Link>
                 <OrderStatusBadge status={order.status} />
             </div>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-lg">
-                        Đơn hàng <span className="font-mono">#{order.orderNumber}</span>
-                    </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div>
-                        <h3 className="text-sm font-semibold mb-1">Cửa hàng</h3>
-                        <p className="text-sm">{order.shopName}</p>
-                    </div>
+            <header className="space-y-2">
+                <p className="font-mono tabular text-xs text-ash">#{order.orderNumber}</p>
+                <h1 className="font-display text-3xl md:text-4xl text-ink tracking-tight">
+                    Đơn từ {order.shopName}
+                </h1>
+            </header>
 
-                    <div>
-                        <h3 className="text-sm font-semibold mb-1">Địa chỉ giao hàng</h3>
-                        <p className="text-sm">{order.shippingAddress.recipientName}</p>
-                        <p className="text-sm text-muted-foreground">{order.shippingAddress.recipientPhone}</p>
-                        <p className="text-sm text-muted-foreground">{order.shippingAddress.addressLine}</p>
-                    </div>
-
-                    <div>
-                        <h3 className="text-sm font-semibold mb-3">Sản phẩm ({order.items.length})</h3>
-                        <div className="space-y-2.5">
+            <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+                <div className="space-y-6 min-w-0">
+                    <Block eyebrow="Sản phẩm">
+                        <div className="space-y-3">
                             {order.items.map((item) => {
-                                // Variant attributes priority: skuAttributes (BE join từ catalog.product_skus) ▸ skuInfo.attributes (snapshot).
                                 const rawAttrs =
                                     (item.skuAttributes as Record<string, unknown> | null | undefined) ??
                                     (item.skuInfo?.attributes as Record<string, unknown> | undefined) ??
@@ -134,7 +147,7 @@ export default function BuyerOrderDetailPage({ params }: PageProps) {
                                 const variantLabel = rawAttrs
                                     ? Object.entries(rawAttrs)
                                           .map(([k, v]) => `${k}: ${String(v)}`)
-                                          .join(' • ')
+                                          .join(' · ')
                                     : null;
                                 const displayName =
                                     item.productName ??
@@ -146,25 +159,16 @@ export default function BuyerOrderDetailPage({ params }: PageProps) {
                                 return (
                                     <div
                                         key={item.id}
-                                        className={cn(
-                                            'group/item flex items-stretch gap-3 rounded-xl border bg-card p-3 transition-all',
-                                            hasLink && 'hover:border-orange-300 hover:shadow-sm',
-                                        )}
+                                        className="flex items-start gap-4 border border-haze-soft bg-bone p-3"
                                     >
-                                        {/* Thumbnail — link wrapper */}
                                         <Link
                                             href={productHref}
                                             aria-disabled={!hasLink}
                                             tabIndex={hasLink ? 0 : -1}
                                             className={cn(
-                                                'relative h-20 w-20 shrink-0 overflow-hidden rounded-lg ring-1 ring-border bg-gradient-to-br from-gray-50 to-gray-100',
-                                                hasLink &&
-                                                    'cursor-pointer transition-transform group-hover/item:scale-[1.03]',
+                                                'relative h-20 w-20 shrink-0 overflow-hidden border border-haze bg-haze-soft',
                                                 !hasLink && 'pointer-events-none',
                                             )}
-                                            onClick={(e) => {
-                                                if (!hasLink) e.preventDefault();
-                                            }}
                                         >
                                             {item.productImg ? (
                                                 <Image
@@ -175,155 +179,158 @@ export default function BuyerOrderDetailPage({ params }: PageProps) {
                                                     className="object-cover"
                                                 />
                                             ) : (
-                                                <div className="grid h-full w-full place-items-center text-3xl select-none">
-                                                    📦
-                                                </div>
+                                                <span className="absolute inset-0 flex items-center justify-center font-display text-3xl text-ink/15">
+                                                    {displayName[0]?.toUpperCase() ?? '·'}
+                                                </span>
                                             )}
                                         </Link>
 
-                                        {/* Info column */}
-                                        <div className="flex min-w-0 flex-1 flex-col justify-between gap-1">
-                                            <div className="min-w-0">
-                                                <Link
-                                                    href={productHref}
-                                                    aria-disabled={!hasLink}
-                                                    tabIndex={hasLink ? 0 : -1}
-                                                    onClick={(e) => {
-                                                        if (!hasLink) e.preventDefault();
-                                                    }}
-                                                    className={cn(
-                                                        'block text-sm font-medium leading-snug line-clamp-2 text-foreground',
-                                                        hasLink
-                                                            ? 'transition-colors hover:text-orange-600 group-hover/item:text-orange-600'
-                                                            : 'pointer-events-none',
-                                                    )}
+                                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                                            <Link
+                                                href={productHref}
+                                                aria-disabled={!hasLink}
+                                                tabIndex={hasLink ? 0 : -1}
+                                                className={cn(
+                                                    'text-sm font-medium text-ink leading-snug line-clamp-2',
+                                                    hasLink && 'hover:text-ember transition-colors',
+                                                    !hasLink && 'pointer-events-none',
+                                                )}
+                                            >
+                                                {displayName}
+                                            </Link>
+                                            {variantLabel && (
+                                                <p className="text-xs text-ash">{variantLabel}</p>
+                                            )}
+                                            <p className="text-xs text-ash tabular">
+                                                {formatVND(item.price)} × {item.quantity}
+                                            </p>
+                                            {isReviewable && item.productId && (
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    className="mt-2 self-start"
+                                                    onClick={() =>
+                                                        setReviewingItem({
+                                                            id: item.id,
+                                                            productId: item.productId!,
+                                                        })
+                                                    }
                                                 >
-                                                    {displayName}
-                                                </Link>
-                                                {variantLabel && (
-                                                    <p className="mt-0.5 text-xs text-muted-foreground line-clamp-1">
-                                                        {variantLabel}
-                                                    </p>
-                                                )}
-                                            </div>
-                                            <div className="flex items-end justify-between gap-3 text-xs">
-                                                <span className="tabular-nums text-muted-foreground">
-                                                    <span className="font-semibold text-foreground">
-                                                        {formatVND(item.price)}
-                                                    </span>
-                                                    <span className="mx-1.5">×</span>
-                                                    <span>{item.quantity}</span>
-                                                </span>
-                                                {isReviewable && item.productId && (
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
-                                                        className="h-8 px-3"
-                                                        onClick={() =>
-                                                            setReviewingItem({
-                                                                id: item.id,
-                                                                productId: item.productId!,
-                                                            })
-                                                        }
-                                                    >
-                                                        Đánh giá
-                                                    </Button>
-                                                )}
-                                            </div>
+                                                    Viết đánh giá
+                                                </Button>
+                                            )}
                                         </div>
                                     </div>
                                 );
                             })}
                         </div>
-                    </div>
-
-                    <div className="border-t pt-3 flex justify-between text-sm">
-                        <span>Tổng cộng</span>
-                        <strong>{formatVND(order.totalPrice)}</strong>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Tracking — chỉ hiện khi đơn đã được ship và có metadata vận chuyển */}
-            {tracking?.trackingNumber && tracking.provider && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="text-base">Theo dõi vận chuyển</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <TrackingDisplay trackingNumber={tracking.trackingNumber} provider={tracking.provider} />
-                    </CardContent>
-                </Card>
-            )}
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-base">Lịch sử trạng thái</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <OrderTimeline events={timeline ?? []} />
-                </CardContent>
-            </Card>
-
-            {/* Nút huỷ đơn — chỉ khả dụng khi trạng thái còn trong PENDING hoặc PAID */}
-            {(order.status === 'PENDING' || order.status === 'PAID') && (
-                <>
-                    <Button variant="outline" className="w-full" onClick={() => setCancelOpen(true)}>
-                        Huỷ đơn
-                    </Button>
-                    <CancelOrderModal orderId={order.id} open={cancelOpen} onClose={() => setCancelOpen(false)} />
-                </>
-            )}
-
-            {/* Nút xác nhận đã nhận hàng — chỉ hiện khi đơn đang ở trạng thái SHIPPED */}
-            {order.status === 'SHIPPED' && (
-                <div className="space-y-2">
-                    <Button
-                        className="w-full"
-                        onClick={() => confirmDeliveredMutation.mutate()}
-                        disabled={confirmDeliveredMutation.isPending}
-                    >
-                        {confirmDeliveredMutation.isPending ? 'Đang xác nhận...' : 'Đã nhận hàng'}
-                    </Button>
-                    <p className="text-xs text-muted-foreground text-center">
-                        Sau 7 ngày kể từ khi giao, đơn sẽ tự động xác nhận hoàn tất
-                    </p>
-                </div>
-            )}
-
-            {orderRefund ? (
-                <Card>
-                    <CardContent className="p-4">
-                        <div className="flex flex-wrap items-center gap-2 text-sm">
-                            <span className="text-muted-foreground">Yêu cầu hoàn tiền:</span>
-                            <RefundRequestStatusBadge status={orderRefund.status} />
-                            {orderRefund.adminNote && (
-                                <span className="text-muted-foreground">Ghi chú: {orderRefund.adminNote}</span>
-                            )}
+                        <div className="mt-5 border-t border-haze pt-4 flex items-baseline justify-between">
+                            <span className="text-sm text-ash">Tổng cộng</span>
+                            <span className="font-display tabular text-2xl text-ink">
+                                {formatVND(order.totalPrice)}
+                            </span>
                         </div>
-                    </CardContent>
-                </Card>
-            ) : isRefundEligible ? (
-                <>
-                    <Button variant="outline" className="w-full" onClick={() => setRefundOpen(true)}>
-                        Yêu cầu hoàn tiền
-                    </Button>
-                    <RefundRequestModal orderId={order.id} open={refundOpen} onOpenChange={setRefundOpen} />
-                </>
-            ) : null}
+                    </Block>
 
-            {/* Link về nhóm đơn cùng đặt (multi-shop checkout) */}
-            {order.groupId && (
-                <Link
-                    href={ROUTES.ORDER.SUCCESS(order.groupId)}
-                    className="text-sm text-primary hover:underline block text-center"
-                >
-                    Xem nhóm đơn cùng đặt
-                </Link>
-            )}
+                    <Block eyebrow="Địa chỉ giao hàng">
+                        <div className="flex gap-3 text-sm">
+                            <MapPin className="h-4 w-4 text-ash mt-0.5 shrink-0" strokeWidth={1.5} />
+                            <div className="space-y-0.5">
+                                <p className="font-medium text-ink">
+                                    {order.shippingAddress.recipientName}
+                                </p>
+                                <p className="text-ash">{order.shippingAddress.recipientPhone}</p>
+                                <p className="text-ash">{order.shippingAddress.addressLine}</p>
+                            </div>
+                        </div>
+                    </Block>
 
-            {/* Phase 5.5 — Modal viết review cho 1 OrderItem cụ thể.
-                onDone đóng modal; toast success/invalidate đã do useCreateReviewMutation lo. */}
+                    {tracking?.trackingNumber && tracking.provider && (
+                        <Block eyebrow="Theo dõi vận chuyển">
+                            <TrackingDisplay
+                                trackingNumber={tracking.trackingNumber}
+                                provider={tracking.provider}
+                            />
+                        </Block>
+                    )}
+                </div>
+
+                <aside className="space-y-4 lg:sticky lg:top-28 lg:self-start">
+                    <Block eyebrow="Lịch sử trạng thái">
+                        <OrderTimeline events={timeline ?? []} />
+                    </Block>
+
+                    {(order.status === 'PENDING' || order.status === 'PAID') && (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => setCancelOpen(true)}
+                                className="w-full border border-rust px-5 py-3 text-[12px] font-medium tracking-[0.15em] uppercase text-rust hover:bg-rust hover:text-bone transition-colors"
+                            >
+                                Huỷ đơn
+                            </button>
+                            <CancelOrderModal
+                                orderId={order.id}
+                                open={cancelOpen}
+                                onClose={() => setCancelOpen(false)}
+                            />
+                        </>
+                    )}
+
+                    {order.status === 'SHIPPED' && (
+                        <div className="space-y-2">
+                            <button
+                                type="button"
+                                onClick={() => confirmDeliveredMutation.mutate()}
+                                disabled={confirmDeliveredMutation.isPending}
+                                className="w-full inline-flex items-center justify-center gap-2 bg-ink px-5 py-3.5 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors disabled:opacity-40"
+                            >
+                                <Package className="h-4 w-4" />
+                                {confirmDeliveredMutation.isPending ? 'Đang xác nhận…' : 'Đã nhận hàng'}
+                            </button>
+                            <p className="text-[10px] text-ash text-center">
+                                Sau 7 ngày, đơn tự động hoàn tất.
+                            </p>
+                        </div>
+                    )}
+
+                    {orderRefund ? (
+                        <Block eyebrow="Yêu cầu hoàn tiền">
+                            <div className="space-y-2">
+                                <RefundRequestStatusBadge status={orderRefund.status} />
+                                {orderRefund.adminNote && (
+                                    <p className="text-xs text-ash">Ghi chú: {orderRefund.adminNote}</p>
+                                )}
+                            </div>
+                        </Block>
+                    ) : isRefundEligible ? (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => setRefundOpen(true)}
+                                className="w-full border border-ink px-5 py-3 text-[12px] font-medium tracking-[0.15em] uppercase text-ink hover:bg-ink hover:text-bone transition-colors"
+                            >
+                                Yêu cầu hoàn tiền
+                            </button>
+                            <RefundRequestModal
+                                orderId={order.id}
+                                open={refundOpen}
+                                onOpenChange={setRefundOpen}
+                            />
+                        </>
+                    ) : null}
+
+                    {order.groupId && (
+                        <Link
+                            href={ROUTES.ORDER.SUCCESS(order.groupId)}
+                            className="block text-center text-sm text-ink underline underline-offset-4 hover:text-ember"
+                        >
+                            Xem nhóm đơn cùng đặt
+                        </Link>
+                    )}
+                </aside>
+            </div>
+
             <Dialog
                 open={!!reviewingItem}
                 onOpenChange={(open) => !open && setReviewingItem(null)}
@@ -341,6 +348,6 @@ export default function BuyerOrderDetailPage({ params }: PageProps) {
                     )}
                 </DialogContent>
             </Dialog>
-        </div>
+        </Container>
     );
 }

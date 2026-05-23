@@ -1,48 +1,49 @@
 'use client';
 
-import { Card, CardContent } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
 import { Package, Clock, Truck } from 'lucide-react';
 import { useSellerStatsQuery } from '../hooks/useSellerStatsQuery';
 
 /**
- * Banner 3 cards trên đầu /dashboard/orders: Cần xác nhận / Đang xử lý / Đang giao 7 ngày.
- * Live update sau confirm/ship/cancel actions qua invalidate sellerStatsKeys.stats.
- * Silent error fallback (return null) — banner là phụ trợ, không nên chặn page chính.
+ * Editorial 3-card stats banner — keeps the data visible but in the
+ * utilitarian palette: subtle haze cards, ink numerals, ash labels.
  */
 export function StatsCardsBanner() {
     const { data, isLoading, isError } = useSellerStatsQuery();
 
     if (isLoading) {
         return (
-            <div className="grid grid-cols-3 gap-3 mb-4">
-                {[...Array(3)].map((_, i) => (
-                    <Skeleton key={i} className="h-20" />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+                {Array.from({ length: 3 }).map((_, i) => (
+                    <div key={i} className="h-24 animate-pulse border border-haze bg-haze-soft" />
                 ))}
             </div>
         );
     }
-    // Lỗi hoặc chưa có data → ẩn banner để không phá layout page.
     if (isError || !data) return null;
 
     const cards = [
-        { label: 'Cần xác nhận', value: data.paid, Icon: Package, color: 'text-orange-600' },
-        { label: 'Đang xử lý', value: data.processing, Icon: Clock, color: 'text-blue-600' },
-        { label: 'Đang giao (7 ngày)', value: data.shipped7d, Icon: Truck, color: 'text-purple-600' },
+        { label: 'Cần xác nhận', value: data.paid, Icon: Package, accent: 'text-ember' },
+        { label: 'Đang xử lý', value: data.processing, Icon: Clock, accent: 'text-amber-glow' },
+        { label: 'Đang giao (7 ngày)', value: data.shipped7d, Icon: Truck, accent: 'text-moss' },
     ];
 
     return (
-        <div className="grid grid-cols-3 gap-3 mb-4">
-            {cards.map(({ label, value, Icon, color }) => (
-                <Card key={label}>
-                    <CardContent className="p-4 flex items-center gap-3">
-                        <Icon className={`h-8 w-8 ${color}`} />
-                        <div>
-                            <p className="text-xs text-muted-foreground">{label}</p>
-                            <p className="text-2xl font-bold">{value}</p>
-                        </div>
-                    </CardContent>
-                </Card>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-8">
+            {cards.map(({ label, value, Icon, accent }) => (
+                <div
+                    key={label}
+                    className="flex items-center gap-4 border border-haze bg-card px-5 py-4"
+                >
+                    <Icon className={`h-7 w-7 ${accent}`} strokeWidth={1.5} />
+                    <div>
+                        <p className="text-[11px] uppercase tracking-[0.18em] text-ash">
+                            {label}
+                        </p>
+                        <p className="mt-0.5 font-display tabular text-3xl text-ink">
+                            {value}
+                        </p>
+                    </div>
+                </div>
             ))}
         </div>
     );

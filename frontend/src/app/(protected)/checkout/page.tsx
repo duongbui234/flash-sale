@@ -6,9 +6,8 @@ import { FormProvider, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
 import axios from 'axios';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
+import { ArrowUpRight, MapPin, CreditCard, Ticket } from 'lucide-react';
+import { Container } from '@/shared/components/layout';
 import { ROUTES } from '@/config/routes';
 import { generateIdempotencyKey } from '@/lib/idempotency';
 import { useCartQuery, useCartValidationQuery } from '@/modules/cart';
@@ -24,6 +23,34 @@ import {
 } from '@/modules/checkout';
 import { useCreatePaymentMutation } from '@/modules/payment';
 import { VoucherSelector } from './_components/VoucherSelector';
+
+interface SectionProps {
+    step: number;
+    Icon: React.ElementType;
+    title: string;
+    desc?: string;
+    children: React.ReactNode;
+}
+
+function Section({ step, Icon, title, desc, children }: SectionProps) {
+    return (
+        <section className="border border-haze bg-card">
+            <header className="flex items-start gap-4 border-b border-haze px-6 py-5">
+                <span className="font-mono tabular text-sm text-ash">
+                    {step.toString().padStart(2, '0')}
+                </span>
+                <div className="flex-1">
+                    <h2 className="flex items-center gap-2 font-display text-xl text-ink tracking-tight">
+                        <Icon className="h-4 w-4 text-ash" strokeWidth={1.5} />
+                        {title}
+                    </h2>
+                    {desc && <p className="mt-1 text-xs text-ash">{desc}</p>}
+                </div>
+            </header>
+            <div className="px-6 py-6">{children}</div>
+        </section>
+    );
+}
 
 export default function CheckoutPage() {
     const router = useRouter();
@@ -54,10 +81,13 @@ export default function CheckoutPage() {
 
     if (cartLoading || !cart) {
         return (
-            <div className="max-w-[600px] mx-auto p-4 space-y-3">
-                <Skeleton className="h-32 w-full" />
-                <Skeleton className="h-48 w-full" />
-            </div>
+            <Container size="xl" className="grid gap-10 py-14 lg:grid-cols-[1fr_380px]">
+                <div className="space-y-4">
+                    <div className="h-40 animate-pulse bg-haze-soft" />
+                    <div className="h-40 animate-pulse bg-haze-soft" />
+                </div>
+                <div className="h-80 animate-pulse bg-haze-soft" />
+            </Container>
         );
     }
 
@@ -65,12 +95,21 @@ export default function CheckoutPage() {
 
     if (selectedItemsCount === 0) {
         return (
-            <div className="max-w-[600px] mx-auto p-4 text-center">
-                <p>Bạn chưa chọn sản phẩm nào để thanh toán.</p>
-                <Button onClick={() => router.push(ROUTES.CART)} className="mt-3">
-                    Quay lại giỏ hàng
-                </Button>
-            </div>
+            <Container size="md" className="py-20 md:py-32 text-center">
+                <p className="eyebrow">Thanh toán</p>
+                <h1 className="mt-3 font-display text-4xl md:text-5xl text-ink tracking-tight">
+                    Chưa có sản phẩm nào được chọn.
+                </h1>
+                <p className="mt-3 max-w-md mx-auto text-base text-ash">
+                    Vui lòng quay lại giỏ hàng và chọn sản phẩm bạn muốn mua.
+                </p>
+                <button
+                    onClick={() => router.push(ROUTES.CART)}
+                    className="mt-8 inline-flex items-center gap-2 bg-ink px-7 py-3.5 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors"
+                >
+                    Về giỏ hàng
+                </button>
+            </Container>
         );
     }
 
@@ -133,44 +172,93 @@ export default function CheckoutPage() {
     }
 
     return (
-        <div className="max-w-[600px] mx-auto p-4 pb-32">
-            <h1 className="text-xl font-bold mb-4">Thanh toán</h1>
+        <div className="bg-bone pb-32 md:pb-20">
+            <section className="border-b border-haze">
+                <Container size="xl" className="py-10 md:py-14">
+                    <p className="eyebrow">Bước cuối</p>
+                    <h1 className="mt-2 font-display text-4xl md:text-5xl text-ink tracking-tight">
+                        Hoàn tất đơn hàng
+                    </h1>
+                    <p className="mt-2 text-sm text-ash">
+                        Kiểm tra địa chỉ, chọn cách thanh toán, áp voucher rồi xác nhận.
+                    </p>
+                </Container>
+            </section>
 
-            {validation && <CartValidationBanner validation={validation} />}
+            <Container size="xl" className="grid gap-10 py-10 lg:grid-cols-[1fr_400px] lg:gap-12">
+                <FormProvider {...form}>
+                    <form
+                        id="checkout-form"
+                        onSubmit={form.handleSubmit(onSubmit)}
+                        className="space-y-5 min-w-0"
+                    >
+                        {validation && <CartValidationBanner validation={validation} />}
 
-            <FormProvider {...form}>
-                <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-base">📍 Địa chỉ giao hàng</CardTitle>
-                        </CardHeader>
-                        <CardContent>
+                        <Section
+                            step={1}
+                            Icon={MapPin}
+                            title="Địa chỉ giao hàng"
+                            desc="Người nhận và nơi giao."
+                        >
                             <ShippingAddressForm />
-                        </CardContent>
-                    </Card>
+                        </Section>
 
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-base">💳 Phương thức thanh toán</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <PaymentMethodPicker value={paymentMethod} onChange={setPaymentMethod} />
-                        </CardContent>
-                    </Card>
+                        <Section
+                            step={2}
+                            Icon={CreditCard}
+                            title="Phương thức thanh toán"
+                        >
+                            <PaymentMethodPicker
+                                value={paymentMethod}
+                                onChange={setPaymentMethod}
+                            />
+                        </Section>
 
-                    <VoucherSelector selectedCodes={couponCodes} onChange={setCouponCodes} />
+                        <Section
+                            step={3}
+                            Icon={Ticket}
+                            title="Mã giảm giá"
+                            desc="Áp mã từ ví voucher của bạn (tuỳ chọn)."
+                        >
+                            <VoucherSelector
+                                selectedCodes={couponCodes}
+                                onChange={setCouponCodes}
+                            />
+                        </Section>
+                    </form>
+                </FormProvider>
 
+                <div className="lg:sticky lg:top-28 lg:self-start space-y-5">
                     <OrderPreview cart={cart} />
 
-                    <div className="fixed bottom-0 left-0 right-0 bg-background border-t shadow-lg z-50">
-                        <div className="max-w-[600px] mx-auto p-4">
-                            <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
-                                {isSubmitting ? 'Đang xử lý...' : 'Đặt hàng & Thanh toán'}
-                            </Button>
-                        </div>
-                    </div>
-                </form>
-            </FormProvider>
+                    <button
+                        type="submit"
+                        form="checkout-form"
+                        disabled={isSubmitting}
+                        className="hidden lg:inline-flex w-full items-center justify-center gap-2 bg-ink py-4 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors disabled:opacity-40"
+                    >
+                        {isSubmitting ? 'Đang xử lý…' : 'Xác nhận và thanh toán'}
+                        <ArrowUpRight className="h-4 w-4" />
+                    </button>
+
+                    <p className="hidden lg:block text-[11px] text-ash leading-relaxed">
+                        Bằng việc xác nhận, bạn đồng ý với điều khoản dịch vụ và chính
+                        sách bảo mật của Lửa.
+                    </p>
+                </div>
+            </Container>
+
+            {/* Mobile sticky submit */}
+            <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 border-t border-haze bg-bone/95 backdrop-blur px-4 py-3">
+                <button
+                    type="submit"
+                    form="checkout-form"
+                    disabled={isSubmitting}
+                    className="w-full inline-flex items-center justify-center gap-2 bg-ink py-4 text-[12px] font-medium tracking-[0.15em] uppercase text-bone disabled:opacity-40"
+                >
+                    {isSubmitting ? 'Đang xử lý…' : 'Xác nhận và thanh toán'}
+                </button>
+            </div>
         </div>
     );
 }

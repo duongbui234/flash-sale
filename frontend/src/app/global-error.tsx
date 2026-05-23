@@ -2,6 +2,11 @@
 
 import { useEffect } from 'react';
 
+/**
+ * Global error boundary — fires when the root layout itself throws.
+ * Cannot rely on Tailwind / globals.css being loaded; use inline styles
+ * but echo the editorial palette (bone + ink + ash).
+ */
 export default function GlobalError({
     error,
     reset,
@@ -17,7 +22,14 @@ export default function GlobalError({
 
     return (
         <html lang="vi">
-            <body style={{ margin: 0, fontFamily: 'system-ui, sans-serif' }}>
+            <body
+                style={{
+                    margin: 0,
+                    fontFamily: 'Georgia, "Times New Roman", serif',
+                    background: '#f5f1eb',
+                    color: '#0f0f0f',
+                }}
+            >
                 <div
                     style={{
                         minHeight: '100vh',
@@ -25,36 +37,75 @@ export default function GlobalError({
                         alignItems: 'center',
                         justifyContent: 'center',
                         padding: '1rem',
-                        background: '#f9fafb',
                     }}
                 >
-                    <div style={{ maxWidth: 420, textAlign: 'center' }}>
-                        <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: '#111827', marginBottom: 8 }}>
+                    <div style={{ maxWidth: 480, textAlign: 'center' }}>
+                        <p
+                            style={{
+                                fontFamily: 'system-ui, sans-serif',
+                                fontSize: 11,
+                                letterSpacing: '0.18em',
+                                textTransform: 'uppercase',
+                                color: '#5a5853',
+                                margin: 0,
+                            }}
+                        >
                             Lỗi hệ thống
+                        </p>
+                        <h1
+                            style={{
+                                fontSize: 'clamp(2.25rem, 6vw, 3.5rem)',
+                                fontWeight: 400,
+                                color: '#0f0f0f',
+                                margin: '12px 0 16px',
+                                lineHeight: 1.05,
+                                letterSpacing: '-0.025em',
+                            }}
+                        >
+                            Trang đã ngừng phản hồi.
                         </h1>
-                        <p style={{ color: '#4b5563', marginBottom: 24 }}>
-                            Ứng dụng gặp sự cố nghiêm trọng. Vui lòng tải lại trang hoặc liên hệ hỗ trợ nếu
-                            tiếp tục gặp lỗi.
+                        <p
+                            style={{
+                                fontFamily: 'system-ui, sans-serif',
+                                color: '#5a5853',
+                                lineHeight: 1.6,
+                                fontSize: 15,
+                                marginBottom: 24,
+                            }}
+                        >
+                            Ứng dụng gặp sự cố nghiêm trọng. Vui lòng tải lại trang hoặc liên hệ
+                            hỗ trợ nếu tiếp tục gặp lỗi.
                         </p>
                         {error.digest && (
-                            <p style={{ fontSize: 12, color: '#9ca3af', marginBottom: 16, fontFamily: 'monospace' }}>
-                                Mã lỗi: {error.digest}
+                            <p
+                                style={{
+                                    fontFamily: 'ui-monospace, "SFMono-Regular", monospace',
+                                    fontSize: 11,
+                                    color: '#5a5853',
+                                    margin: '0 0 24px',
+                                    fontVariantNumeric: 'tabular-nums',
+                                }}
+                            >
+                                Mã lỗi · <span style={{ color: '#1f1f1f' }}>{error.digest}</span>
                             </p>
                         )}
                         <button
                             type="button"
                             onClick={reset}
                             style={{
-                                padding: '8px 16px',
-                                background: '#2563eb',
-                                color: 'white',
+                                fontFamily: 'system-ui, sans-serif',
+                                padding: '14px 28px',
+                                background: '#0f0f0f',
+                                color: '#f5f1eb',
                                 border: 'none',
-                                borderRadius: 8,
+                                fontSize: 12,
+                                letterSpacing: '0.15em',
+                                textTransform: 'uppercase',
                                 fontWeight: 500,
                                 cursor: 'pointer',
                             }}
                         >
-                            Tải lại
+                            Tải lại trang
                         </button>
                     </div>
                 </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { cn } from '@/lib/utils';
 import type { Notification } from '../types/notification.types';
 
 function relativeTime(dateStr: string): string {
@@ -29,15 +30,27 @@ export function NotificationItem({
         <Link
             href={link}
             onClick={() => onClick(notification)}
-            className={`flex gap-3 px-4 py-3 hover:bg-muted/50 ${
-                notification.isRead ? '' : 'bg-primary/5'
-            }`}
+            className={cn(
+                'flex gap-4 px-5 py-4 border-b border-haze-soft last:border-b-0 transition-colors',
+                notification.isRead ? 'hover:bg-bone' : 'bg-ember-soft/30 hover:bg-ember-soft/50',
+            )}
         >
-            {!notification.isRead && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-primary" />}
+            <span
+                className={cn(
+                    'mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full',
+                    notification.isRead ? 'bg-transparent' : 'bg-ember',
+                )}
+            />
             <div className="flex-1 min-w-0">
-                <p className="font-medium text-sm">{notification.title}</p>
-                <p className="text-sm text-muted-foreground line-clamp-2">{notification.body}</p>
-                <p className="text-xs text-muted-foreground mt-1">{time}</p>
+                <p className="text-sm font-medium text-ink leading-snug">
+                    {notification.title}
+                </p>
+                <p className="mt-1 text-sm text-ash line-clamp-2 leading-relaxed">
+                    {notification.body}
+                </p>
+                <p className="mt-2 text-[11px] uppercase tracking-[0.15em] text-ash">
+                    {time}
+                </p>
             </div>
         </Link>
     );

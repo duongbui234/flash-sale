@@ -1,7 +1,6 @@
-import { Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
 import type { OrderStatus } from '../types/order.types';
 
-// Nhãn tiếng Việt hiển thị trên UI.
 const STATUS_LABEL: Record<OrderStatus, string> = {
     PENDING: 'Chờ thanh toán',
     PAID: 'Đã thanh toán',
@@ -13,16 +12,16 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
     REFUNDED: 'Đã hoàn tiền',
 };
 
-// Map sang Tailwind colors — phối với shadcn variant=outline để giữ nhẹ.
+// Editorial palette: pair each status with an ink, ember, moss, or amber accent.
 const STATUS_CLASS: Record<OrderStatus, string> = {
-    PENDING: 'border-yellow-500 text-yellow-700 bg-yellow-50',
-    PAID: 'border-blue-500 text-blue-700 bg-blue-50',
-    PROCESSING: 'border-orange-500 text-orange-700 bg-orange-50',
-    SHIPPED: 'border-purple-500 text-purple-700 bg-purple-50',
-    DELIVERED: 'border-cyan-500 text-cyan-700 bg-cyan-50',
-    COMPLETED: 'border-green-600 text-green-800 bg-green-50',
-    CANCELLED: 'border-gray-400 text-gray-600 bg-gray-50',
-    REFUNDED: 'border-red-500 text-red-700 bg-red-50',
+    PENDING: 'border-amber-glow/40 text-amber-glow bg-amber-glow/10',
+    PAID: 'border-ink/30 text-ink bg-ink/[0.04]',
+    PROCESSING: 'border-ember/30 text-ember bg-ember-soft',
+    SHIPPED: 'border-amber-glow/50 text-amber-glow bg-amber-glow/10',
+    DELIVERED: 'border-moss/30 text-moss bg-moss/10',
+    COMPLETED: 'border-moss/40 text-moss bg-moss/10',
+    CANCELLED: 'border-haze text-ash bg-haze-soft',
+    REFUNDED: 'border-rust/30 text-rust bg-rust/10',
 };
 
 interface Props {
@@ -32,11 +31,16 @@ interface Props {
 
 export function OrderStatusBadge({ status, size = 'md' }: Props) {
     return (
-        <Badge
-            variant="outline"
-            className={`${STATUS_CLASS[status]} ${size === 'sm' ? 'text-xs px-2' : 'text-sm px-3'}`}
+        <span
+            className={cn(
+                'inline-flex items-center border rounded-sm uppercase tracking-[0.16em] font-medium',
+                size === 'sm'
+                    ? 'text-[10px] px-2 py-0.5'
+                    : 'text-[11px] px-2.5 py-1',
+                STATUS_CLASS[status],
+            )}
         >
             {STATUS_LABEL[status]}
-        </Badge>
+        </span>
     );
 }

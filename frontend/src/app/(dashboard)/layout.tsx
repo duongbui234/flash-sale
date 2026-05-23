@@ -18,7 +18,6 @@ function DashboardGuard({ children }: { children: React.ReactNode }) {
         }
     }, [isInitializing, user, router]);
 
-    // Đang loading hoặc role không hợp lệ → không render gì
     if (isInitializing) return null;
     if (!user || !DASHBOARD_ALLOWED_ROLES.includes(user.role)) return null;
 
@@ -29,9 +28,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return (
         <ProtectedRoute>
             <DashboardGuard>
-                <div className="flex h-screen">
+                <div className="flex min-h-screen bg-bone">
                     <DashboardSidebar />
-                    <main className="flex-1 overflow-y-auto bg-gray-50 p-6">
+                    <main className="flex-1 min-w-0 overflow-x-hidden">
                         {children}
                     </main>
                 </div>
@@ -39,4 +38,3 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </ProtectedRoute>
     );
 }
-

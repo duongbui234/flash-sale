@@ -15,11 +15,12 @@ export function CategorySidebar({ selectedId, onSelect }: Props) {
     const { data: tree, isLoading } = useCategoryTreeQuery();
     const { data: breadcrumb } = useCategoryBreadcrumbQuery(selectedId ?? undefined);
 
-    // Tách 2 nguồn expand:
-    // 1) `ancestorIds` — derived từ breadcrumb, auto-expand path tới node đang chọn.
-    // 2) `userExpanded` — các nhánh user click thủ công, độc lập với selection.
-    // Hợp 2 set lại khi render → tránh setState-in-effect (React 19 lint).
-    const ancestorIds = useMemo(() => new Set(breadcrumb?.map((b) => b.id) ?? []), [breadcrumb]);
+    // Two expand sources: ancestors of the selected node (auto) + nodes the
+    // user has manually toggled. Merge at render time to avoid setState-in-effect.
+    const ancestorIds = useMemo(
+        () => new Set(breadcrumb?.map((b) => b.id) ?? []),
+        [breadcrumb],
+    );
     const [userExpanded, setUserExpanded] = useState<Set<string>>(new Set());
     const expandedIds = useMemo(() => {
         const merged = new Set(userExpanded);
@@ -37,31 +38,47 @@ export function CategorySidebar({ selectedId, onSelect }: Props) {
     };
 
     if (isLoading) return <CategorySidebarSkeleton />;
-    if (!tree?.length) return <div className="text-sm text-muted-foreground p-3">Không có danh mục</div>;
+    if (!tree?.length)
+        return <p className="text-sm text-ash">Chưa có danh mục.</p>;
 
     return (
-        <nav className="space-y-0.5">
+        <nav>
             <button
                 type="button"
                 onClick={() => onSelect('', '')}
                 className={cn(
-                    'w-full text-left px-2 py-1.5 rounded text-sm hover:bg-muted',
-                    !selectedId && 'bg-primary/10 font-medium text-primary',
+                    'group flex w-full items-center justify-between border-b border-haze-soft py-2 text-left text-sm transition-colors',
+                    !selectedId ? 'text-ink' : 'text-ash hover:text-ink',
                 )}
             >
-                Tất cả danh mục
+                <span
+                    className={cn(
+                        'inline-block border-b transition-colors',
+                        !selectedId
+                            ? 'border-ink font-medium'
+                            : 'border-transparent group-hover:border-haze',
+                    )}
+                >
+                    Tất cả
+                </span>
+                <span className="text-[10px] uppercase tracking-[0.15em] text-ash">
+                    {tree.length}
+                </span>
             </button>
-            {tree.map((node) => (
-                <CategoryTreeNode
-                    key={node.id}
-                    node={node}
-                    depth={0}
-                    expandedIds={expandedIds}
-                    selectedId={selectedId}
-                    onToggle={toggle}
-                    onSelect={onSelect}
-                />
-            ))}
+
+            <div className="mt-1">
+                {tree.map((node) => (
+                    <CategoryTreeNode
+                        key={node.id}
+                        node={node}
+                        depth={0}
+                        expandedIds={expandedIds}
+                        selectedId={selectedId}
+                        onToggle={toggle}
+                        onSelect={onSelect}
+                    />
+                ))}
+            </div>
         </nav>
     );
 }

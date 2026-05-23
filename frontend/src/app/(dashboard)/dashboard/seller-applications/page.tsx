@@ -1,23 +1,25 @@
 import SellerApplicationsTable from '@/modules/seller-application/components/SellerApplicationsTable';
+import {
+    DashboardPageHeader,
+    DashboardSection,
+} from '@/shared/components/dashboard/DashboardPageHeader';
 
 export const metadata = {
-    title: 'Duyệt đơn Seller | Flash Sale Admin',
-    description: 'Quản lý và xét duyệt các đơn đăng ký trở thành người bán',
+    title: 'Duyệt đơn người bán | Lửa Admin',
+    description: 'Quản lý và xét duyệt đơn đăng ký mở cửa hàng.',
 };
 
 export default function AdminSellerApplicationsPage() {
     return (
-        <div className="space-y-6">
-            <div>
-                <h2 className="text-2xl font-bold leading-7 text-gray-900 sm:truncate sm:text-3xl sm:tracking-tight">
-                    Quản Lý Đơn Đăng Ký Người Bán
-                </h2>
-                <p className="mt-1 text-sm text-gray-500">
-                    Phê duyệt hoặc từ chối các người dùng muốn mở gian hàng trên hệ thống.
-                </p>
-            </div>
-            
-            <SellerApplicationsTable />
-        </div>
+        <>
+            <DashboardPageHeader
+                eyebrow="Quản trị · Người bán"
+                title="Đơn đăng ký người bán"
+                desc="Phê duyệt hoặc từ chối các yêu cầu mở cửa hàng."
+            />
+            <DashboardSection>
+                <SellerApplicationsTable />
+            </DashboardSection>
+        </>
     );
 }

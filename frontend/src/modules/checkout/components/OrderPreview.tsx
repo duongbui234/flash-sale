@@ -1,6 +1,5 @@
 'use client';
 
-import { Card } from '@/components/ui/card';
 import { Store } from 'lucide-react';
 import type { Cart } from '@/modules/cart';
 
@@ -9,9 +8,13 @@ interface OrderPreviewProps {
 }
 
 const formatVND = (amount: number) =>
-    new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount);
+    new Intl.NumberFormat('vi-VN', {
+        style: 'currency',
+        currency: 'VND',
+        maximumFractionDigits: 0,
+    }).format(amount);
 
-const SHIPPING_FEE_PER_SHOP = 30000; // Constant từ BE Phase 6
+const SHIPPING_FEE_PER_SHOP = 30000;
 
 export function OrderPreview({ cart }: OrderPreviewProps) {
     const selectedShops = cart.shops
@@ -22,38 +25,75 @@ export function OrderPreview({ cart }: OrderPreviewProps) {
         .filter((shop) => shop.items.length > 0);
 
     const subTotal = selectedShops.reduce(
-        (sum, shop) => sum + shop.items.reduce((s, item) => s + Number(item.lineTotal), 0),
+        (sum, shop) =>
+            sum + shop.items.reduce((s, item) => s + Number(item.lineTotal), 0),
         0,
     );
     const shippingFee = selectedShops.length * SHIPPING_FEE_PER_SHOP;
     const total = subTotal + shippingFee;
 
     return (
-        <Card className="p-4 space-y-3">
-            <h3 className="font-semibold text-sm">Đơn hàng ({selectedShops.length} shop)</h3>
-            {selectedShops.map((shop) => (
-                <div key={shop.shopId} className="border-t pt-2">
-                    <div className="flex items-center gap-2 text-sm font-medium">
-                        <Store className="h-3 w-3" />
-                        {shop.shopName}
+        <section className="border border-ink bg-card">
+            <header className="border-b border-haze px-6 py-4">
+                <p className="eyebrow">Tóm tắt đơn</p>
+            </header>
+
+            <div className="divide-y divide-haze-soft">
+                {selectedShops.map((shop) => (
+                    <div key={shop.shopId} className="px-6 py-4 space-y-3">
+                        <div className="flex items-center gap-2.5">
+                            <Store className="h-3.5 w-3.5 text-ash" strokeWidth={1.5} />
+                            <span className="text-sm font-medium text-ink">{shop.shopName}</span>
+                            <span className="ml-auto text-xs text-ash tabular">
+                                {shop.items.length} sản phẩm
+                            </span>
+                        </div>
+                        <ul className="space-y-1.5">
+                            {shop.items.slice(0, 3).map((item) => {
+                                const name =
+                                    (item.skuInfo as { productName?: string })?.productName ??
+                                    'Sản phẩm';
+                                return (
+                                    <li
+                                        key={item.id}
+                                        className="flex items-baseline justify-between text-xs text-ash"
+                                    >
+                                        <span className="truncate pr-3">
+                                            {name} × {item.quantity}
+                                        </span>
+                                        <span className="tabular shrink-0 text-ink/80">
+                                            {formatVND(Number(item.lineTotal))}
+                                        </span>
+                                    </li>
+                                );
+                            })}
+                            {shop.items.length > 3 && (
+                                <li className="text-[11px] text-ash">
+                                    +{shop.items.length - 3} món khác
+                                </li>
+                            )}
+                        </ul>
                     </div>
-                    <div className="text-xs text-muted-foreground">{shop.items.length} sản phẩm</div>
-                </div>
-            ))}
-            <div className="border-t pt-3 space-y-1 text-sm">
-                <div className="flex justify-between text-muted-foreground">
+                ))}
+            </div>
+
+            <div className="border-t border-haze px-6 py-5 space-y-3 text-sm">
+                <div className="flex items-baseline justify-between text-ash">
                     <span>Tạm tính</span>
-                    <span>{formatVND(subTotal)}</span>
+                    <span className="tabular">{formatVND(subTotal)}</span>
                 </div>
-                <div className="flex justify-between text-muted-foreground">
-                    <span>Phí ship ({selectedShops.length} shop)</span>
-                    <span>{formatVND(shippingFee)}</span>
+                <div className="flex items-baseline justify-between text-ash">
+                    <span>Phí ship ({selectedShops.length} người bán)</span>
+                    <span className="tabular">{formatVND(shippingFee)}</span>
                 </div>
-                <div className="flex justify-between font-bold text-base text-primary pt-2 border-t">
-                    <span>Tổng</span>
-                    <span>{formatVND(total)}</span>
+                <div className="rule" />
+                <div className="flex items-baseline justify-between">
+                    <span className="text-sm font-medium text-ink">Tổng cộng</span>
+                    <span className="font-display tabular text-2xl text-ink">
+                        {formatVND(total)}
+                    </span>
                 </div>
             </div>
-        </Card>
+        </section>
     );
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { ThumbsUp } from 'lucide-react';
 import { useVoteReviewMutation } from '../hooks/useVoteReviewMutation';
 
 interface Props {
@@ -10,8 +11,6 @@ interface Props {
 }
 
 export function HelpfulButton({ reviewId, productId, helpfulCount }: Props) {
-    // Optimistic UX: bump count ngay tại client trước khi BE response.
-    // useVoteReviewMutation cũng tự rollback list-cache nếu BE reject.
     const [count, setCount] = useState(helpfulCount);
     const vote = useVoteReviewMutation(productId);
 
@@ -23,9 +22,13 @@ export function HelpfulButton({ reviewId, productId, helpfulCount }: Props) {
                 setCount((c) => c + 1);
                 vote.mutate(reviewId);
             }}
-            className="text-sm text-gray-500 hover:text-orange-500 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 border border-haze bg-card px-3 py-1.5 text-xs text-ash hover:border-ink hover:text-ink disabled:opacity-50 transition-colors"
         >
-            👍 Hữu ích ({count})
+            <ThumbsUp className="h-3 w-3" strokeWidth={1.5} />
+            Hữu ích
+            {count > 0 && (
+                <span className="ml-0.5 font-mono tabular text-ink">{count}</span>
+            )}
         </button>
     );
 }

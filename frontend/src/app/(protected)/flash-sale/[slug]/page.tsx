@@ -3,8 +3,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Button } from '@/components/ui/button';
+import { Flame } from 'lucide-react';
 import { CountdownTimer } from '@/components/flash-sale/CountdownTimer';
 import { CampaignStatusBadge } from '@/modules/flash-sale/components/CampaignStatusBadge';
 import { FlashSaleItemGrid } from '@/modules/flash-sale/components/FlashSaleItemGrid';
@@ -19,16 +18,7 @@ import {
 import { useFlashSaleSubscription } from '@/modules/realtime';
 import { ROUTES } from '@/config/routes';
 import { PERMISSIONS, useAuthStore } from '@/modules/auth';
-
-// ============================================================================
-// /flash-sale/[slug] — campaign detail page (buyer).
-//
-// 4 phases UI:
-//   1. SCHEDULED/PRE_WARMING → countdown to start, grid disabled
-//   2. ACTIVE — chưa join queue → grid + nút "Mua ngay"
-//   3. ACTIVE — đã join, chưa được gọi → QueueWaitingScreen
-//   4. CHECKOUT_READY → CheckoutReadyDialog (auto-open via WS)
-// ============================================================================
+import { Container } from '@/shared/components/layout';
 
 const TERMINAL_OR_INACTIVE = ['ENDED', 'CANCELLED'] as const;
 
@@ -37,7 +27,6 @@ export default function FlashSaleDetailPage() {
     const router = useRouter();
     const slug = params.slug;
 
-    // Polling 5s khi ACTIVE để cập nhật stock từ Redis (WS là kênh chính, polling là fallback).
     const { data: campaign, isLoading } = useCampaignDetailQuery(slug, { refetchInterval: 5000 });
     const campaignId = campaign?.id ?? null;
 
@@ -47,19 +36,17 @@ export default function FlashSaleDetailPage() {
     const [realtimeStocks, setRealtimeStocks] = useState<Record<string, number>>({});
     const [checkoutOpen, setCheckoutOpen] = useState(false);
     const [checkoutExpiresAt, setCheckoutExpiresAt] = useState<Date | null>(null);
-    // Khi đã đặt hàng thành công (HTTP 2xx) → ignore mọi `checkout_ready` đến sau (multi-tab, reconnect re-emit).
     const [purchaseCompleted, setPurchaseCompleted] = useState(false);
 
     const joinMutation = useJoinQueueMutation(campaignId ?? '');
     const placeOrderMutation = usePlaceFlashSaleOrderMutation(campaignId ?? '');
     const canJoin = useAuthStore((s) => s.can(PERMISSIONS.FLASH_SALE.JOIN));
 
-    // Polling fallback cho queue position (đặc biệt khi WS chưa connect).
     useQueuePositionQuery(campaignId, { enabled: !!joinResult && !checkoutOpen });
 
     useFlashSaleSubscription(campaignId, {
         onCheckoutReady: (payload) => {
-            if (purchaseCompleted) return; // idempotency: bỏ qua duplicate event sau khi đã đặt thành công
+            if (purchaseCompleted) return;
             setCheckoutExpiresAt(new Date(Date.now() + payload.expiresInSeconds * 1000));
             setCheckoutOpen(true);
             toast.success('Đến lượt bạn — vui lòng xác nhận trong 5 phút!');
@@ -67,15 +54,11 @@ export default function FlashSaleDetailPage() {
         onStockUpdate: (payload) => setRealtimeStocks(payload.stocks),
         onQueuePosition: (payload) => setTotalInQueue(payload.totalInQueue),
         onCampaignEnded: () => {
-            toast.info('Chiến dịch Flash Sale đã kết thúc');
+            toast.info('Phiên flash sale đã kết thúc');
             router.refresh();
         },
         onOrderResult: (payload) => {
-            // HTTP response của placeOrder là source of truth cho success (xem handleConfirmPurchase).
-            // WS chỉ surface nhánh failure để tránh double-navigation.
-            if (payload.status !== 'success') {
-                toast.error(payload.message);
-            }
+            if (payload.status !== 'success') toast.error(payload.message);
         },
     });
 
@@ -107,9 +90,10 @@ export default function FlashSaleDetailPage() {
     const handleConfirmPurchase = useCallback(async () => {
         if (!campaign || !activeItem) return;
         try {
-            const idempotencyKey = (typeof crypto !== 'undefined' && 'randomUUID' in crypto)
-                ? crypto.randomUUID()
-                : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            const idempotencyKey =
+                typeof crypto !== 'undefined' && 'randomUUID' in crypto
+                    ? crypto.randomUUID()
+                    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
             const order = await placeOrderMutation.mutateAsync({
                 input: { skuId: activeItem.skuId, quantity: 1 },
                 idempotencyKey,
@@ -126,19 +110,26 @@ export default function FlashSaleDetailPage() {
 
     if (isLoading) {
         return (
-            <div className="mx-auto max-w-5xl px-4 py-6">
-                <Skeleton className="mb-4 h-8 w-1/2" />
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {Array.from({ length: 6 }).map((_, i) => (
-                        <Skeleton key={i} className="h-48" />
-                    ))}
-                </div>
+            <div className="bg-velvet text-bone min-h-screen ember">
+                <Container size="xl" className="py-20 space-y-6">
+                    <div className="h-8 w-1/3 animate-pulse bg-bone/10" />
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {Array.from({ length: 6 }).map((_, i) => (
+                            <div key={i} className="h-48 animate-pulse bg-bone/10" />
+                        ))}
+                    </div>
+                </Container>
             </div>
         );
     }
 
     if (!campaign) {
-        return <div className="p-8 text-center text-muted-foreground">Không tìm thấy chiến dịch</div>;
+        return (
+            <Container size="md" className="py-24 text-center">
+                <p className="font-display text-3xl text-ink mb-2">Không tìm thấy phiên</p>
+                <p className="text-sm text-ash">Phiên có thể đã bị xoá hoặc URL sai.</p>
+            </Container>
+        );
     }
 
     const isLive = campaign.status === 'ACTIVE';
@@ -147,73 +138,155 @@ export default function FlashSaleDetailPage() {
         campaign.status as (typeof TERMINAL_OR_INACTIVE)[number],
     );
 
+    // Ember showtime when LIVE; chassis bone for upcoming / finished
+    const showtime = isLive;
+
     return (
-        <div className="mx-auto max-w-5xl px-4 py-6">
-            <header className="mb-6 space-y-2">
-                <div className="flex items-center gap-3">
-                    <h1 className="text-2xl font-bold">{campaign.name}</h1>
-                    <CampaignStatusBadge status={campaign.status} />
-                </div>
-                {isUpcoming && (
-                    <p className="text-sm text-muted-foreground">
-                        Bắt đầu sau <CountdownTimer target={campaign.startTime} className="text-foreground" />
-                    </p>
-                )}
-                {isLive && (
-                    <p className="text-sm text-muted-foreground">
-                        Kết thúc sau <CountdownTimer target={campaign.endTime} className="text-foreground" />
-                    </p>
-                )}
-                {isFinished && (
-                    <p className="text-sm text-muted-foreground">Chiến dịch đã kết thúc.</p>
-                )}
-            </header>
-
-            {joinResult && !checkoutOpen && (
-                <QueueWaitingScreen
-                    position={joinResult.position}
-                    estimatedWaitSeconds={joinResult.estimatedWaitSeconds}
-                    totalInQueue={totalInQueue}
-                />
-            )}
-
-            {!joinResult && (
-                <>
-                    {!canJoin && (
-                        <div className="mb-4 rounded-md border border-yellow-300 bg-yellow-50 p-3 text-sm text-yellow-900">
-                            Chỉ tài khoản người mua được tham gia flash sale.
-                        </div>
-                    )}
-                    <FlashSaleItemGrid
-                        items={campaign.items}
-                        realtimeStocks={realtimeStocks}
-                        onBuy={handleBuy}
-                        isLive={isLive}
-                        isPurchasing={joinMutation.isPending}
-                        canJoin={canJoin}
+        <div className={showtime ? 'ember bg-velvet text-bone min-h-screen' : 'bg-bone'}>
+            {/* Hero strip */}
+            <section
+                className={
+                    showtime
+                        ? 'relative overflow-hidden border-b border-ember/30'
+                        : 'border-b border-haze'
+                }
+            >
+                {showtime && (
+                    <div
+                        aria-hidden="true"
+                        className="absolute inset-0 opacity-60 pointer-events-none"
+                        style={{
+                            background:
+                                'radial-gradient(80% 100% at 10% 100%, rgba(255,77,41,0.35), transparent 60%), radial-gradient(60% 80% at 90% 0%, rgba(232,162,58,0.25), transparent 70%)',
+                        }}
                     />
-                </>
-            )}
+                )}
+                <Container size="xl" className="relative py-12 md:py-20 grid gap-8 md:grid-cols-12 md:items-end">
+                    <div className="md:col-span-7 space-y-4">
+                        <p
+                            className={
+                                showtime
+                                    ? 'eyebrow text-ember flex items-center gap-2'
+                                    : 'eyebrow flex items-center gap-2 text-ash'
+                            }
+                        >
+                            <Flame className={showtime ? 'h-3 w-3 pulse-ember' : 'h-3 w-3'} strokeWidth={2.5} />
+                            Phiên flash sale
+                        </p>
+                        <h1
+                            className={
+                                showtime
+                                    ? 'font-display text-4xl md:text-6xl tracking-tight text-bone leading-[1]'
+                                    : 'font-display text-4xl md:text-6xl tracking-tight text-ink leading-[1]'
+                            }
+                        >
+                            {campaign.name}
+                        </h1>
+                        <div className="flex items-center gap-3">
+                            <CampaignStatusBadge status={campaign.status} />
+                            <span
+                                className={
+                                    showtime
+                                        ? 'font-mono tabular text-xs text-bone/60'
+                                        : 'font-mono tabular text-xs text-ash'
+                                }
+                            >
+                                {new Date(campaign.startTime).toLocaleString('vi-VN', {
+                                    weekday: 'long',
+                                    day: '2-digit',
+                                    month: 'long',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                })}
+                            </span>
+                        </div>
+                    </div>
 
-            {activeItem && (
-                <CheckoutReadyDialog
-                    open={checkoutOpen}
-                    onClose={() => setCheckoutOpen(false)}
-                    onConfirm={handleConfirmPurchase}
-                    isConfirming={placeOrderMutation.isPending}
-                    expiresAt={checkoutExpiresAt}
-                    skuLabel={activeItem.skuId}
-                    flashSalePrice={activeItem.flashSalePrice}
-                />
-            )}
+                    <div className="md:col-span-5 md:text-right">
+                        {isUpcoming && (
+                            <>
+                                <p className={showtime ? 'eyebrow text-bone/60' : 'eyebrow'}>
+                                    Bắt đầu sau
+                                </p>
+                                <CountdownTimer
+                                    target={campaign.startTime}
+                                    variant="block"
+                                    className="mt-3 text-ink md:justify-end"
+                                />
+                            </>
+                        )}
+                        {isLive && (
+                            <>
+                                <p className="eyebrow text-bone/60">Kết thúc sau</p>
+                                <CountdownTimer
+                                    target={campaign.endTime}
+                                    variant="block"
+                                    className="mt-3 text-ember md:justify-end"
+                                />
+                            </>
+                        )}
+                        {isFinished && (
+                            <p className="text-sm italic text-ash">Phiên đã đóng đèn.</p>
+                        )}
+                    </div>
+                </Container>
+            </section>
 
-            {joinResult && !checkoutOpen && (
-                <div className="mt-4 text-center">
-                    <Button variant="ghost" size="sm" onClick={() => setJoinResult(null)}>
-                        Thoát hàng chờ
-                    </Button>
-                </div>
-            )}
+            <Container size="xl" className="py-10 md:py-14">
+                {joinResult && !checkoutOpen && (
+                    <QueueWaitingScreen
+                        position={joinResult.position}
+                        estimatedWaitSeconds={joinResult.estimatedWaitSeconds}
+                        totalInQueue={totalInQueue}
+                    />
+                )}
+
+                {!joinResult && (
+                    <>
+                        {!canJoin && (
+                            <div className="mb-6 border border-amber-glow/40 bg-amber-glow/10 px-5 py-3 text-sm text-amber-glow">
+                                Chỉ tài khoản người mua được tham gia flash sale.
+                            </div>
+                        )}
+                        <FlashSaleItemGrid
+                            items={campaign.items}
+                            realtimeStocks={realtimeStocks}
+                            onBuy={handleBuy}
+                            isLive={isLive}
+                            isPurchasing={joinMutation.isPending}
+                            canJoin={canJoin}
+                        />
+                    </>
+                )}
+
+                {activeItem && (
+                    <CheckoutReadyDialog
+                        open={checkoutOpen}
+                        onClose={() => setCheckoutOpen(false)}
+                        onConfirm={handleConfirmPurchase}
+                        isConfirming={placeOrderMutation.isPending}
+                        expiresAt={checkoutExpiresAt}
+                        skuLabel={activeItem.skuId}
+                        flashSalePrice={activeItem.flashSalePrice}
+                    />
+                )}
+
+                {joinResult && !checkoutOpen && (
+                    <div className="mt-6 text-center">
+                        <button
+                            type="button"
+                            onClick={() => setJoinResult(null)}
+                            className={
+                                showtime
+                                    ? 'text-sm text-bone/70 underline underline-offset-4 hover:text-bone'
+                                    : 'text-sm text-ash underline underline-offset-4 hover:text-ink'
+                            }
+                        >
+                            Thoát hàng chờ
+                        </button>
+                    </div>
+                )}
+            </Container>
         </div>
     );
 }

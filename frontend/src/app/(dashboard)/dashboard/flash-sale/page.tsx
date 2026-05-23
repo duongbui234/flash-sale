@@ -3,17 +3,15 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useCampaignsQuery } from '@/modules/flash-sale';
 import { AdminCampaignList } from '@/modules/flash-sale/components/AdminCampaignList';
+import {
+    DashboardPageHeader,
+    DashboardSection,
+} from '@/shared/components/dashboard/DashboardPageHeader';
 import { ROUTES } from '@/config/routes';
 import type { FlashSaleCampaignStatus } from '@/modules/flash-sale';
-
-// ============================================================================
-// /dashboard/flash-sale — admin list campaigns với filter theo status.
-// ============================================================================
+import { cn } from '@/lib/utils';
 
 const TAB_FILTERS: Record<string, FlashSaleCampaignStatus[] | undefined> = {
     all: undefined,
@@ -22,48 +20,63 @@ const TAB_FILTERS: Record<string, FlashSaleCampaignStatus[] | undefined> = {
     finished: ['ENDED', 'CANCELLED'],
 };
 
+const TABS: { value: keyof typeof TAB_FILTERS; label: string }[] = [
+    { value: 'live', label: 'Đang / Sắp chạy' },
+    { value: 'draft', label: 'Nháp' },
+    { value: 'finished', label: 'Đã kết thúc' },
+    { value: 'all', label: 'Tất cả' },
+];
+
 export default function AdminFlashSaleListPage() {
     const [tab, setTab] = useState<keyof typeof TAB_FILTERS>('live');
     const statuses = TAB_FILTERS[tab];
     const { data, isLoading } = useCampaignsQuery({ statuses, limit: 100 });
 
     return (
-        <div className="space-y-6">
-            <header className="flex items-center justify-between">
-                <div>
-                    <h1 className="text-2xl font-bold">Flash Sale Campaigns</h1>
-                    <p className="text-sm text-muted-foreground">
-                        Quản lý chiến dịch Flash Sale: tạo, lên lịch, theo dõi, đối soát.
-                    </p>
-                </div>
-                <Link href={ROUTES.DASHBOARD.FLASH_SALE_NEW}>
-                    <Button>
-                        <Plus className="mr-2 h-4 w-4" />
-                        Tạo campaign
-                    </Button>
-                </Link>
-            </header>
+        <>
+            <DashboardPageHeader
+                eyebrow="Quản trị · Marketing"
+                title="Phiên flash sale"
+                desc="Tạo, lên lịch, theo dõi và đối soát chiến dịch flash sale."
+                actions={
+                    <Link
+                        href={ROUTES.DASHBOARD.FLASH_SALE_NEW}
+                        className="inline-flex items-center gap-2 bg-ink px-4 py-2.5 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors"
+                    >
+                        <Plus className="h-4 w-4" />
+                        Tạo phiên
+                    </Link>
+                }
+            />
 
-            <Tabs value={tab} onValueChange={(v) => setTab(v as keyof typeof TAB_FILTERS)}>
-                <TabsList>
-                    <TabsTrigger value="live">Đang/Sắp chạy</TabsTrigger>
-                    <TabsTrigger value="draft">Nháp</TabsTrigger>
-                    <TabsTrigger value="finished">Đã kết thúc</TabsTrigger>
-                    <TabsTrigger value="all">Tất cả</TabsTrigger>
-                </TabsList>
+            <DashboardSection>
+                <nav className="flex gap-1 border-b border-haze mb-6 overflow-x-auto">
+                    {TABS.map((t) => (
+                        <button
+                            key={t.value}
+                            onClick={() => setTab(t.value)}
+                            className={cn(
+                                'shrink-0 px-5 py-3 text-sm font-medium -mb-px border-b-2 whitespace-nowrap transition-colors',
+                                tab === t.value
+                                    ? 'border-ink text-ink'
+                                    : 'border-transparent text-ash hover:text-ink',
+                            )}
+                        >
+                            {t.label}
+                        </button>
+                    ))}
+                </nav>
 
-                <TabsContent value={tab}>
-                    {isLoading ? (
-                        <div className="space-y-2">
-                            {Array.from({ length: 4 }).map((_, i) => (
-                                <Skeleton key={i} className="h-12" />
-                            ))}
-                        </div>
-                    ) : (
-                        <AdminCampaignList campaigns={data ?? []} />
-                    )}
-                </TabsContent>
-            </Tabs>
-        </div>
+                {isLoading ? (
+                    <div className="space-y-2">
+                        {Array.from({ length: 4 }).map((_, i) => (
+                            <div key={i} className="h-12 animate-pulse bg-haze-soft" />
+                        ))}
+                    </div>
+                ) : (
+                    <AdminCampaignList campaigns={data ?? []} />
+                )}
+            </DashboardSection>
+        </>
     );
 }

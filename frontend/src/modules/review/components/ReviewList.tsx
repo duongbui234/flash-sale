@@ -12,22 +12,45 @@ export function ReviewList({ productId }: { productId: string }) {
     const items = q.data?.pages.flatMap((p) => p.items) ?? [];
 
     return (
-        <section className="mt-6">
+        <section>
             <ReviewFilterBar value={filter} onChange={setFilter} />
+
             {items.length === 0 && !q.isLoading && (
-                <p className="py-8 text-center text-gray-500">Chưa có đánh giá nào</p>
+                <div className="py-12 text-center">
+                    <p className="font-display text-2xl text-ink">Chưa có đánh giá</p>
+                    <p className="mt-2 text-sm text-ash">
+                        Hãy là người đầu tiên chia sẻ cảm nhận về sản phẩm này.
+                    </p>
+                </div>
             )}
-            {items.map((r) => (
-                <ReviewCard key={r.id} review={r} productId={productId} />
-            ))}
+
+            {q.isLoading && (
+                <div className="space-y-4 pt-6">
+                    {Array.from({ length: 3 }).map((_, i) => (
+                        <div key={i} className="space-y-2">
+                            <div className="h-3 w-20 animate-pulse bg-haze-soft" />
+                            <div className="h-3 w-32 animate-pulse bg-haze-soft" />
+                            <div className="h-16 w-full animate-pulse bg-haze-soft" />
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            <div>
+                {items.map((r) => (
+                    <ReviewCard key={r.id} review={r} productId={productId} />
+                ))}
+            </div>
+
             {q.hasNextPage && (
-                <div className="text-center py-4">
+                <div className="text-center py-8">
                     <button
+                        type="button"
                         onClick={() => q.fetchNextPage()}
                         disabled={q.isFetchingNextPage}
-                        className="px-4 py-2 border rounded"
+                        className="border border-ink bg-card px-8 py-3 text-[12px] font-medium tracking-[0.15em] uppercase text-ink hover:bg-ink hover:text-bone transition-colors disabled:opacity-50"
                     >
-                        Tải thêm
+                        {q.isFetchingNextPage ? 'Đang tải…' : 'Xem thêm đánh giá'}
                     </button>
                 </div>
             )}

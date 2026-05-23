@@ -1,6 +1,7 @@
 'use client';
 import { Package, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { cn } from '@/lib/utils';
 import { useSearchSuggest } from '../hooks/useSearchSuggest';
 
 interface Props {
@@ -12,10 +13,7 @@ interface Props {
 
 /**
  * Hybrid autocomplete: products (top 5) + query suggestions (top 5).
- * Keyboard: ArrowUp/Down chọn item, Enter activate, Escape đóng.
- *
- * Phase 11.5: thumbnailUrl / slug giờ data thật từ ProductView denormalized.
- * Fallback giữ cho legacy rows chưa rebuild + BE GET /products/:id accept cả slug.
+ * Editorial chassis: bone card, ink hover, ash separators.
  */
 export function SearchAutocomplete({
     query,
@@ -57,7 +55,7 @@ export function SearchAutocomplete({
 
     if (isLoading) {
         return (
-            <div className="absolute z-50 mt-1 w-full rounded-md border bg-white p-4 text-sm text-gray-500 shadow-lg">
+            <div className="absolute z-50 mt-1 w-full border border-haze bg-card px-4 py-4 text-sm text-ash shadow-lg">
                 Đang tìm…
             </div>
         );
@@ -65,41 +63,40 @@ export function SearchAutocomplete({
     if (!data || items.length === 0) return null;
 
     return (
-        <div className="absolute z-50 mt-1 w-full rounded-md border bg-white shadow-lg">
+        <div className="absolute z-50 mt-1 w-full border border-haze bg-card shadow-lg overflow-hidden">
             {data.products.length > 0 && (
                 <div className="p-2">
-                    <div className="flex items-center gap-1 px-2 pb-1 text-xs font-semibold text-gray-500">
+                    <p className="eyebrow flex items-center gap-1.5 px-3 pt-2 pb-2">
                         <Package className="h-3 w-3" />
-                        SẢN PHẨM
-                    </div>
+                        Sản phẩm
+                    </p>
                     {data.products.map((p, i) => (
                         <button
                             key={p.productId}
                             type="button"
                             onMouseEnter={() => setHoverIndex(i)}
                             onClick={() => onSelectProduct(p.slug)}
-                            className={`flex w-full items-center gap-3 rounded px-2 py-2 text-left ${
-                                hoverIndex === i ? 'bg-orange-50' : ''
-                            }`}
+                            className={cn(
+                                'flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors',
+                                hoverIndex === i ? 'bg-haze-soft' : 'hover:bg-haze-soft/60',
+                            )}
                         >
-                            {/* Phase 11.5 — thumbnailUrl real từ ProductView; fallback 📦
-                                cho rows legacy chưa rebuild. */}
                             {p.thumbnailUrl ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img
                                     src={p.thumbnailUrl}
                                     alt={p.name}
-                                    className="h-10 w-10 rounded object-cover"
+                                    className="h-10 w-10 object-cover border border-haze"
                                 />
                             ) : (
-                                <div className="flex h-10 w-10 items-center justify-center rounded bg-gray-100 text-lg">
-                                    📦
+                                <div className="flex h-10 w-10 items-center justify-center border border-haze bg-bone font-display text-lg text-ink/30">
+                                    {p.name?.[0]?.toUpperCase() ?? '·'}
                                 </div>
                             )}
                             <div className="flex min-w-0 flex-col">
-                                <span className="line-clamp-1 text-sm">{p.name}</span>
-                                <span className="text-xs text-orange-600">
-                                    {p.minPrice.toLocaleString('vi-VN')}đ
+                                <span className="line-clamp-1 text-sm text-ink">{p.name}</span>
+                                <span className="text-xs text-ash tabular mt-0.5">
+                                    {p.minPrice.toLocaleString('vi-VN')}₫
                                 </span>
                             </div>
                         </button>
@@ -107,11 +104,11 @@ export function SearchAutocomplete({
                 </div>
             )}
             {data.suggestions.length > 0 && (
-                <div className="border-t p-2">
-                    <div className="flex items-center gap-1 px-2 pb-1 text-xs font-semibold text-gray-500">
+                <div className="border-t border-haze-soft p-2">
+                    <p className="eyebrow flex items-center gap-1.5 px-3 pt-2 pb-2">
                         <Search className="h-3 w-3" />
-                        TÌM KIẾM
-                    </div>
+                        Gợi ý tìm kiếm
+                    </p>
                     {data.suggestions.map((s, i) => {
                         const absIndex = data.products.length + i;
                         return (
@@ -120,11 +117,14 @@ export function SearchAutocomplete({
                                 type="button"
                                 onMouseEnter={() => setHoverIndex(absIndex)}
                                 onClick={() => onSelectSuggestion(s)}
-                                className={`flex w-full items-center gap-2 rounded px-2 py-2 text-left text-sm ${
-                                    hoverIndex === absIndex ? 'bg-orange-50' : ''
-                                }`}
+                                className={cn(
+                                    'flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-ink transition-colors',
+                                    hoverIndex === absIndex
+                                        ? 'bg-haze-soft'
+                                        : 'hover:bg-haze-soft/60',
+                                )}
                             >
-                                <Search className="h-3 w-3 text-gray-400" />
+                                <Search className="h-3 w-3 text-ash" strokeWidth={1.5} />
                                 <span>{s}</span>
                             </button>
                         );

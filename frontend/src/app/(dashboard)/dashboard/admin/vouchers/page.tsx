@@ -5,7 +5,6 @@ import axios from 'axios';
 import { toast } from 'sonner';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
     Table,
@@ -24,13 +23,11 @@ import {
     type CouponKind,
     type Voucher,
 } from '@/modules/voucher';
+import {
+    DashboardPageHeader,
+    DashboardSection,
+} from '@/shared/components/dashboard/DashboardPageHeader';
 import { AdminVoucherForm } from './_components/AdminVoucherForm';
-
-// ============================================================================
-// /dashboard/admin/vouchers — admin quản lý toàn bộ voucher hệ thống.
-// Filter theo kind (DISCOUNT/SHIPPING) + isActive.
-// Khác seller page: thêm cột Shop để phân biệt voucher platform vs voucher shop.
-// ============================================================================
 
 const VND_FORMATTER = new Intl.NumberFormat('vi-VN');
 const DATE_FORMATTER = new Intl.DateTimeFormat('vi-VN', {
@@ -39,20 +36,21 @@ const DATE_FORMATTER = new Intl.DateTimeFormat('vi-VN', {
     year: 'numeric',
 });
 
-const SELECT_CLASS =
-    'h-9 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50';
-
 function formatDiscountValue(v: Voucher): string {
     if (v.type === 'PERCENTAGE') {
-        const max = v.maxDiscount ? ` (max ${VND_FORMATTER.format(Number(v.maxDiscount))}đ)` : '';
+        const max = v.maxDiscount
+            ? ` · max ${VND_FORMATTER.format(Number(v.maxDiscount))}₫`
+            : '';
         return `${v.discountValue}%${max}`;
     }
-    return `${VND_FORMATTER.format(Number(v.discountValue))}đ`;
+    return `${VND_FORMATTER.format(Number(v.discountValue))}₫`;
 }
 
 function getErrorMessage(err: unknown): string {
     if (axios.isAxiosError(err)) {
-        const data = err.response?.data as { message?: string | { code?: string }; code?: string } | undefined;
+        const data = err.response?.data as
+            | { message?: string | { code?: string }; code?: string }
+            | undefined;
         if (typeof data?.message === 'string') return data.message;
         if (data?.code) return data.code;
     }
@@ -80,166 +78,173 @@ export default function AdminVouchersPage() {
 
     const vouchers = data?.pages.flatMap((p) => p.items) ?? [];
 
+    const selectCls =
+        'h-10 border border-haze bg-card px-3 text-sm text-ink focus:outline-none focus:border-ink';
+
     return (
-        <div className="space-y-6">
-            <header className="flex items-center justify-between">
-                <div>
-                    <h1 className="text-2xl font-bold">Voucher hệ thống</h1>
-                    <p className="text-sm text-muted-foreground">
-                        Quản lý voucher platform + giám sát voucher của toàn bộ shop.
-                    </p>
-                </div>
-                <Button onClick={() => setOpen(true)}>
-                    <Plus className="mr-2 h-4 w-4" />
-                    Tạo voucher platform
-                </Button>
-            </header>
-
-            <div className="flex flex-wrap gap-3">
-                <div className="flex items-center gap-2">
-                    <label htmlFor="kind-filter" className="text-sm text-muted-foreground">
-                        Loại:
-                    </label>
-                    <select
-                        id="kind-filter"
-                        value={kindFilter}
-                        onChange={(e) => setKindFilter(e.target.value as KindFilter)}
-                        className={SELECT_CLASS}
+        <>
+            <DashboardPageHeader
+                eyebrow="Quản trị · Marketing"
+                title="Voucher hệ thống"
+                desc="Quản lý voucher platform + giám sát voucher của toàn bộ shop."
+                actions={
+                    <button
+                        type="button"
+                        onClick={() => setOpen(true)}
+                        className="inline-flex items-center gap-2 bg-ink px-4 py-2.5 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors"
                     >
-                        <option value="">Tất cả</option>
-                        <option value="DISCOUNT">DISCOUNT</option>
-                        <option value="SHIPPING">SHIPPING</option>
-                    </select>
-                </div>
-                <div className="flex items-center gap-2">
-                    <label htmlFor="active-filter" className="text-sm text-muted-foreground">
-                        Trạng thái:
-                    </label>
-                    <select
-                        id="active-filter"
-                        value={activeFilter}
-                        onChange={(e) => setActiveFilter(e.target.value as ActiveFilter)}
-                        className={SELECT_CLASS}
-                    >
-                        <option value="">Tất cả</option>
-                        <option value="true">Đang chạy</option>
-                        <option value="false">Đã tắt</option>
-                    </select>
-                </div>
-            </div>
+                        <Plus className="h-4 w-4" />
+                        Voucher mới
+                    </button>
+                }
+            />
 
-            {isPending ? (
-                <div className="space-y-2">
-                    {Array.from({ length: 4 }).map((_, i) => (
-                        <Skeleton key={i} className="h-12" />
-                    ))}
+            <DashboardSection>
+                <div className="flex flex-wrap items-center gap-4 mb-6">
+                    <label className="flex items-center gap-2">
+                        <span className="text-[11px] uppercase tracking-[0.15em] text-ash">
+                            Loại
+                        </span>
+                        <select
+                            value={kindFilter}
+                            onChange={(e) => setKindFilter(e.target.value as KindFilter)}
+                            className={selectCls}
+                        >
+                            <option value="">Tất cả</option>
+                            <option value="DISCOUNT">DISCOUNT</option>
+                            <option value="SHIPPING">SHIPPING</option>
+                        </select>
+                    </label>
+                    <label className="flex items-center gap-2">
+                        <span className="text-[11px] uppercase tracking-[0.15em] text-ash">
+                            Trạng thái
+                        </span>
+                        <select
+                            value={activeFilter}
+                            onChange={(e) => setActiveFilter(e.target.value as ActiveFilter)}
+                            className={selectCls}
+                        >
+                            <option value="">Tất cả</option>
+                            <option value="true">Đang chạy</option>
+                            <option value="false">Đã tắt</option>
+                        </select>
+                    </label>
                 </div>
-            ) : vouchers.length === 0 ? (
-                <div className="rounded-xl border border-dashed bg-card p-12 text-center text-muted-foreground">
-                    Không có voucher nào khớp filter
-                </div>
-            ) : (
-                <div className="rounded-xl border bg-card">
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Code</TableHead>
-                                <TableHead>Kind</TableHead>
-                                <TableHead>Shop</TableHead>
-                                <TableHead>Giá trị</TableHead>
-                                <TableHead>Đã dùng</TableHead>
-                                <TableHead>HSD</TableHead>
-                                <TableHead>Trạng thái</TableHead>
-                                <TableHead className="text-right">Thao tác</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {vouchers.map((v) => (
-                                <TableRow key={v.id}>
-                                    <TableCell className="font-mono text-sm font-semibold">
-                                        {v.code}
-                                    </TableCell>
-                                    <TableCell>
-                                        <Badge variant={v.kind === 'SHIPPING' ? 'secondary' : 'outline'}>
-                                            {v.kind}
-                                        </Badge>
-                                    </TableCell>
-                                    <TableCell className="text-sm text-muted-foreground">
-                                        {v.shopName ?? 'Platform'}
-                                    </TableCell>
-                                    <TableCell>{formatDiscountValue(v)}</TableCell>
-                                    <TableCell>
-                                        {v.usageCount}/{v.usageLimit || '∞'}
-                                    </TableCell>
-                                    <TableCell>
-                                        {DATE_FORMATTER.format(new Date(v.campaignEndDate))}
-                                    </TableCell>
-                                    <TableCell>
-                                        {v.isActive ? (
-                                            <Badge variant="default">Đang chạy</Badge>
-                                        ) : (
-                                            <Badge variant="secondary">Đã tắt</Badge>
-                                        )}
-                                    </TableCell>
-                                    <TableCell className="text-right">
-                                        <div className="flex justify-end gap-1">
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                disabled={updateMut.isPending}
-                                                onClick={() => {
-                                                    updateMut.mutate(
-                                                        { id: v.id, payload: { isActive: !v.isActive } },
-                                                        {
-                                                            onSuccess: () =>
-                                                                toast.success(
-                                                                    v.isActive
-                                                                        ? 'Đã tắt voucher'
-                                                                        : 'Đã bật voucher',
-                                                                ),
+
+                {isPending ? (
+                    <div className="space-y-2">
+                        {Array.from({ length: 4 }).map((_, i) => (
+                            <div key={i} className="h-12 animate-pulse bg-haze-soft" />
+                        ))}
+                    </div>
+                ) : vouchers.length === 0 ? (
+                    <div className="border border-haze bg-card py-20 text-center">
+                        <p className="font-display text-2xl text-ink mb-2">Không có voucher</p>
+                        <p className="text-sm text-ash">Không có voucher nào khớp với bộ lọc hiện tại.</p>
+                    </div>
+                ) : (
+                    <div className="border border-haze bg-card">
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead>Mã</TableHead>
+                                    <TableHead>Loại</TableHead>
+                                    <TableHead>Cửa hàng</TableHead>
+                                    <TableHead>Giá trị</TableHead>
+                                    <TableHead>Đã dùng</TableHead>
+                                    <TableHead>HSD</TableHead>
+                                    <TableHead>Trạng thái</TableHead>
+                                    <TableHead className="text-right">Hành động</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {vouchers.map((v) => (
+                                    <TableRow key={v.id}>
+                                        <TableCell className="font-mono font-medium text-ink">
+                                            {v.code}
+                                        </TableCell>
+                                        <TableCell>
+                                            <Badge
+                                                variant={v.kind === 'SHIPPING' ? 'moss' : 'outline'}
+                                            >
+                                                {v.kind}
+                                            </Badge>
+                                        </TableCell>
+                                        <TableCell className="text-ash">
+                                            {v.shopName ?? 'Platform'}
+                                        </TableCell>
+                                        <TableCell className="tabular">
+                                            {formatDiscountValue(v)}
+                                        </TableCell>
+                                        <TableCell className="tabular text-ash">
+                                            {v.usageCount}/{v.usageLimit || '∞'}
+                                        </TableCell>
+                                        <TableCell className="tabular text-ash">
+                                            {DATE_FORMATTER.format(new Date(v.campaignEndDate))}
+                                        </TableCell>
+                                        <TableCell>
+                                            <Badge variant={v.isActive ? 'moss' : 'secondary'}>
+                                                {v.isActive ? 'Đang chạy' : 'Đã tắt'}
+                                            </Badge>
+                                        </TableCell>
+                                        <TableCell className="text-right">
+                                            <div className="flex justify-end gap-2">
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    disabled={updateMut.isPending}
+                                                    onClick={() => {
+                                                        updateMut.mutate(
+                                                            { id: v.id, payload: { isActive: !v.isActive } },
+                                                            {
+                                                                onSuccess: () =>
+                                                                    toast.success(
+                                                                        v.isActive ? 'Đã tắt' : 'Đã bật',
+                                                                    ),
+                                                                onError: (err) =>
+                                                                    toast.error(getErrorMessage(err)),
+                                                            },
+                                                        );
+                                                    }}
+                                                >
+                                                    {v.isActive ? 'Tắt' : 'Bật'}
+                                                </Button>
+                                                <Button
+                                                    size="sm"
+                                                    variant="destructive"
+                                                    disabled={deleteMut.isPending}
+                                                    onClick={() => {
+                                                        if (!confirm(`Xoá voucher ${v.code}?`)) return;
+                                                        deleteMut.mutate(v.id, {
+                                                            onSuccess: () => toast.success('Đã xoá'),
                                                             onError: (err) =>
                                                                 toast.error(getErrorMessage(err)),
-                                                        },
-                                                    );
-                                                }}
-                                            >
-                                                {v.isActive ? 'Tắt' : 'Bật'}
-                                            </Button>
-                                            <Button
-                                                size="sm"
-                                                variant="destructive"
-                                                disabled={deleteMut.isPending}
-                                                onClick={() => {
-                                                    if (!confirm(`Xoá voucher ${v.code}?`)) return;
-                                                    deleteMut.mutate(v.id, {
-                                                        onSuccess: () => toast.success('Đã xoá voucher'),
-                                                        onError: (err) =>
-                                                            toast.error(getErrorMessage(err)),
-                                                    });
-                                                }}
-                                            >
-                                                Xoá
-                                            </Button>
-                                        </div>
-                                    </TableCell>
-                                </TableRow>
-                            ))}
-                        </TableBody>
-                    </Table>
-                </div>
-            )}
+                                                        });
+                                                    }}
+                                                >
+                                                    Xoá
+                                                </Button>
+                                            </div>
+                                        </TableCell>
+                                    </TableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
+                    </div>
+                )}
 
-            {hasNextPage && (
-                <div className="flex justify-center">
-                    <Button
-                        variant="outline"
-                        onClick={() => fetchNextPage()}
-                        disabled={isFetchingNextPage}
-                    >
-                        {isFetchingNextPage ? 'Đang tải...' : 'Tải thêm'}
-                    </Button>
-                </div>
-            )}
+                {hasNextPage && (
+                    <div className="mt-6 flex justify-center">
+                        <button
+                            onClick={() => fetchNextPage()}
+                            disabled={isFetchingNextPage}
+                            className="border border-ink bg-card px-8 py-3 text-[12px] font-medium tracking-[0.15em] uppercase text-ink hover:bg-ink hover:text-bone transition-colors disabled:opacity-50"
+                        >
+                            {isFetchingNextPage ? 'Đang tải…' : 'Xem thêm'}
+                        </button>
+                    </div>
+                )}
+            </DashboardSection>
 
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -260,6 +265,6 @@ export default function AdminVouchersPage() {
                     />
                 </DialogContent>
             </Dialog>
-        </div>
+        </>
     );
 }

@@ -3,9 +3,13 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { HiOutlineMail, HiOutlineUser } from 'react-icons/hi';
-import { HiOutlineLockClosed, HiOutlineEye, HiOutlineEyeSlash } from 'react-icons/hi2';
+import { Eye, EyeOff, Mail, Lock, User, ArrowUpRight } from 'lucide-react';
+import { Container } from '@/shared/components/layout';
 import { authService, useAuthStore } from '@/modules/auth';
+
+interface JwtError {
+    response?: { data?: { message?: string } };
+}
 
 export default function RegisterPage() {
     const router = useRouter();
@@ -21,130 +25,161 @@ export default function RegisterPage() {
         e.preventDefault();
         setError('');
         setLoading(true);
-
         try {
             const res = await authService.register({ email, password, name });
             const { accessToken, permissions } = res.data;
             const payload = JSON.parse(atob(accessToken.split('.')[1]));
             setAuth({ id: payload.sub, role: payload.role, permissions }, accessToken);
             router.push('/');
-        } catch (err: any) {
-            setError(err.response?.data?.message || 'Đăng ký thất bại');
+        } catch (err: unknown) {
+            const e = err as JwtError;
+            setError(e.response?.data?.message ?? 'Đăng ký thất bại');
         } finally {
             setLoading(false);
         }
     };
 
     return (
-        <div className="relative min-h-screen flex items-center justify-center overflow-hidden bg-cover bg-center bg-no-repeat" style={{ backgroundImage: "url('/auth-bg.png')" }}>
-
-            {/* Logo */}
-            <div className="absolute top-8 left-1/2 -translate-x-1/2">
-                <h2 className="text-2xl font-bold text-white flex items-center gap-2">
-                    <span className="text-3xl">⚡</span> Flash Sale
-                </h2>
+        <Container size="xl" className="grid min-h-[calc(100vh-72px)] gap-12 py-12 md:grid-cols-2 md:py-20 md:gap-16">
+            <div className="hidden md:flex flex-col justify-between">
+                <div>
+                    <p className="eyebrow">Lần đầu đến với Lửa?</p>
+                    <h1 className="mt-4 font-display text-5xl lg:text-6xl tracking-[-0.025em] text-ink leading-[1.05]">
+                        Bắt đầu{' '}
+                        <span className="italic font-light text-ash">
+                            câu chuyện mua sắm
+                        </span>{' '}
+                        của bạn.
+                    </h1>
+                    <p className="mt-6 max-w-md text-base leading-relaxed text-ash">
+                        Tài khoản miễn phí, không tốn 30 giây để tạo. Bạn nhận được
+                        ví voucher riêng, lịch phiên hàng tuần qua email, và lịch sử đơn hàng.
+                    </p>
+                </div>
+                <ul className="space-y-3 text-sm text-ash">
+                    {[
+                        '·  Lưu voucher vào ví và sử dụng khi muốn',
+                        '·  Nhận nhắc nhở 15 phút trước mỗi phiên',
+                        '·  Theo dõi đơn hàng và yêu cầu hoàn tiền',
+                    ].map((t) => (
+                        <li key={t}>{t}</li>
+                    ))}
+                </ul>
             </div>
 
-            <div className="relative z-10 w-full max-w-md px-4">
-                {/* Heading */}
-                <h1 className="text-4xl font-bold text-center mb-8 text-transparent bg-clip-text bg-gradient-to-r from-purple-400 via-pink-400 to-orange-400">
-                    Đăng ký
-                </h1>
+            <div className="flex flex-col justify-center">
+                <div className="max-w-md w-full mx-auto md:mx-0">
+                    <p className="eyebrow md:hidden">Đăng ký</p>
+                    <h2 className="font-display text-3xl md:text-4xl text-ink tracking-tight md:mb-2">
+                        Tạo tài khoản
+                    </h2>
+                    <p className="mt-2 text-sm text-ash">
+                        Đã có tài khoản?{' '}
+                        <Link
+                            href="/login"
+                            className="text-ink underline underline-offset-4 hover:text-ember"
+                        >
+                            Đăng nhập
+                        </Link>
+                    </p>
 
-                {/* Card */}
-                <div className="relative p-[1px] rounded-2xl bg-gradient-to-br from-purple-500/50 via-transparent to-orange-500/50">
-                    <div className="bg-white/5 backdrop-blur-xl rounded-2xl p-8">
-                        {/* Error */}
-                        {error && (
-                            <div className="mb-5 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm text-center">
-                                {error}
-                            </div>
-                        )}
+                    {error && (
+                        <div className="mt-6 border border-rust bg-ember-soft/40 px-4 py-3 text-sm text-rust">
+                            {error}
+                        </div>
+                    )}
 
-                        <form onSubmit={handleSubmit} className="space-y-5">
-                            {/* Name */}
+                    <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+                        <div className="space-y-2">
+                            <label htmlFor="name" className="block eyebrow text-ash">
+                                Họ và tên
+                            </label>
                             <div className="relative">
-                                <HiOutlineUser className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-lg" />
+                                <User className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ash" strokeWidth={1.5} />
                                 <input
+                                    id="name"
                                     type="text"
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
-                                    placeholder="Họ và tên"
+                                    placeholder="Nguyễn Văn A"
                                     required
-                                    className="w-full pl-12 pr-4 py-3.5 rounded-xl bg-white/5 border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition"
+                                    className="w-full h-12 border border-haze bg-card pl-10 pr-3 text-base text-ink placeholder:text-ash/60 focus:outline-none focus:border-ink transition-colors"
                                 />
                             </div>
+                        </div>
 
-                            {/* Email */}
+                        <div className="space-y-2">
+                            <label htmlFor="email" className="block eyebrow text-ash">
+                                Email
+                            </label>
                             <div className="relative">
-                                <HiOutlineMail className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-lg" />
+                                <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ash" strokeWidth={1.5} />
                                 <input
+                                    id="email"
                                     type="email"
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
-                                    placeholder="Email"
+                                    placeholder="ban@email.com"
                                     required
-                                    className="w-full pl-12 pr-4 py-3.5 rounded-xl bg-white/5 border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition"
+                                    className="w-full h-12 border border-haze bg-card pl-10 pr-3 text-base text-ink placeholder:text-ash/60 focus:outline-none focus:border-ink transition-colors"
                                 />
                             </div>
+                        </div>
 
-                            {/* Password */}
+                        <div className="space-y-2">
+                            <label htmlFor="password" className="block eyebrow text-ash">
+                                Mật khẩu
+                            </label>
                             <div className="relative">
-                                <HiOutlineLockClosed className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-lg" />
+                                <Lock className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ash" strokeWidth={1.5} />
                                 <input
+                                    id="password"
                                     type={showPassword ? 'text' : 'password'}
                                     value={password}
                                     onChange={(e) => setPassword(e.target.value)}
-                                    placeholder="Mật khẩu"
+                                    placeholder="Tối thiểu 8 ký tự"
                                     required
-                                    className="w-full pl-12 pr-12 py-3.5 rounded-xl bg-white/5 border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition"
+                                    minLength={8}
+                                    className="w-full h-12 border border-haze bg-card pl-10 pr-10 text-base text-ink placeholder:text-ash/60 focus:outline-none focus:border-ink transition-colors"
                                 />
                                 <button
                                     type="button"
-                                    onClick={() => setShowPassword(!showPassword)}
-                                    className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-300 transition"
+                                    onClick={() => setShowPassword((v) => !v)}
+                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-ash hover:text-ink"
+                                    aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                                 >
-                                    {showPassword ? <HiOutlineEyeSlash className="text-lg" /> : <HiOutlineEye className="text-lg" />}
+                                    {showPassword ? (
+                                        <EyeOff className="h-4 w-4" strokeWidth={1.5} />
+                                    ) : (
+                                        <Eye className="h-4 w-4" strokeWidth={1.5} />
+                                    )}
                                 </button>
                             </div>
-
-                            {/* Submit */}
-                            <button
-                                type="submit"
-                                disabled={loading}
-                                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-purple-500 via-pink-500 to-orange-500 text-white font-semibold text-lg hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-purple-500/25"
-                            >
-                                {loading ? 'Đang xử lý...' : 'Đăng ký'}
-                            </button>
-                        </form>
-
-                        {/* Divider */}
-                        <div className="flex items-center gap-4 my-6">
-                            <div className="flex-1 h-px bg-white/10" />
-                            <span className="text-gray-500 text-sm">hoặc</span>
-                            <div className="flex-1 h-px bg-white/10" />
                         </div>
 
-                        {/* Social Login */}
-                        <div className="flex gap-4">
-                            <button className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl border border-white/10 bg-white/5 text-white hover:bg-white/10 transition">
-                                <span className="text-lg">G</span> Google
-                            </button>
-                            <button className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl border border-white/10 bg-white/5 text-white hover:bg-white/10 transition">
-                                <span className="text-lg">f</span> Facebook
-                            </button>
-                        </div>
+                        <button
+                            type="submit"
+                            disabled={loading}
+                            className="group inline-flex w-full items-center justify-center gap-2 bg-ink py-4 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors disabled:opacity-40"
+                        >
+                            {loading ? 'Đang xử lý…' : 'Tạo tài khoản'}
+                            <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                        </button>
+                    </form>
 
-                        {/* Login Link */}
-                        <p className="text-center text-gray-400 text-sm mt-6">
-                            Đã có tài khoản?{' '}
-                            <Link href="/login" className="text-orange-400 hover:text-orange-300 transition font-medium">
-                                Đăng nhập
-                            </Link>
-                        </p>
-                    </div>
+                    <p className="mt-6 text-[11px] text-ash leading-relaxed">
+                        Bằng việc đăng ký, bạn đồng ý với{' '}
+                        <Link href="#" className="text-ink underline underline-offset-2">
+                            điều khoản dịch vụ
+                        </Link>{' '}
+                        và{' '}
+                        <Link href="#" className="text-ink underline underline-offset-2">
+                            chính sách bảo mật
+                        </Link>{' '}
+                        của Lửa.
+                    </p>
                 </div>
             </div>
-        </div>
+        </Container>
     );
 }

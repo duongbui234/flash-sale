@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
-import { Card } from '@/components/ui/card';
+import { Container } from '@/shared/components/layout';
 import { ROUTES } from '@/config/routes';
 import { usePaymentStatus } from '@/modules/payment';
 
@@ -32,34 +32,34 @@ export default function MockPendingPage() {
 
     if (!paymentId) {
         return (
-            <div className="max-w-[600px] mx-auto p-8 text-center">
-                <p>paymentId không hợp lệ</p>
-            </div>
+            <Container size="sm" className="py-24 text-center">
+                <p className="font-display text-2xl text-rust">paymentId không hợp lệ</p>
+            </Container>
         );
     }
 
-    const elapsed = seconds;
-    const isStuck = elapsed > 30;
+    const isStuck = seconds > 30;
 
     return (
-        <div className="max-w-[600px] mx-auto p-4 min-h-[80vh] flex items-center justify-center">
-            <Card className="p-8 text-center w-full">
-                <Loader2 className="h-12 w-12 animate-spin mx-auto mb-4 text-primary" />
-                <h2 className="text-xl font-semibold mb-2">
-                    Đang xử lý thanh toán mô phỏng...
-                </h2>
-                <p className="text-muted-foreground text-sm mb-4">
+        <Container size="sm" className="min-h-[60vh] flex items-center justify-center py-20">
+            <div className="text-center max-w-md">
+                <Loader2 className="h-10 w-10 animate-spin mx-auto mb-6 text-ink" strokeWidth={1.5} />
+                <p className="eyebrow">Mock provider</p>
+                <h1 className="mt-3 font-display text-3xl text-ink tracking-tight">
+                    Đang giả lập thanh toán…
+                </h1>
+                <p className="mt-3 text-sm text-ash">
                     Mock provider sẽ tự động xác nhận sau vài giây.
                 </p>
-                <p className="text-xs text-muted-foreground font-mono">
-                    Đã đợi: {elapsed}s
+                <p className="mt-6 font-mono tabular text-xs text-ash">
+                    Đã đợi: {seconds}s
                 </p>
                 {isStuck && (
-                    <p className="text-xs text-destructive mt-4">
+                    <p className="mt-4 text-xs text-rust">
                         Lâu hơn dự kiến — kiểm tra console hoặc refresh trang.
                     </p>
                 )}
-            </Card>
-        </div>
+            </div>
+        </Container>
     );
 }

@@ -3,24 +3,47 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
-import { Clock, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
+import { Clock, Check, AlertTriangle, Loader2, ArrowUpRight } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-
 import {
     sellerApplicationApi,
     type ApplySellerDto,
     type SellerApplication,
 } from '../services/seller-application.service';
 
+type Status = 'LOADING' | 'PENDING' | 'REJECTED' | 'APPROVED' | 'NONE';
+
+function Field({
+    label,
+    required,
+    children,
+    error,
+    hint,
+}: {
+    label: string;
+    required?: boolean;
+    children: React.ReactNode;
+    error?: string;
+    hint?: string;
+}) {
+    return (
+        <div className="space-y-2">
+            <label className="block eyebrow text-ash">
+                {label}
+                {required && <span className="ml-0.5 text-rust">*</span>}
+            </label>
+            {children}
+            {error && <p className="text-xs text-rust">{error}</p>}
+            {!error && hint && <p className="text-xs text-ash">{hint}</p>}
+        </div>
+    );
+}
+
 export default function ApplySellerForm() {
     const router = useRouter();
-    const [status, setStatus] = useState<'LOADING' | 'PENDING' | 'REJECTED' | 'APPROVED' | 'NONE'>('LOADING');
+    const [status, setStatus] = useState<Status>('LOADING');
     const [application, setApplication] = useState<SellerApplication | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState('');
@@ -35,9 +58,12 @@ export default function ApplySellerForm() {
         const fetchStatus = async () => {
             try {
                 const res = await sellerApplicationApi.getMyApplication();
-                if (res.data.application) {
-                    setStatus(res.data.application.status);
-                    setApplication(res.data.application);
+                // BE có thể trả `{ data: null }` khi user chưa có application →
+                // dùng optional chaining để defensive với mọi response shape.
+                const app = res?.data?.application ?? null;
+                if (app) {
+                    setStatus(app.status);
+                    setApplication(app);
                 } else {
                     setStatus('NONE');
                 }
@@ -55,139 +81,161 @@ export default function ApplySellerForm() {
         try {
             const res = await sellerApplicationApi.apply(data);
             setStatus('PENDING');
-            setApplication(res.data.application);
-        } catch (err: any) {
-            setError(err.response?.data?.message || 'Có lỗi xảy ra khi nộp đơn. Vui lòng thử lại.');
+            const app = res?.data?.application ?? null;
+            if (app) setApplication(app);
+        } catch (err: unknown) {
+            const e = err as { response?: { data?: { message?: string } } };
+            setError(
+                e.response?.data?.message ?? 'Có lỗi xảy ra khi nộp đơn. Vui lòng thử lại.',
+            );
         } finally {
             setIsSubmitting(false);
         }
     };
 
-    // ── Loading State ──
+    // ── Loading ─────────────────────────────────────────────
     if (status === 'LOADING') {
         return (
-            <div className="space-y-4 rounded-xl border bg-card p-8 shadow-sm">
-                <Skeleton className="h-8 w-64" />
-                <Skeleton className="h-4 w-96" />
-                <Skeleton className="h-10 w-full" />
-                <Skeleton className="h-10 w-full" />
-                <Skeleton className="h-24 w-full" />
+            <div className="space-y-4 border border-haze bg-card p-8">
+                <div className="h-8 w-1/2 animate-pulse bg-haze-soft" />
+                <div className="h-4 w-3/4 animate-pulse bg-haze-soft" />
+                <div className="h-11 w-full animate-pulse bg-haze-soft" />
+                <div className="h-11 w-full animate-pulse bg-haze-soft" />
+                <div className="h-28 w-full animate-pulse bg-haze-soft" />
             </div>
         );
     }
 
-    // ── Pending State ──
+    // ── Pending ─────────────────────────────────────────────
     if (status === 'PENDING') {
         return (
-            <div className="rounded-xl border bg-card p-8 text-center shadow-sm">
-                <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
-                    <Clock className="h-8 w-8 text-primary" />
+            <div className="border border-haze bg-card p-10 text-center">
+                <div className="mx-auto mb-6 inline-flex h-14 w-14 items-center justify-center rounded-full bg-amber-glow/15">
+                    <Clock className="h-6 w-6 text-amber-glow" strokeWidth={1.5} />
                 </div>
-                <h3 className="mb-2 text-2xl font-bold">Đơn đang được xét duyệt</h3>
-                <p className="mb-6 text-muted-foreground">
-                    Hồ sơ mở Shop &quot;{application?.shopName}&quot; của bạn đang được ban quản trị xem xét.
-                    Quá trình này có thể mất từ 1-3 ngày làm việc.
+                <p className="eyebrow text-amber-glow">Đang xét duyệt</p>
+                <h3 className="mt-3 font-display text-3xl text-ink tracking-tight">
+                    Hồ sơ đang được xem xét
+                </h3>
+                <p className="mt-3 max-w-md mx-auto text-sm text-ash leading-relaxed">
+                    Đơn mở cửa hàng{' '}
+                    {application?.shopName && (
+                        <em className="text-ink">&laquo;{application.shopName}&raquo;</em>
+                    )}{' '}
+                    đang được ban quản trị xét duyệt. Quá trình thường mất 1–3 ngày làm việc.
                 </p>
-                <Button onClick={() => router.push('/')}>Quay về trang chủ</Button>
+                <button
+                    type="button"
+                    onClick={() => router.push('/')}
+                    className="mt-8 inline-flex items-center gap-2 border border-ink px-6 py-3 text-[12px] font-medium tracking-[0.15em] uppercase text-ink hover:bg-ink hover:text-bone transition-colors"
+                >
+                    Về trang chủ
+                </button>
             </div>
         );
     }
 
-    // ── Approved State ──
+    // ── Approved ────────────────────────────────────────────
     if (status === 'APPROVED') {
         return (
-            <div className="rounded-xl border border-green-200 bg-green-50/50 p-8 text-center shadow-sm dark:border-green-900 dark:bg-green-950/20">
-                <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
-                    <CheckCircle className="h-8 w-8 text-green-600" />
+            <div className="border border-moss/40 bg-moss/[0.06] p-10 text-center">
+                <div className="mx-auto mb-6 inline-flex h-14 w-14 items-center justify-center rounded-full bg-moss/15">
+                    <Check className="h-6 w-6 text-moss" strokeWidth={2} />
                 </div>
-                <h3 className="mb-2 text-2xl font-bold">Chúc mừng bạn!</h3>
-                <p className="mb-6 text-muted-foreground">
-                    Hồ sơ của bạn đã được duyệt. Chào mừng bạn gia nhập cộng đồng Flash Sale Seller.
+                <p className="eyebrow text-moss">Chào mừng bạn</p>
+                <h3 className="mt-3 font-display text-3xl text-ink tracking-tight">
+                    Hồ sơ đã được duyệt
+                </h3>
+                <p className="mt-3 max-w-md mx-auto text-sm text-ash leading-relaxed">
+                    Bạn chính thức gia nhập cộng đồng người bán của Lửa. Cửa hàng đã sẵn sàng,
+                    có thể bắt đầu đăng sản phẩm ngay.
                 </p>
-                <Button onClick={() => { window.location.href = '/dashboard/shop'; }}>
-                    Vào kênh Quản Trị Shop
-                </Button>
+                <button
+                    type="button"
+                    onClick={() => {
+                        window.location.href = '/dashboard/shop';
+                    }}
+                    className="mt-8 group inline-flex items-center gap-2 bg-ink px-6 py-3 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors"
+                >
+                    Vào kênh bán hàng
+                    <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                </button>
             </div>
         );
     }
 
-    // ── Form State (NONE or REJECTED) ──
+    // ── Form (NONE / REJECTED) ──────────────────────────────
     return (
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 rounded-xl border bg-card p-8 shadow-sm">
-            <div className="border-b pb-6">
-                <h2 className="text-2xl font-bold">Đăng ký trở thành Seller</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                    Điền các thông tin cơ bản về cửa hàng của bạn. Chúng tôi sẽ duyệt hồ sơ để đảm bảo chất lượng sàn.
-                </p>
-            </div>
-
+        <form
+            onSubmit={handleSubmit(onSubmit)}
+            className="space-y-7 border border-haze bg-card p-8"
+        >
             {error && (
-                <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
+                <div className="border border-rust bg-ember-soft/40 px-4 py-3 text-sm text-rust">
                     {error}
                 </div>
             )}
 
             {status === 'REJECTED' && (
-                <div className="rounded-lg border border-orange-200 bg-orange-50 p-4 dark:border-orange-900 dark:bg-orange-950/20">
-                    <h3 className="flex items-center font-semibold text-orange-800 dark:text-orange-400">
-                        <AlertTriangle className="mr-2 h-5 w-5" />
-                        Đơn đăng ký trước đó bị từ chối
-                    </h3>
-                    <p className="mt-1 text-sm text-orange-700 dark:text-orange-500">
-                        Lý do: {application?.rejectReason}
+                <div className="border border-rust/40 bg-ember-soft/30 px-5 py-4">
+                    <p className="flex items-center gap-2 eyebrow text-rust">
+                        <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        Đơn trước đó bị từ chối
                     </p>
-                    <p className="mt-2 text-xs text-orange-600 dark:text-orange-600">
-                        Bạn có thể sửa lại thông tin và nộp lại đơn bên dưới.
+                    <p className="mt-2 text-sm text-ink">Lý do: {application?.rejectReason}</p>
+                    <p className="mt-2 text-xs text-ash">
+                        Bạn có thể sửa thông tin và nộp lại đơn bên dưới.
                     </p>
                 </div>
             )}
 
-            <div className="grid grid-cols-1 gap-6">
-                <div className="space-y-2">
-                    <Label htmlFor="shopName">
-                        Tên Cửa Hàng <span className="text-destructive">*</span>
-                    </Label>
-                    <Input
-                        id="shopName"
-                        placeholder="Ví dụ: Flash Sale Official"
-                        {...register('shopName', { required: 'Tên cửa hàng không được để trống' })}
-                    />
-                    {errors.shopName && (
-                        <p className="text-xs text-destructive">{errors.shopName.message}</p>
-                    )}
-                </div>
+            <Field label="Tên cửa hàng" required error={errors.shopName?.message}>
+                <Input
+                    placeholder="Ví dụ: Gốm Bát Tràng — Tô Nguyễn"
+                    {...register('shopName', {
+                        required: 'Tên cửa hàng không được để trống',
+                    })}
+                />
+            </Field>
 
-                <div className="space-y-2">
-                    <Label htmlFor="taxCode">Mã số thuế / CCCD</Label>
-                    <Input
-                        id="taxCode"
-                        {...register('taxCode')}
-                    />
-                </div>
+            <Field label="Mã số thuế / CCCD" hint="Tuỳ chọn — giúp tăng độ tin cậy hồ sơ.">
+                <Input {...register('taxCode')} />
+            </Field>
 
-                <div className="space-y-2">
-                    <Label htmlFor="description">Mô tả Shop</Label>
-                    <Textarea
-                        id="description"
-                        rows={4}
-                        placeholder="Bạn dự định kinh doanh mặt hàng gì?"
-                        {...register('description')}
-                    />
-                </div>
-            </div>
+            <Field
+                label="Mô tả cửa hàng"
+                hint="Bạn dự định bán hàng gì? Câu chuyện của xưởng / sản phẩm?"
+            >
+                <Textarea
+                    rows={5}
+                    placeholder="Chúng tôi là xưởng gốm thủ công, ba thế hệ tại Bát Tràng…"
+                    {...register('description')}
+                />
+            </Field>
 
-            <div className="flex items-center justify-end gap-4 pt-4">
-                <Button type="button" variant="ghost" onClick={() => router.push('/')}>
-                    Hủy
-                </Button>
-                <Button type="submit" disabled={isSubmitting}>
-                    {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-3 border-t border-haze pt-6">
+                <button
+                    type="button"
+                    onClick={() => router.push('/')}
+                    className="inline-flex items-center justify-center px-5 py-3 text-[12px] font-medium tracking-[0.15em] uppercase text-ash hover:text-ink transition-colors"
+                >
+                    Huỷ
+                </button>
+                <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="group inline-flex items-center justify-center gap-2 bg-ink px-6 py-3 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors disabled:opacity-40"
+                >
+                    {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
                     {isSubmitting
-                        ? 'Đang nộp đơn...'
+                        ? 'Đang nộp đơn…'
                         : status === 'REJECTED'
-                            ? 'Nộp Lại Đơn'
-                            : 'Nộp Đơn'}
-                </Button>
+                          ? 'Nộp lại đơn'
+                          : 'Nộp đơn'}
+                    {!isSubmitting && (
+                        <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                    )}
+                </button>
             </div>
         </form>
     );

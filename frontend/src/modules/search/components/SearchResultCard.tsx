@@ -1,33 +1,42 @@
 import Link from 'next/link';
+import { Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
 import type { SearchResultItem } from '../types/search.types';
 
 interface Props {
     item: SearchResultItem;
 }
 
+function hueFromId(id: string): number {
+    let h = 0;
+    for (let i = 0; i < id.length; i++) {
+        h = (h * 31 + id.charCodeAt(i)) % 360;
+    }
+    return (h % 80) + 18;
+}
+
 /**
- * Product card cho search results. `nameHighlight` chứa <mark>...</mark> markup
- * từ BE — render via dangerouslySetInnerHTML; BE chỉ emit literal `<mark>` quanh
- * query terms (no scripts), an toàn.
- *
- * Phase 11.5: thumbnailUrl / slug / soldCount giờ là dữ liệu thật từ ProductView
- * denormalized (không còn placeholder). Fallback vẫn giữ cho safety:
- *   - thumbnailUrl='' → placeholder 📦 (legacy rows chưa rebuild ProductImage)
- *   - slug fallback UUID (BE đã accept cả /products/{uuid} và /products/{slug})
- *   - soldCount=0 → ẩn dòng "Đã bán"
- *
- * Dùng <img> thay <Image>: search list có thể lên tới 24 items mỗi page, Next/
- * Image preload + LCP optimization overhead không xứng đáng cho aspect-square
- * 200px. picsum.photos đã whitelist trong next.config nếu cần migrate sau.
+ * Editorial search result card. Mirrors the catalog ProductCard chassis
+ * but accepts the SearchResultItem shape (with nameHighlight markup).
  */
 export function SearchResultCard({ item }: Props) {
     const nameHTML = item.nameHighlight ?? item.name;
+    const initial = item.name?.[0]?.toUpperCase() ?? '·';
+    const hue = hueFromId(item.productId);
+
     return (
         <Link
             href={`/products/${item.slug}`}
-            className="group flex flex-col overflow-hidden rounded-md border border-gray-200 bg-white transition-shadow hover:shadow-md"
+            className={cn(
+                'group lift relative isolate flex h-full flex-col overflow-hidden',
+                'border border-haze bg-card text-card-foreground hover:border-ink/40',
+                'rounded-md',
+            )}
         >
-            <div className="relative aspect-square bg-gradient-to-br from-gray-100 to-gray-200">
+            <div
+                className="relative aspect-[4/5] overflow-hidden"
+                style={{ backgroundColor: `oklch(0.94 0.04 ${hue})` }}
+            >
                 {item.thumbnailUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -36,41 +45,54 @@ export function SearchResultCard({ item }: Props) {
                         className="absolute inset-0 h-full w-full object-cover"
                     />
                 ) : (
-                    <div className="absolute inset-0 flex items-center justify-center text-4xl">
-                        📦
-                    </div>
+                    <>
+                        <div className="absolute inset-0 grain pointer-events-none opacity-40" />
+                        <span
+                            aria-hidden="true"
+                            className="absolute inset-0 flex items-center justify-center font-display text-[8rem] text-ink/10 leading-none"
+                            style={{ fontWeight: 300, letterSpacing: '-0.05em' }}
+                        >
+                            {initial}
+                        </span>
+                    </>
                 )}
                 {item.isFlashSale && (
-                    <span className="absolute left-2 top-2 rounded bg-red-500 px-2 py-0.5 text-xs font-semibold text-white">
-                        🔥 Flash Sale
-                    </span>
+                    <Badge
+                        variant="emberSoft"
+                        className="absolute left-3 top-3 rounded-sm px-2 py-0.5 text-[10px] tracking-[0.18em] uppercase font-medium"
+                    >
+                        Flash · Lửa
+                    </Badge>
                 )}
             </div>
-            <div className="flex flex-col gap-1 p-2">
-                <p
-                    className="line-clamp-2 min-h-[2.5rem] text-sm text-gray-800 [&_mark]:bg-yellow-200 [&_mark]:px-0.5 [&_mark]:text-inherit"
+
+            <div className="flex flex-1 flex-col gap-1.5 px-4 py-4">
+                <h3
+                    className="font-display text-[15px] leading-tight tracking-tight text-card-foreground line-clamp-2 min-h-[2.4em] [&_mark]:bg-amber-glow/40 [&_mark]:px-0.5 [&_mark]:text-inherit"
                     dangerouslySetInnerHTML={{ __html: nameHTML }}
                 />
-                <div className="flex items-baseline gap-1">
-                    <span className="text-base font-semibold text-orange-600">
-                        {item.minPrice.toLocaleString('vi-VN')}đ
-                    </span>
-                    {item.maxPrice > item.minPrice && (
-                        <span className="text-xs text-gray-500">
-                            — {item.maxPrice.toLocaleString('vi-VN')}đ
-                        </span>
-                    )}
-                </div>
-                <div className="flex items-center gap-2 text-xs text-gray-500">
+
+                <div className="mt-auto pt-2 flex items-baseline justify-between gap-2">
+                    <p className={cn('tabular font-medium text-[15px]', item.isFlashSale ? 'text-ember' : 'text-card-foreground')}>
+                        {item.minPrice.toLocaleString('vi-VN')}₫
+                        {item.maxPrice > item.minPrice && (
+                            <span className="text-xs text-ash ml-1">
+                                – {item.maxPrice.toLocaleString('vi-VN')}₫
+                            </span>
+                        )}
+                    </p>
                     {item.avgRating > 0 && (
-                        <span className="flex items-center gap-0.5">
-                            <span className="text-yellow-400">★</span>
-                            {item.avgRating.toFixed(1)}
-                            <span className="text-gray-400">({item.reviewCount})</span>
+                        <span className="text-[11px] text-muted-foreground tabular">
+                            ★ {item.avgRating.toFixed(1)}
+                            <span className="text-muted-foreground/60 ml-0.5">
+                                ({item.reviewCount})
+                            </span>
                         </span>
                     )}
-                    {item.soldCount > 0 && <span>Đã bán {item.soldCount}</span>}
                 </div>
+                {item.soldCount > 0 && (
+                    <p className="text-[11px] text-ash">Đã bán {item.soldCount.toLocaleString('vi-VN')}</p>
+                )}
             </div>
         </Link>
     );

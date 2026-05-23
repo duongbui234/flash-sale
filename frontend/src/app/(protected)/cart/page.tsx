@@ -1,9 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { ShoppingCart } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
+import { ShoppingBag, ArrowUpRight } from 'lucide-react';
+import { Container } from '@/shared/components/layout';
 import { ROUTES } from '@/config/routes';
 import { useCartQuery, CartShopCard, CartSummary } from '@/modules/cart';
 
@@ -12,21 +11,24 @@ export default function CartPage() {
 
     if (isLoading) {
         return (
-            <div className="max-w-[600px] mx-auto p-4 space-y-3">
-                <Skeleton className="h-32 w-full" />
-                <Skeleton className="h-32 w-full" />
-            </div>
+            <Container size="lg" className="py-14 space-y-3">
+                <div className="h-32 animate-pulse bg-haze-soft" />
+                <div className="h-32 animate-pulse bg-haze-soft" />
+            </Container>
         );
     }
 
     if (error) {
         return (
-            <div className="max-w-[600px] mx-auto p-4 text-center">
-                <p className="text-destructive">Không thể tải giỏ hàng</p>
-                <Button onClick={() => window.location.reload()} className="mt-3">
+            <Container size="md" className="py-20 text-center">
+                <p className="font-display text-3xl text-rust mb-2">Không tải được giỏ hàng</p>
+                <button
+                    onClick={() => window.location.reload()}
+                    className="mt-4 inline-flex items-center gap-2 border border-ink px-6 py-3 text-[12px] font-medium tracking-[0.15em] uppercase hover:bg-ink hover:text-bone transition-colors"
+                >
                     Thử lại
-                </Button>
-            </div>
+                </button>
+            </Container>
         );
     }
 
@@ -34,24 +36,54 @@ export default function CartPage() {
 
     if (isEmpty) {
         return (
-            <div className="max-w-[600px] mx-auto p-8 text-center">
-                <ShoppingCart className="h-16 w-16 mx-auto text-muted-foreground mb-4" />
-                <h2 className="text-xl font-semibold mb-2">Giỏ hàng trống</h2>
-                <p className="text-muted-foreground mb-6">Bạn chưa có sản phẩm nào trong giỏ hàng</p>
-                <Button>
-                    <Link href={ROUTES.PRODUCTS.LIST}>Khám phá sản phẩm</Link>
-                </Button>
-            </div>
+            <Container size="md" className="py-20 md:py-32 text-center">
+                <div className="mx-auto inline-flex h-16 w-16 items-center justify-center border border-haze rounded-full">
+                    <ShoppingBag className="h-7 w-7 text-ash" strokeWidth={1.5} />
+                </div>
+                <p className="eyebrow mt-8">Giỏ hàng</p>
+                <h1 className="mt-3 font-display text-4xl md:text-5xl text-ink tracking-tight">
+                    Đang trống.
+                </h1>
+                <p className="mt-3 max-w-md mx-auto text-base text-ash">
+                    Bạn chưa thêm sản phẩm nào. Hãy ghé qua kệ hàng — phiên hôm nay
+                    có rất nhiều món mới.
+                </p>
+                <Link
+                    href={ROUTES.PRODUCTS.LIST}
+                    className="mt-8 inline-flex items-center gap-2 bg-ink px-7 py-3.5 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors"
+                >
+                    Khám phá cửa hàng
+                    <ArrowUpRight className="h-4 w-4" />
+                </Link>
+            </Container>
         );
     }
 
     return (
-        <div className="max-w-[600px] mx-auto p-4 pb-32">
-            <h1 className="text-xl font-bold mb-4">Giỏ hàng</h1>
-            {cart.shops.map((shop) => (
-                <CartShopCard key={shop.shopId} shop={shop} />
-            ))}
-            <CartSummary cart={cart} />
+        <div className="bg-bone pb-32 md:pb-20">
+            <section className="border-b border-haze">
+                <Container size="xl" className="py-10 md:py-14">
+                    <p className="eyebrow">Đơn hàng đang dựng</p>
+                    <h1 className="mt-2 font-display text-4xl md:text-5xl text-ink tracking-tight">
+                        Giỏ hàng của bạn
+                    </h1>
+                    <p className="mt-2 text-sm text-ash">
+                        {cart.shops.length} người bán ·{' '}
+                        {cart.shops.reduce((s, sh) => s + sh.items.length, 0)} sản phẩm
+                    </p>
+                </Container>
+            </section>
+
+            <Container size="xl" className="grid gap-10 py-10 lg:grid-cols-[1fr_380px] lg:gap-12">
+                <div className="space-y-4 min-w-0">
+                    {cart.shops.map((shop) => (
+                        <CartShopCard key={shop.shopId} shop={shop} />
+                    ))}
+                </div>
+                <div className="lg:sticky lg:top-28 lg:self-start">
+                    <CartSummary cart={cart} />
+                </div>
+            </Container>
         </div>
     );
 }

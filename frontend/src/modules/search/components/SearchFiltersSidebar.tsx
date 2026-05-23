@@ -1,5 +1,6 @@
 'use client';
 import type { SearchFacets, SearchFilters } from '../types/search.types';
+import { cn } from '@/lib/utils';
 
 interface Props {
     facets: SearchFacets | null;
@@ -9,119 +10,114 @@ interface Props {
 
 const PRICE_BUCKETS = [
     { label: 'Dưới 1tr', from: undefined as number | undefined, to: 1_000_000 as number | undefined },
-    { label: '1tr - 5tr', from: 1_000_000 as number | undefined, to: 5_000_000 as number | undefined },
-    { label: '5tr - 20tr', from: 5_000_000 as number | undefined, to: 20_000_000 as number | undefined },
+    { label: '1tr – 5tr', from: 1_000_000 as number | undefined, to: 5_000_000 as number | undefined },
+    { label: '5tr – 20tr', from: 5_000_000 as number | undefined, to: 20_000_000 as number | undefined },
     { label: 'Trên 20tr', from: 20_000_000 as number | undefined, to: undefined as number | undefined },
 ];
 
-export function SearchFiltersSidebar({ facets, filters, onChange }: Props) {
-    if (!facets) {
-        return (
-            <aside className="w-64">
-                <p className="text-sm text-gray-500">Bộ lọc tạm thời không khả dụng</p>
-            </aside>
-        );
-    }
-
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
     return (
-        <aside className="w-64 space-y-6">
-            {facets.categories.length > 0 && (
-                <section>
-                    <h3 className="mb-2 font-semibold text-gray-800">Danh mục</h3>
+        <section className="space-y-3">
+            <h3 className="eyebrow">{title}</h3>
+            <div className="space-y-1.5">{children}</div>
+        </section>
+    );
+}
+
+function Row({
+    checked,
+    onClick,
+    children,
+    count,
+}: {
+    checked: boolean;
+    onClick: () => void;
+    children: React.ReactNode;
+    count?: number;
+}) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            className={cn(
+                'flex w-full items-center justify-between border px-3 py-2 text-sm transition-colors',
+                checked
+                    ? 'border-ink bg-ink text-bone'
+                    : 'border-haze bg-card text-ink hover:border-ink/50',
+            )}
+        >
+            <span className="truncate text-left">{children}</span>
+            {count != null && (
+                <span className={cn('tabular text-xs', checked ? 'text-bone/60' : 'text-ash')}>
+                    {count}
+                </span>
+            )}
+        </button>
+    );
+}
+
+export function SearchFiltersSidebar({ facets, filters, onChange }: Props) {
+    return (
+        <aside className="w-full space-y-8">
+            {facets?.categories && facets.categories.length > 0 && (
+                <Section title="Danh mục">
                     {facets.categories.map((c) => (
-                        <label
+                        <Row
                             key={c.categoryId}
-                            className="flex cursor-pointer items-center gap-2 py-1 text-sm"
+                            checked={filters.category === c.categoryId}
+                            onClick={() =>
+                                onChange({
+                                    category:
+                                        filters.category === c.categoryId
+                                            ? undefined
+                                            : c.categoryId,
+                                })
+                            }
+                            count={c.count}
                         >
-                            <input
-                                type="radio"
-                                name="category"
-                                checked={filters.category === c.categoryId}
-                                onChange={() => onChange({ category: c.categoryId })}
-                                className="accent-orange-500"
-                            />
-                            <span className="flex-1 truncate" title={c.categoryId}>
-                                {c.categoryId}
-                            </span>
-                            <span className="text-xs text-gray-400">({c.count})</span>
-                        </label>
+                            {c.categoryId}
+                        </Row>
                     ))}
-                    {filters.category && (
-                        <button
-                            type="button"
-                            onClick={() => onChange({ category: undefined })}
-                            className="text-xs text-orange-600 hover:underline"
-                        >
-                            Bỏ chọn
-                        </button>
-                    )}
-                </section>
+                </Section>
             )}
 
-            <section>
-                <h3 className="mb-2 font-semibold text-gray-800">Giá</h3>
+            <Section title="Giá">
                 {PRICE_BUCKETS.map((b, i) => {
                     const checked = filters.minPrice === b.from && filters.maxPrice === b.to;
                     return (
-                        <label
+                        <Row
                             key={i}
-                            className="flex cursor-pointer items-center gap-2 py-1 text-sm"
+                            checked={checked}
+                            onClick={() =>
+                                onChange(
+                                    checked
+                                        ? { minPrice: undefined, maxPrice: undefined }
+                                        : { minPrice: b.from, maxPrice: b.to },
+                                )
+                            }
                         >
-                            <input
-                                type="radio"
-                                name="price"
-                                checked={checked}
-                                onChange={() =>
-                                    onChange({ minPrice: b.from, maxPrice: b.to })
-                                }
-                                className="accent-orange-500"
-                            />
-                            <span>{b.label}</span>
-                        </label>
+                            {b.label}
+                        </Row>
                     );
                 })}
-                {(filters.minPrice != null || filters.maxPrice != null) && (
-                    <button
-                        type="button"
-                        onClick={() =>
-                            onChange({ minPrice: undefined, maxPrice: undefined })
-                        }
-                        className="text-xs text-orange-600 hover:underline"
-                    >
-                        Bỏ chọn
-                    </button>
-                )}
-            </section>
+            </Section>
 
-            <section>
-                <h3 className="mb-2 font-semibold text-gray-800">Đánh giá</h3>
+            <Section title="Đánh giá">
                 {[4, 3, 1].map((r) => (
-                    <label
+                    <Row
                         key={r}
-                        className="flex cursor-pointer items-center gap-2 py-1 text-sm"
+                        checked={filters.rating === r}
+                        onClick={() =>
+                            onChange({ rating: filters.rating === r ? undefined : r })
+                        }
                     >
-                        <input
-                            type="radio"
-                            name="rating"
-                            checked={filters.rating === r}
-                            onChange={() => onChange({ rating: r })}
-                            className="accent-orange-500"
-                        />
-                        <span>
-                            <span className="text-yellow-400">★</span> {r} trở lên
+                        <span className="inline-flex items-center gap-1.5">
+                            <span className="text-amber-glow">★</span>
+                            {r} sao trở lên
                         </span>
-                    </label>
+                    </Row>
                 ))}
-                {filters.rating != null && (
-                    <button
-                        type="button"
-                        onClick={() => onChange({ rating: undefined })}
-                        className="text-xs text-orange-600 hover:underline"
-                    >
-                        Bỏ chọn
-                    </button>
-                )}
-            </section>
+            </Section>
         </aside>
     );
 }

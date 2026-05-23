@@ -44,6 +44,13 @@ jspm_packages/
 # CodeGraph index (local-only, rebuild via `codegraph reindex`)
 .codegraph/
 
+# Playwright MCP scratch screenshots
+.playwright-mcp/
+**/.playwright-mcp/
+
+# Stray dev screenshots
+home-desktop.png
+
 # TypeScript v1 declaration files
 typings/
 

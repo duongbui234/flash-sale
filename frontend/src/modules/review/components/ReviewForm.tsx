@@ -1,10 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { ImagePlus, Video, X, Loader2 } from 'lucide-react';
 import type { ResponseDto } from '@flash-sale/shared-types';
 import { apiClient } from '@/shared/lib/api';
 import { env } from '@/config/env';
 import { useCreateReviewMutation } from '../hooks/useCreateReviewMutation';
+import { Stars } from './Stars';
 
 interface Props {
     productId: string;
@@ -12,17 +14,12 @@ interface Props {
     onDone?: () => void;
 }
 
-// Backend `generatePresignedPostPolicy` return 2 shape (Patch D — POST policy):
-//  - new file:   { isDuplicate: false, fileObjectId, postURL, formData, objectKey }
-//  - dedup hit:  { isDuplicate: true,  fileObjectId, url }
 interface SignResponse {
     isDuplicate: boolean;
     fileObjectId: string;
-    // POST policy branch:
     postURL?: string;
     formData?: Record<string, string>;
     objectKey?: string;
-    // Dedup branch:
     url?: string;
 }
 
@@ -34,9 +31,11 @@ async function sha256Hex(file: File): Promise<string> {
         .join('');
 }
 
-async function uploadFile(endpoint: 'review-image' | 'review-video', file: File): Promise<string> {
+async function uploadFile(
+    endpoint: 'review-image' | 'review-video',
+    file: File,
+): Promise<string> {
     const checksum = await sha256Hex(file);
-    // apiClient interceptor đã unwrap response → giá trị trả về là envelope ResponseDto<SignResponse>.
     const envelope = (await apiClient.post(`/upload/${endpoint}`, {
         originalName: file.name,
         mimeType: file.type,
@@ -47,9 +46,6 @@ async function uploadFile(endpoint: 'review-image' | 'review-video', file: File)
 
     if (r.isDuplicate && r.url) return r.url;
 
-    // Patch D — POST policy upload. Build FormData từ fields MinIO trả về.
-    // MinIO sẽ enforce content-length-range + Content-Type tại upload time;
-    // 'file' field PHẢI đứng cuối theo S3 POST policy spec.
     if (r.postURL && r.formData) {
         const fd = new FormData();
         for (const [k, v] of Object.entries(r.formData)) {
@@ -62,9 +58,16 @@ async function uploadFile(endpoint: 'review-image' | 'review-video', file: File)
         }
     }
 
-    // Derive object URL từ objectKey + MinIO public host
     return `${env.MINIO_URL}/${r.objectKey}`;
 }
+
+const RATING_LABELS: Record<number, string> = {
+    1: 'Rất tệ',
+    2: 'Không hài lòng',
+    3: 'Tạm được',
+    4: 'Hài lòng',
+    5: 'Rất hài lòng',
+};
 
 export function ReviewForm({ productId, orderItemId, onDone }: Props) {
     const [rating, setRating] = useState(5);
@@ -72,6 +75,8 @@ export function ReviewForm({ productId, orderItemId, onDone }: Props) {
     const [images, setImages] = useState<string[]>([]);
     const [videoUrl, setVideoUrl] = useState<string | undefined>();
     const [busy, setBusy] = useState(false);
+    const imageInputRef = useRef<HTMLInputElement>(null);
+    const videoInputRef = useRef<HTMLInputElement>(null);
     const m = useCreateReviewMutation(productId);
 
     async function handleImages(files: FileList | null) {
@@ -108,73 +113,128 @@ export function ReviewForm({ productId, orderItemId, onDone }: Props) {
                     { onSuccess: onDone },
                 );
             }}
-            className="space-y-4 bg-white p-5 rounded-2xl border"
+            className="space-y-6"
         >
-            <div>
-                <div className="text-sm text-gray-600 mb-1">Chấm điểm</div>
-                <div className="flex gap-1 text-3xl text-yellow-400">
-                    {[1, 2, 3, 4, 5].map((i) => (
-                        <button type="button" key={i} onClick={() => setRating(i)}>
-                            {i <= rating ? '★' : '☆'}
-                        </button>
-                    ))}
+            {/* Rating */}
+            <div className="space-y-3">
+                <p className="eyebrow text-ash">Chấm điểm sản phẩm</p>
+                <div className="flex items-center gap-4">
+                    <Stars value={rating} onChange={setRating} size={28} />
+                    <span className="font-display italic text-lg text-ash">
+                        {RATING_LABELS[rating]}
+                    </span>
                 </div>
             </div>
-            <textarea
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                maxLength={2000}
-                rows={4}
-                placeholder="Chia sẻ trải nghiệm của bạn (không bắt buộc)"
-                className="w-full border rounded p-3"
-            />
-            <div>
-                <label className="text-sm text-gray-600 block mb-1">Ảnh ({images.length}/9)</label>
-                <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={(e) => void handleImages(e.target.files)}
+
+            <div className="rule" />
+
+            {/* Comment */}
+            <div className="space-y-2">
+                <div className="flex items-baseline justify-between">
+                    <p className="eyebrow text-ash">Cảm nhận của bạn</p>
+                    <span className="text-[10px] tabular text-ash">
+                        {comment.length}/2000
+                    </span>
+                </div>
+                <textarea
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    maxLength={2000}
+                    rows={5}
+                    placeholder="Chia sẻ trải nghiệm với sản phẩm này — chất lượng, đóng gói, vận chuyển… (không bắt buộc)"
+                    className="w-full border border-haze bg-card px-4 py-3 text-[15px] text-ink placeholder:text-ash focus:outline-none focus:border-ink transition-colors leading-relaxed"
                 />
-                <div className="flex flex-wrap gap-2 mt-2">
+            </div>
+
+            {/* Images */}
+            <div className="space-y-3">
+                <div className="flex items-baseline justify-between">
+                    <p className="eyebrow text-ash">Ảnh sản phẩm</p>
+                    <span className="text-[10px] tabular text-ash">{images.length}/9</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
                     {images.map((src) => (
                         <div key={src} className="relative">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={src} alt="" className="w-20 h-20 object-cover rounded" />
+                            <img
+                                src={src}
+                                alt=""
+                                className="h-20 w-20 object-cover border border-haze"
+                            />
                             <button
                                 type="button"
                                 onClick={() => setImages((x) => x.filter((v) => v !== src))}
-                                className="absolute -top-1 -right-1 bg-white border rounded-full text-xs px-1"
+                                className="absolute -top-1.5 -right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-ink text-bone hover:bg-rust"
+                                aria-label="Xoá ảnh"
                             >
-                                ✕
+                                <X className="h-3 w-3" />
                             </button>
                         </div>
                     ))}
+                    {images.length < 9 && (
+                        <button
+                            type="button"
+                            onClick={() => imageInputRef.current?.click()}
+                            className="inline-flex h-20 w-20 flex-col items-center justify-center gap-1 border border-dashed border-haze bg-bone text-ash hover:border-ink hover:text-ink transition-colors"
+                            aria-label="Thêm ảnh"
+                        >
+                            <ImagePlus className="h-5 w-5" strokeWidth={1.5} />
+                            <span className="text-[10px] uppercase tracking-[0.15em]">Thêm</span>
+                        </button>
+                    )}
                 </div>
-            </div>
-            <div>
-                <label className="text-sm text-gray-600 block mb-1">
-                    Video {videoUrl ? '(đã chọn)' : '(tuỳ chọn)'}
-                </label>
                 <input
+                    ref={imageInputRef}
                     type="file"
-                    accept="video/*"
-                    onChange={(e) => void handleVideo(e.target.files?.[0])}
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => void handleImages(e.target.files)}
                 />
-                {videoUrl && (
+            </div>
+
+            {/* Video */}
+            <div className="space-y-3">
+                <p className="eyebrow text-ash">Video (tuỳ chọn)</p>
+                {videoUrl ? (
+                    <div className="flex items-center justify-between border border-haze bg-card px-4 py-3">
+                        <span className="inline-flex items-center gap-2 text-sm text-ink">
+                            <Video className="h-4 w-4 text-ash" strokeWidth={1.5} />
+                            Video đã thêm
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setVideoUrl(undefined)}
+                            className="text-xs text-rust hover:underline"
+                        >
+                            Gỡ video
+                        </button>
+                    </div>
+                ) : (
                     <button
                         type="button"
-                        onClick={() => setVideoUrl(undefined)}
-                        className="text-xs text-red-500 ml-2"
+                        onClick={() => videoInputRef.current?.click()}
+                        className="inline-flex items-center gap-2 border border-dashed border-haze bg-bone px-4 py-3 text-sm text-ash hover:border-ink hover:text-ink transition-colors"
                     >
-                        Bỏ video
+                        <Video className="h-4 w-4" strokeWidth={1.5} />
+                        Thêm video
                     </button>
                 )}
+                <input
+                    ref={videoInputRef}
+                    type="file"
+                    accept="video/*"
+                    className="hidden"
+                    onChange={(e) => void handleVideo(e.target.files?.[0])}
+                />
             </div>
+
             <button
+                type="submit"
                 disabled={m.isPending || busy}
-                className="w-full bg-orange-500 text-white rounded py-3 font-semibold disabled:opacity-60"
+                className="group inline-flex w-full items-center justify-center gap-2 bg-ink py-4 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors disabled:opacity-40"
             >
+                {(busy || m.isPending) && <Loader2 className="h-4 w-4 animate-spin" />}
                 {busy ? 'Đang tải media…' : m.isPending ? 'Đang gửi…' : 'Gửi đánh giá'}
             </button>
         </form>

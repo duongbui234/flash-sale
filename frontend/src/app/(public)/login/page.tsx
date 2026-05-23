@@ -3,9 +3,13 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { HiOutlineMail } from 'react-icons/hi';
-import { HiOutlineLockClosed, HiOutlineEye, HiOutlineEyeSlash } from 'react-icons/hi2';
+import { Eye, EyeOff, Mail, Lock, ArrowUpRight } from 'lucide-react';
+import { Container } from '@/shared/components/layout';
 import { authService, useAuthStore } from '@/modules/auth';
+
+interface JwtError {
+    response?: { data?: { message?: string } };
+}
 
 export default function LoginPage() {
     const router = useRouter();
@@ -20,124 +24,169 @@ export default function LoginPage() {
         e.preventDefault();
         setError('');
         setLoading(true);
-
         try {
             const res = await authService.login({ email, password });
             const { accessToken, permissions } = res.data;
             const payload = JSON.parse(atob(accessToken.split('.')[1]));
             setAuth({ id: payload.sub, role: payload.role, permissions }, accessToken);
             router.push('/');
-        } catch (err: any) {
-            setError(err.response?.data?.message || 'Đăng nhập thất bại');
+        } catch (err: unknown) {
+            const e = err as JwtError;
+            setError(e.response?.data?.message ?? 'Đăng nhập thất bại');
         } finally {
             setLoading(false);
         }
     };
 
     return (
-        <div className="relative min-h-screen flex items-center justify-center overflow-hidden bg-cover bg-center bg-no-repeat" style={{ backgroundImage: "url('/auth-bg.png')" }}>
-
-            {/* Logo */}
-            <div className="absolute top-8 left-1/2 -translate-x-1/2">
-                <h2 className="text-2xl font-bold text-white flex items-center gap-2">
-                    <span className="text-3xl">⚡</span> Flash Sale
-                </h2>
+        <Container size="xl" className="grid min-h-[calc(100vh-72px)] gap-12 py-12 md:grid-cols-2 md:py-20 md:gap-16">
+            {/* Brand statement column — hidden on mobile to keep focus on the form */}
+            <div className="hidden md:flex flex-col justify-between">
+                <div>
+                    <p className="eyebrow">Chào mừng quay lại</p>
+                    <h1 className="mt-4 font-display text-5xl lg:text-6xl tracking-[-0.025em] text-ink leading-[1.05]">
+                        Tối nay,{' '}
+                        <span className="italic font-light text-ash">
+                            phiên sale
+                        </span>{' '}
+                        20:00.
+                    </h1>
+                    <p className="mt-6 max-w-md text-base leading-relaxed text-ash">
+                        Đăng nhập để theo dõi đơn hàng, lưu voucher vào ví, và nhận
+                        nhắc nhở mỗi khi phiên mới bắt đầu.
+                    </p>
+                </div>
+                <ul className="space-y-2 text-sm text-ash">
+                    {[
+                        ['1.480', 'lượt mở phiên trong năm 2026'],
+                        ['320+', 'người bán đối tác trên toàn quốc'],
+                        ['63/63', 'tỉnh thành chúng tôi giao tới'],
+                    ].map(([n, t]) => (
+                        <li key={String(t)} className="flex items-baseline gap-4">
+                            <span className="font-display tabular text-2xl text-ink min-w-[80px]">
+                                {n}
+                            </span>
+                            <span>{t}</span>
+                        </li>
+                    ))}
+                </ul>
             </div>
 
-            <div className="relative z-10 w-full max-w-md px-4">
-                {/* Heading */}
-                <h1 className="text-4xl font-bold text-center mb-8 text-transparent bg-clip-text bg-gradient-to-r from-purple-400 via-pink-400 to-orange-400">
-                    Đăng nhập
-                </h1>
+            {/* Form column */}
+            <div className="flex flex-col justify-center">
+                <div className="max-w-md w-full mx-auto md:mx-0">
+                    <p className="eyebrow md:hidden">Đăng nhập</p>
+                    <h2 className="font-display text-3xl md:text-4xl text-ink tracking-tight md:mb-2">
+                        Đăng nhập
+                    </h2>
+                    <p className="mt-2 text-sm text-ash">
+                        Chưa có tài khoản?{' '}
+                        <Link
+                            href="/register"
+                            className="text-ink underline underline-offset-4 hover:text-ember"
+                        >
+                            Tạo tài khoản mới
+                        </Link>
+                    </p>
 
-                {/* Card */}
-                <div className="relative p-[1px] rounded-2xl bg-gradient-to-br from-purple-500/50 via-transparent to-orange-500/50">
-                    <div className="bg-white/5 backdrop-blur-xl rounded-2xl p-8">
-                        {/* Error */}
-                        {error && (
-                            <div className="mb-5 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm text-center">
-                                {error}
-                            </div>
-                        )}
+                    {error && (
+                        <div className="mt-6 border border-rust bg-ember-soft/40 px-4 py-3 text-sm text-rust">
+                            {error}
+                        </div>
+                    )}
 
-                        <form onSubmit={handleSubmit} className="space-y-5">
-                            {/* Email */}
+                    <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+                        <div className="space-y-2">
+                            <label htmlFor="email" className="block eyebrow text-ash">
+                                Email
+                            </label>
                             <div className="relative">
-                                <HiOutlineMail className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-lg" />
+                                <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ash" strokeWidth={1.5} />
                                 <input
+                                    id="email"
                                     type="email"
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
-                                    placeholder="Email"
+                                    placeholder="ban@email.com"
                                     required
-                                    className="w-full pl-12 pr-4 py-3.5 rounded-xl bg-white/5 border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition"
+                                    autoFocus
+                                    className="w-full h-12 border border-haze bg-card pl-10 pr-3 text-base text-ink placeholder:text-ash/60 focus:outline-none focus:border-ink transition-colors"
                                 />
                             </div>
+                        </div>
 
-                            {/* Password */}
+                        <div className="space-y-2">
+                            <div className="flex items-baseline justify-between">
+                                <label htmlFor="password" className="block eyebrow text-ash">
+                                    Mật khẩu
+                                </label>
+                                <Link
+                                    href="/forgot-password"
+                                    className="text-xs text-ash hover:text-ink"
+                                >
+                                    Quên mật khẩu?
+                                </Link>
+                            </div>
                             <div className="relative">
-                                <HiOutlineLockClosed className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-lg" />
+                                <Lock className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ash" strokeWidth={1.5} />
                                 <input
+                                    id="password"
                                     type={showPassword ? 'text' : 'password'}
                                     value={password}
                                     onChange={(e) => setPassword(e.target.value)}
-                                    placeholder="Mật khẩu"
+                                    placeholder="••••••••"
                                     required
-                                    className="w-full pl-12 pr-12 py-3.5 rounded-xl bg-white/5 border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition"
+                                    className="w-full h-12 border border-haze bg-card pl-10 pr-10 text-base text-ink placeholder:text-ash/60 focus:outline-none focus:border-ink transition-colors"
                                 />
                                 <button
                                     type="button"
-                                    onClick={() => setShowPassword(!showPassword)}
-                                    className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-300 transition"
+                                    onClick={() => setShowPassword((v) => !v)}
+                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-ash hover:text-ink"
+                                    aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                                 >
-                                    {showPassword ? <HiOutlineEyeSlash className="text-lg" /> : <HiOutlineEye className="text-lg" />}
+                                    {showPassword ? (
+                                        <EyeOff className="h-4 w-4" strokeWidth={1.5} />
+                                    ) : (
+                                        <Eye className="h-4 w-4" strokeWidth={1.5} />
+                                    )}
                                 </button>
                             </div>
-
-                            {/* Submit */}
-                            <button
-                                type="submit"
-                                disabled={loading}
-                                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-purple-500 via-pink-500 to-orange-500 text-white font-semibold text-lg hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-purple-500/25"
-                            >
-                                {loading ? 'Đang xử lý...' : 'Đăng nhập'}
-                            </button>
-                        </form>
-
-                        {/* Forgot Password */}
-                        <div className="text-center mt-4">
-                            <Link href="/forgot-password" className="text-sm text-gray-400 hover:text-purple-400 transition underline underline-offset-4">
-                                Quên mật khẩu?
-                            </Link>
                         </div>
 
-                        {/* Divider */}
-                        <div className="flex items-center gap-4 my-6">
-                            <div className="flex-1 h-px bg-white/10" />
-                            <span className="text-gray-500 text-sm">hoặc</span>
-                            <div className="flex-1 h-px bg-white/10" />
-                        </div>
+                        <button
+                            type="submit"
+                            disabled={loading}
+                            className="group inline-flex w-full items-center justify-center gap-2 bg-ink py-4 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors disabled:opacity-40"
+                        >
+                            {loading ? 'Đang xử lý…' : 'Đăng nhập'}
+                            <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                        </button>
+                    </form>
 
-                        {/* Social Login */}
-                        <div className="flex gap-4">
-                            <button className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl border border-white/10 bg-white/5 text-white hover:bg-white/10 transition">
-                                <span className="text-lg">G</span> Google
-                            </button>
-                            <button className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl border border-white/10 bg-white/5 text-white hover:bg-white/10 transition">
-                                <span className="text-lg">f</span> Facebook
-                            </button>
-                        </div>
+                    <div className="my-8 flex items-center gap-4">
+                        <span className="h-px flex-1 bg-haze" />
+                        <span className="text-[11px] uppercase tracking-[0.18em] text-ash">
+                            Hoặc
+                        </span>
+                        <span className="h-px flex-1 bg-haze" />
+                    </div>
 
-                        {/* Register Link */}
-                        <p className="text-center text-gray-400 text-sm mt-6">
-                            Chưa có tài khoản?{' '}
-                            <Link href="/register" className="text-orange-400 hover:text-orange-300 transition font-medium">
-                                Đăng ký ngay
-                            </Link>
-                        </p>
+                    <div className="grid grid-cols-2 gap-3">
+                        <button
+                            type="button"
+                            className="inline-flex items-center justify-center gap-2 border border-haze bg-card py-3 text-sm font-medium text-ink hover:border-ink transition-colors"
+                        >
+                            <span className="font-display text-lg">G</span> Google
+                        </button>
+                        <button
+                            type="button"
+                            className="inline-flex items-center justify-center gap-2 border border-haze bg-card py-3 text-sm font-medium text-ink hover:border-ink transition-colors"
+                        >
+                            <span className="font-display text-lg">f</span> Facebook
+                        </button>
                     </div>
                 </div>
             </div>
-        </div>
+        </Container>
     );
 }

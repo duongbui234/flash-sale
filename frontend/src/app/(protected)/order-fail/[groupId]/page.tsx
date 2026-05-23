@@ -3,14 +3,13 @@
 import { use } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { XCircle } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { AlertCircle, ArrowUpRight, RotateCcw } from 'lucide-react';
+import { toast } from 'sonner';
+import { Container } from '@/shared/components/layout';
 import { ROUTES } from '@/config/routes';
 import { useOrdersByGroup } from '@/modules/order';
 import { usePaymentStatus, getFailureMessage, useCreatePaymentMutation } from '@/modules/payment';
 import { generateIdempotencyKey } from '@/lib/idempotency';
-import { toast } from 'sonner';
 
 interface PageProps {
     params: Promise<{ groupId: string }>;
@@ -42,7 +41,6 @@ export default function OrderFailPage({ params }: PageProps) {
                 },
                 idempotencyKey,
             });
-
             if (result.provider === 'MOCK') {
                 router.push(ROUTES.PAYMENT.MOCK_PENDING(result.paymentId));
             } else {
@@ -54,44 +52,60 @@ export default function OrderFailPage({ params }: PageProps) {
     };
 
     return (
-        <div className="max-w-[600px] mx-auto p-4">
-            <div className="text-center py-8">
-                <XCircle className="h-16 w-16 mx-auto text-destructive mb-4" />
-                <h1 className="text-2xl font-bold mb-2">Thanh toán không thành công</h1>
-            </div>
+        <div className="bg-bone">
+            <section className="border-b border-haze">
+                <Container size="md" className="py-20 md:py-28 text-center">
+                    <div className="mx-auto inline-flex h-16 w-16 items-center justify-center rounded-full bg-rust/15">
+                        <AlertCircle className="h-7 w-7 text-rust" strokeWidth={2} />
+                    </div>
+                    <p className="eyebrow mt-8 text-rust">Thanh toán không thành công</p>
+                    <h1 className="mt-4 font-display text-4xl md:text-6xl tracking-tight text-ink">
+                        Tạm hoãn, không sao.
+                    </h1>
+                    <p className="mt-4 max-w-md mx-auto text-base leading-relaxed text-ash">
+                        {failureMessage}
+                    </p>
+                </Container>
+            </section>
 
-            <Card className="p-4 bg-destructive/5 border-destructive/30 mb-4">
-                <p className="text-sm">{failureMessage}</p>
-            </Card>
-
-            {orders && orders.length > 0 && (
-                <Card className="mb-4">
-                    <CardContent className="p-4">
-                        <div className="text-sm font-medium mb-2">
-                            Đơn hàng đang chờ ({orders.length})
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                            {orders.map((o) => o.orderNumber).join(', ')}
-                        </div>
-                    </CardContent>
-                </Card>
-            )}
-
-            <div className="space-y-2">
-                {canRetry && (
-                    <Button
-                        size="lg"
-                        className="w-full"
-                        onClick={handleRetry}
-                        disabled={createPayment.isPending}
-                    >
-                        {createPayment.isPending ? 'Đang xử lý...' : 'Thử lại thanh toán'}
-                    </Button>
+            <Container size="md" className="py-12 md:py-16">
+                {orders && orders.length > 0 && (
+                    <article className="border border-haze bg-card px-6 py-5 mb-8">
+                        <p className="eyebrow mb-3">Đơn hàng đang chờ</p>
+                        <p className="text-sm text-ink">
+                            {orders.length} đơn đang giữ chỗ trong khoảng 15 phút. Hãy thử thanh toán lại
+                            để giữ đơn.
+                        </p>
+                        <p className="mt-3 font-mono tabular text-xs text-ash truncate">
+                            {orders.map((o) => `#${o.orderNumber}`).join(' · ')}
+                        </p>
+                    </article>
                 )}
-                <Button variant="outline" size="lg" className="w-full">
-                    <Link href={ROUTES.CART}>Quay lại giỏ hàng</Link>
-                </Button>
-            </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                    {canRetry && (
+                        <button
+                            type="button"
+                            onClick={handleRetry}
+                            disabled={createPayment.isPending}
+                            className="group inline-flex items-center justify-between gap-2 bg-ink px-5 py-4 text-[12px] font-medium tracking-[0.15em] uppercase text-bone hover:bg-rust transition-colors disabled:opacity-40"
+                        >
+                            <span className="inline-flex items-center gap-2">
+                                <RotateCcw className="h-4 w-4" />
+                                {createPayment.isPending ? 'Đang xử lý…' : 'Thử lại thanh toán'}
+                            </span>
+                            <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                        </button>
+                    )}
+                    <Link
+                        href={ROUTES.CART}
+                        className="group inline-flex items-center justify-between gap-2 border border-ink px-5 py-4 text-[12px] font-medium tracking-[0.15em] uppercase text-ink hover:bg-ink hover:text-bone transition-colors"
+                    >
+                        <span>Về giỏ hàng</span>
+                        <ArrowUpRight className="h-4 w-4" />
+                    </Link>
+                </div>
+            </Container>
         </div>
     );
 }

@@ -1,10 +1,9 @@
 'use client';
 
-import { Card } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Check, FlaskConical, CreditCard, Wallet } from 'lucide-react';
 import { usePaymentProviders } from '@/modules/payment/hooks/usePaymentProviders';
 import type { PaymentProviderName } from '@/modules/payment/types/payment.types';
+import { cn } from '@/lib/utils';
 
 export type PaymentMethod = PaymentProviderName;
 
@@ -13,60 +12,71 @@ interface PaymentMethodPickerProps {
     onChange: (value: PaymentMethod) => void;
 }
 
-// Mô tả ngắn cho từng provider — hiển thị dưới tên
-const PROVIDER_DESC: Record<PaymentMethod, string> = {
-    VNPAY: 'ATM nội địa, Visa/Master, QR',
-    MOMO: 'Ví MoMo, QR, link app',
-    MOCK: 'Auto-confirm sau 3 giây, không có giao dịch thật',
+const PROVIDER_META: Record<
+    PaymentMethod,
+    { desc: string; Icon: typeof CreditCard }
+> = {
+    VNPAY: { desc: 'ATM nội địa · Visa/Master · QR', Icon: CreditCard },
+    MOMO: { desc: 'Ví MoMo · QR · Link app', Icon: Wallet },
+    MOCK: { desc: 'Auto-confirm sau 3 giây (test)', Icon: FlaskConical },
 };
 
 export function PaymentMethodPicker({ value, onChange }: PaymentMethodPickerProps) {
     const { data: providers, isLoading, error } = usePaymentProviders();
 
-    if (isLoading) {
-        return <div className="text-sm text-muted-foreground">Đang tải phương thức thanh toán...</div>;
-    }
+    const list =
+        error || !providers || providers.length === 0
+            ? [{ name: 'VNPAY' as const, displayName: 'VNPay' }]
+            : providers;
 
-    // Fallback: nếu API fail hoặc rỗng, vẫn cho phép chọn VNPAY (provider mặc định)
-    if (error || !providers || providers.length === 0) {
+    if (isLoading) {
         return (
-            <RadioGroup value={value} onValueChange={(v) => onChange(v as PaymentMethod)}>
-                <Card className="p-4 cursor-pointer" onClick={() => onChange('VNPAY')}>
-                    <div className="flex items-center gap-3">
-                        <RadioGroupItem value="VNPAY" id="vnpay" />
-                        <Label htmlFor="vnpay" className="flex-1 cursor-pointer">
-                            <div className="font-medium">VNPay</div>
-                            <div className="text-xs text-muted-foreground">{PROVIDER_DESC.VNPAY}</div>
-                        </Label>
-                    </div>
-                </Card>
-            </RadioGroup>
+            <div className="grid gap-2">
+                {Array.from({ length: 2 }).map((_, i) => (
+                    <div key={i} className="h-16 animate-pulse border border-haze bg-haze-soft" />
+                ))}
+            </div>
         );
     }
 
     return (
-        <RadioGroup value={value} onValueChange={(v) => onChange(v as PaymentMethod)}>
-            {providers.map((p) => {
+        <div className="space-y-3">
+            {list.map((p) => {
+                const meta = PROVIDER_META[p.name];
+                const Icon = meta?.Icon ?? CreditCard;
+                const isSelected = value === p.name;
                 const isMock = p.name === 'MOCK';
                 return (
-                    <Card
+                    <button
+                        type="button"
                         key={p.name}
-                        className={`p-4 cursor-pointer ${isMock ? 'mt-2 border-dashed border-primary' : 'mt-2'}`}
                         onClick={() => onChange(p.name)}
+                        className={cn(
+                            'flex w-full items-center gap-4 border px-5 py-4 text-left transition-colors',
+                            isSelected
+                                ? 'border-ink bg-ink/[0.04]'
+                                : 'border-haze bg-card hover:border-ink/50',
+                            isMock && !isSelected && 'border-dashed',
+                        )}
                     >
-                        <div className="flex items-center gap-3">
-                            <RadioGroupItem value={p.name} id={p.name.toLowerCase()} />
-                            <Label htmlFor={p.name.toLowerCase()} className="flex-1 cursor-pointer">
-                                <div className="font-medium">
-                                    {isMock && '🧪 '}
-                                    {p.displayName}
-                                </div>
-                                <div className="text-xs text-muted-foreground">{PROVIDER_DESC[p.name]}</div>
-                            </Label>
+                        <Icon className="h-5 w-5 text-ash shrink-0" strokeWidth={1.5} />
+                        <div className="flex-1 min-w-0">
+                            <div className="text-base font-medium text-ink">
+                                {p.displayName}
+                            </div>
+                            <p className="mt-0.5 text-xs text-ash">{meta?.desc}</p>
                         </div>
-                    </Card>
+                        <div
+                            className={cn(
+                                'inline-flex h-5 w-5 items-center justify-center rounded-full border',
+                                isSelected ? 'border-ink bg-ink text-bone' : 'border-haze',
+                            )}
+                        >
+                            {isSelected && <Check className="h-3 w-3" strokeWidth={3} />}
+                        </div>
+                    </button>
                 );
             })}
-        </RadioGroup>
+        </div>
     );
 }

@@ -19,7 +19,7 @@ export function SearchFilterChips({ filters, onRemove, onClearAll }: Props) {
         const hi = filters.maxPrice ? `${(filters.maxPrice / 1_000_000).toFixed(0)}tr` : '∞';
         chips.push({
             key: 'price',
-            label: `${lo} - ${hi}`,
+            label: `${lo} – ${hi}`,
             clear: { minPrice: undefined, maxPrice: undefined },
         });
     }
@@ -30,13 +30,13 @@ export function SearchFilterChips({ filters, onRemove, onClearAll }: Props) {
     if (chips.length === 0) return null;
 
     return (
-        <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="mt-2 mb-2 flex flex-wrap items-center gap-2">
             {chips.map((c) => (
                 <button
                     key={c.key}
                     type="button"
                     onClick={() => onRemove(c.clear)}
-                    className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-3 py-1 text-xs text-orange-800 hover:bg-orange-200"
+                    className="group inline-flex items-center gap-1.5 border border-ink bg-ink/[0.04] px-3 py-1 text-xs text-ink hover:bg-ink hover:text-bone transition-colors"
                 >
                     <span>{c.label}</span>
                     <X className="h-3 w-3" />
@@ -45,9 +45,9 @@ export function SearchFilterChips({ filters, onRemove, onClearAll }: Props) {
             <button
                 type="button"
                 onClick={onClearAll}
-                className="text-xs text-gray-500 hover:underline"
+                className="text-xs text-ash hover:text-ink underline underline-offset-4"
             >
-                Xoá tất cả filter
+                Xoá tất cả bộ lọc
             </button>
         </div>
     );

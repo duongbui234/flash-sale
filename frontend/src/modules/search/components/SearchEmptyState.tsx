@@ -1,5 +1,6 @@
 'use client';
 import { useRouter } from 'next/navigation';
+import { SearchX } from 'lucide-react';
 import { usePopularSearches } from '../hooks/usePopularSearches';
 
 interface Props {
@@ -12,31 +13,31 @@ export function SearchEmptyState({ query, didYouMean }: Props) {
     const { data: popular = [] } = usePopularSearches();
 
     return (
-        <div className="flex flex-col items-center gap-6 py-16 text-center">
-            <div className="text-6xl">🔍</div>
-            <h2 className="text-lg font-semibold">
-                Không tìm thấy kết quả cho &laquo;{query}&raquo;
-            </h2>
+        <div className="border border-haze bg-card py-20 px-6 text-center">
+            <SearchX className="mx-auto h-8 w-8 text-ash mb-6" strokeWidth={1.5} />
+            <p className="font-display text-2xl text-ink">
+                Không tìm thấy «<span className="italic">{query}</span>»
+            </p>
             {didYouMean && (
-                <p>
+                <p className="mt-3 text-sm text-ash">
                     Có phải bạn tìm:{' '}
                     <button
                         type="button"
                         onClick={() =>
                             router.push(`/search?q=${encodeURIComponent(didYouMean)}`)
                         }
-                        className="text-orange-600 hover:underline"
+                        className="text-ink underline underline-offset-4 hover:text-ember"
                     >
                         {didYouMean}
-                    </button>
+                    </button>{' '}
                     ?
                 </p>
             )}
-            <p className="text-sm text-gray-500">
-                Hãy thử từ khoá khác hoặc xem các tìm kiếm phổ biến
+            <p className="mt-3 text-sm text-ash max-w-md mx-auto">
+                Hãy thử từ khoá khác hoặc bắt đầu từ những tìm kiếm phổ biến bên dưới.
             </p>
             {popular.length > 0 && (
-                <div className="flex flex-wrap justify-center gap-2">
+                <div className="mt-8 flex flex-wrap justify-center gap-2">
                     {popular.slice(0, 10).map((p) => (
                         <button
                             key={p.query}
@@ -44,7 +45,7 @@ export function SearchEmptyState({ query, didYouMean }: Props) {
                             onClick={() =>
                                 router.push(`/search?q=${encodeURIComponent(p.query)}`)
                             }
-                            className="rounded-full bg-gray-100 px-3 py-1 text-sm hover:bg-gray-200"
+                            className="border border-haze bg-bone px-3.5 py-1.5 text-sm text-ink hover:border-ink transition-colors"
                         >
                             {p.query}
                         </button>

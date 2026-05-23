@@ -2,8 +2,14 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@/components/ui/table';
 import {
     AdminRefundRequestDetailModal,
     REFUND_REASON_LABELS,
@@ -11,6 +17,11 @@ import {
     useAdminRefundRequestsQuery,
 } from '@/modules/refund';
 import type { RefundRequestStatus } from '@/modules/refund';
+import {
+    DashboardPageHeader,
+    DashboardSection,
+} from '@/shared/components/dashboard/DashboardPageHeader';
+import { cn } from '@/lib/utils';
 
 const TABS: Array<{ value: RefundRequestStatus; label: string }> = [
     { value: 'PENDING', label: 'Đang chờ' },
@@ -26,79 +37,104 @@ export default function AdminRefundRequestsPage() {
     const pendingCount = pendingData?.items.length ?? 0;
 
     return (
-        <div className="space-y-6">
-            <div>
-                <h1 className="text-2xl font-bold text-gray-900">Yêu cầu hoàn tiền</h1>
-                <p className="mt-1 text-sm text-muted-foreground">Duyệt hoặc từ chối yêu cầu refund buyer gửi lên.</p>
-            </div>
+        <>
+            <DashboardPageHeader
+                eyebrow="Quản trị · Hoàn tiền"
+                title="Yêu cầu hoàn tiền"
+                desc="Duyệt hoặc từ chối các yêu cầu refund buyer gửi lên."
+            />
 
-            <div className="flex gap-2 border-b border-gray-200">
-                {TABS.map((item) => (
-                    <button
-                        key={item.value}
-                        onClick={() => setTab(item.value)}
-                        className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
-                            tab === item.value
-                                ? 'border-primary text-primary'
-                                : 'border-transparent text-gray-500 hover:text-gray-700'
-                        }`}
-                    >
-                        {item.label}
-                        {item.value === 'PENDING' && pendingCount > 0 && (
-                            <span className="ml-2 rounded-full bg-red-500 px-1.5 py-0.5 text-xs text-white">
-                                {pendingCount}
-                            </span>
-                        )}
-                    </button>
-                ))}
-            </div>
-
-            {isLoading ? (
-                <div className="space-y-3">
-                    {Array.from({ length: 4 }).map((_, index) => (
-                        <Skeleton key={index} className="h-20 w-full" />
+            <DashboardSection>
+                <nav className="flex gap-1 border-b border-haze mb-6">
+                    {TABS.map((item) => (
+                        <button
+                            key={item.value}
+                            onClick={() => setTab(item.value)}
+                            className={cn(
+                                'shrink-0 px-5 py-3 text-sm font-medium -mb-px border-b-2 whitespace-nowrap transition-colors inline-flex items-center gap-2',
+                                tab === item.value
+                                    ? 'border-ink text-ink'
+                                    : 'border-transparent text-ash hover:text-ink',
+                            )}
+                        >
+                            {item.label}
+                            {item.value === 'PENDING' && pendingCount > 0 && (
+                                <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-ember px-1.5 text-[10px] font-medium text-bone tabular">
+                                    {pendingCount}
+                                </span>
+                            )}
+                        </button>
                     ))}
-                </div>
-            ) : !data?.items.length ? (
-                <Card>
-                    <CardContent className="p-12 text-center text-muted-foreground">Không có yêu cầu nào</CardContent>
-                </Card>
-            ) : (
-                <div className="overflow-hidden rounded-xl border bg-white">
-                    <table className="w-full border-collapse">
-                        <thead className="bg-gray-50 text-left text-sm">
-                            <tr>
-                                <th className="p-3">Order</th>
-                                <th className="p-3">Khách</th>
-                                <th className="p-3">Lý do</th>
-                                <th className="p-3">Thời gian</th>
-                                <th className="p-3">Status</th>
-                                <th className="p-3" />
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {data.items.map((request) => (
-                                <tr key={request.id} className="border-t hover:bg-gray-50">
-                                    <td className="p-3 font-mono text-xs">#{request.order.orderNumber}</td>
-                                    <td className="p-3 text-sm">{request.user.name || request.user.email}</td>
-                                    <td className="p-3 text-sm">{REFUND_REASON_LABELS[request.reasonCode]}</td>
-                                    <td className="p-3 text-xs text-muted-foreground">
-                                        {new Date(request.createdAt).toLocaleString('vi-VN')}
-                                    </td>
-                                    <td className="p-3">
-                                        <RefundRequestStatusBadge status={request.status} />
-                                    </td>
-                                    <td className="p-3 text-right">
-                                        <Button variant="outline" size="sm" onClick={() => setSelectedId(request.id)}>
-                                            Chi tiết
-                                        </Button>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            )}
+                </nav>
+
+                {isLoading ? (
+                    <div className="space-y-2">
+                        {Array.from({ length: 4 }).map((_, i) => (
+                            <div key={i} className="h-16 animate-pulse bg-haze-soft" />
+                        ))}
+                    </div>
+                ) : !data?.items.length ? (
+                    <div className="border border-haze bg-card py-20 text-center">
+                        <p className="font-display text-2xl text-ink mb-2">
+                            Không có yêu cầu
+                        </p>
+                        <p className="text-sm text-ash">
+                            Không có yêu cầu hoàn tiền ở trạng thái này.
+                        </p>
+                    </div>
+                ) : (
+                    <div className="border border-haze bg-card">
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead>Đơn hàng</TableHead>
+                                    <TableHead>Khách</TableHead>
+                                    <TableHead>Lý do</TableHead>
+                                    <TableHead>Thời gian</TableHead>
+                                    <TableHead>Trạng thái</TableHead>
+                                    <TableHead className="text-right">Hành động</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {data.items.map((request) => (
+                                    <TableRow key={request.id}>
+                                        <TableCell className="font-mono text-xs">
+                                            #{request.order.orderNumber}
+                                        </TableCell>
+                                        <TableCell className="text-sm">
+                                            {request.user.name || request.user.email}
+                                        </TableCell>
+                                        <TableCell className="text-sm">
+                                            {REFUND_REASON_LABELS[request.reasonCode]}
+                                        </TableCell>
+                                        <TableCell className="text-xs text-ash tabular">
+                                            {new Date(request.createdAt).toLocaleString('vi-VN', {
+                                                day: '2-digit',
+                                                month: '2-digit',
+                                                year: 'numeric',
+                                                hour: '2-digit',
+                                                minute: '2-digit',
+                                            })}
+                                        </TableCell>
+                                        <TableCell>
+                                            <RefundRequestStatusBadge status={request.status} />
+                                        </TableCell>
+                                        <TableCell className="text-right">
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => setSelectedId(request.id)}
+                                            >
+                                                Chi tiết
+                                            </Button>
+                                        </TableCell>
+                                    </TableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
+                    </div>
+                )}
+            </DashboardSection>
 
             <AdminRefundRequestDetailModal
                 requestId={selectedId}
@@ -107,6 +143,6 @@ export default function AdminRefundRequestsPage() {
                     if (!next) setSelectedId(undefined);
                 }}
             />
-        </div>
+        </>
     );
 }

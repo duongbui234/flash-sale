@@ -19,6 +19,11 @@ const badgeVariants = cva(
         ghost:
           "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
         link: "text-primary underline-offset-4 hover:underline",
+        ember: "bg-ember text-bone [a]:hover:bg-rust",
+        emberSoft:
+          "bg-ember-soft text-rust [a]:hover:bg-ember-soft/80",
+        moss: "bg-moss/12 text-moss [a]:hover:bg-moss/20",
+        ink: "bg-ink text-bone [a]:hover:bg-ink/90",
       },
     },
     defaultVariants: {

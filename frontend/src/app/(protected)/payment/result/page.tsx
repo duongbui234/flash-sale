@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
-import { Card } from '@/components/ui/card';
+import { Container } from '@/shared/components/layout';
 import { apiClient } from '@/shared/lib/api';
 import { ROUTES } from '@/config/routes';
 import { paymentService } from '@/modules/payment';
@@ -22,21 +22,18 @@ export default function PaymentResultPage() {
                 return;
             }
 
-            // 1. Quick verify qua BE return endpoint (HMAC anti-phishing)
             try {
                 await apiClient.get('/webhooks/vnpay/return', {
                     params: Object.fromEntries(searchParams.entries()),
                 });
             } catch {
-                // Verify fail không critical — vẫn redirect dựa trên payment status
+                /* HMAC verify failure isn't blocking — proceed by payment status */
             }
 
-            // 2. Fetch payment để lấy groupId + status
             try {
                 const payment = await paymentService.get(paymentId);
-                const isSuccess = responseCode === '00' && payment.status === 'COMPLETED';
-
-                // Display brief 1s rồi redirect
+                const isSuccess =
+                    responseCode === '00' && payment.status === 'COMPLETED';
                 setTimeout(() => {
                     if (isSuccess) {
                         router.replace(ROUTES.ORDER.SUCCESS(payment.groupId));
@@ -54,11 +51,17 @@ export default function PaymentResultPage() {
     }, [router, searchParams]);
 
     return (
-        <div className="max-w-[600px] mx-auto p-4 min-h-[80vh] flex items-center justify-center">
-            <Card className="p-8 text-center w-full">
-                <Loader2 className="h-12 w-12 animate-spin mx-auto mb-4 text-primary" />
-                <p className="text-sm text-muted-foreground">Đang xử lý kết quả thanh toán...</p>
-            </Card>
-        </div>
+        <Container size="sm" className="min-h-[60vh] flex items-center justify-center py-20">
+            <div className="text-center">
+                <Loader2 className="h-10 w-10 animate-spin mx-auto mb-6 text-ink" strokeWidth={1.5} />
+                <p className="eyebrow">Đang xử lý</p>
+                <h1 className="mt-3 font-display text-3xl text-ink tracking-tight">
+                    Đang xác minh thanh toán…
+                </h1>
+                <p className="mt-3 text-sm text-ash max-w-xs mx-auto">
+                    Vui lòng không đóng tab. Chúng tôi đang xác nhận giao dịch với cổng thanh toán.
+                </p>
+            </div>
+        </Container>
     );
 }

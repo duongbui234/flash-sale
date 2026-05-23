@@ -3,9 +3,7 @@
 import { use } from 'react';
 import Link from 'next/link';
 import { ChevronLeft } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
+import { Container } from '@/shared/components/layout';
 import {
     REFUND_REASON_LABELS,
     RefundRequestStatusBadge,
@@ -24,58 +22,83 @@ export default function RefundRequestDetailPage({ params }: PageProps) {
 
     if (isLoading) {
         return (
-            <div className="mx-auto max-w-3xl space-y-4 p-4">
-                <Skeleton className="h-8 w-40" />
-                <Skeleton className="h-48 w-full" />
-            </div>
+            <Container size="md" className="py-14 space-y-4">
+                <div className="h-8 w-1/3 animate-pulse bg-haze-soft" />
+                <div className="h-48 animate-pulse bg-haze-soft" />
+            </Container>
         );
     }
 
     if (!data) {
-        return <div className="mx-auto max-w-3xl p-4 text-muted-foreground">Không tìm thấy yêu cầu hoàn tiền.</div>;
+        return (
+            <Container size="md" className="py-24 text-center">
+                <p className="font-display text-3xl text-ink mb-2">Không tìm thấy</p>
+                <p className="text-sm text-ash">Yêu cầu hoàn tiền không tồn tại.</p>
+            </Container>
+        );
     }
 
     return (
-        <div className="mx-auto max-w-3xl space-y-4 p-4">
-            <Link href="/refund-requests/me" className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground">
-                <ChevronLeft className="mr-1 h-4 w-4" />
+        <Container size="md" className="py-10 md:py-14 space-y-6">
+            <Link
+                href="/refund-requests/me"
+                className="group inline-flex items-center gap-1.5 text-sm text-ash hover:text-ink transition-colors"
+            >
+                <ChevronLeft className="h-4 w-4 transition-transform group-hover:-translate-x-0.5" />
                 Yêu cầu của tôi
             </Link>
 
-            <Card>
-                <CardHeader>
-                    <div className="flex items-center justify-between gap-3">
-                        <CardTitle>Yêu cầu hoàn tiền</CardTitle>
-                        <RefundRequestStatusBadge status={data.status} />
+            <header className="flex items-end justify-between gap-3">
+                <div>
+                    <p className="eyebrow">Yêu cầu hoàn tiền</p>
+                    <h1 className="mt-2 font-display text-3xl md:text-4xl text-ink tracking-tight">
+                        Chi tiết yêu cầu
+                    </h1>
+                </div>
+                <RefundRequestStatusBadge status={data.status} />
+            </header>
+
+            <section className="border border-haze bg-card">
+                <div className="grid divide-y divide-haze-soft">
+                    <div className="px-6 py-5 space-y-1">
+                        <p className="eyebrow">Đơn hàng</p>
+                        <p className="font-mono tabular text-sm text-ink">
+                            #{data.orderId.slice(0, 8).toUpperCase()}…
+                        </p>
                     </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div>
-                        <div className="text-xs text-muted-foreground">Đơn hàng</div>
-                        <div className="font-mono text-sm">#{data.orderId.slice(0, 8)}</div>
+                    <div className="px-6 py-5 space-y-1">
+                        <p className="eyebrow">Lý do</p>
+                        <p className="text-sm font-medium text-ink">
+                            {REFUND_REASON_LABELS[data.reasonCode]}
+                        </p>
                     </div>
-                    <div>
-                        <div className="text-xs text-muted-foreground">Lý do</div>
-                        <div className="text-sm font-medium">{REFUND_REASON_LABELS[data.reasonCode]}</div>
+                    <div className="px-6 py-5 space-y-2">
+                        <p className="eyebrow">Mô tả từ bạn</p>
+                        <p className="text-sm text-ink whitespace-pre-wrap leading-relaxed">
+                            {data.reasonText}
+                        </p>
                     </div>
-                    <p className="whitespace-pre-wrap text-sm text-muted-foreground">{data.reasonText}</p>
                     {data.adminNote && (
-                        <div className="rounded-lg bg-muted p-3 text-sm">
-                            <div className="font-medium">Ghi chú admin</div>
-                            <p className="mt-1 text-muted-foreground">{data.adminNote}</p>
+                        <div className="px-6 py-5 space-y-2 bg-bone">
+                            <p className="eyebrow">Phản hồi từ admin</p>
+                            <p className="text-sm text-ink whitespace-pre-wrap leading-relaxed">
+                                {data.adminNote}
+                            </p>
                         </div>
                     )}
-                    {data.status === 'PENDING' && (
-                        <Button
-                            variant="outline"
-                            disabled={cancelMutation.isPending}
-                            onClick={() => cancelMutation.mutate(data.id)}
-                        >
-                            {cancelMutation.isPending ? 'Đang hủy...' : 'Hủy yêu cầu'}
-                        </Button>
-                    )}
-                </CardContent>
-            </Card>
-        </div>
+                </div>
+            </section>
+
+            {data.status === 'PENDING' && (
+                <button
+                    type="button"
+                    onClick={() => cancelMutation.mutate(data.id)}
+                    disabled={cancelMutation.isPending}
+                    className="w-full border border-rust px-5 py-3 text-[12px] font-medium tracking-[0.15em] uppercase text-rust hover:bg-rust hover:text-bone transition-colors disabled:opacity-40"
+                >
+                    {cancelMutation.isPending ? 'Đang huỷ…' : 'Huỷ yêu cầu'}
+                </button>
+            )}
+        </Container>
     );
 }

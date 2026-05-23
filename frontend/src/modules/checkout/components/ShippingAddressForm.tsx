@@ -2,10 +2,35 @@
 
 import { useFormContext } from 'react-hook-form';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { ProvinceCombobox, WardCombobox } from '@/modules/locations';
 import type { CheckoutInput } from '../schemas/shipping-address.schema';
+
+function Field({
+    label,
+    children,
+    error,
+    hint,
+    required,
+}: {
+    label: string;
+    children: React.ReactNode;
+    error?: string;
+    hint?: string;
+    required?: boolean;
+}) {
+    return (
+        <div className="space-y-2">
+            <label className="block eyebrow text-ash">
+                {label}
+                {required && <span className="ml-0.5 text-rust">*</span>}
+            </label>
+            {children}
+            {error && <p className="text-xs text-rust">{error}</p>}
+            {!error && hint && <p className="text-xs text-ash">{hint}</p>}
+        </div>
+    );
+}
 
 export function ShippingAddressForm() {
     const {
@@ -18,75 +43,80 @@ export function ShippingAddressForm() {
     const provinceCode = watch('shippingAddress.provinceCode');
 
     return (
-        <div className="space-y-4">
-            <div>
-                <Label htmlFor="recipientName">Họ tên người nhận *</Label>
-                <Input id="recipientName" placeholder="Nguyễn Văn A" {...register('shippingAddress.recipientName')} />
-                {errors.shippingAddress?.recipientName && (
-                    <p className="text-xs text-destructive mt-1">{errors.shippingAddress.recipientName.message}</p>
-                )}
+        <div className="space-y-5">
+            <div className="grid gap-5 sm:grid-cols-2">
+                <Field
+                    label="Họ tên người nhận"
+                    required
+                    error={errors.shippingAddress?.recipientName?.message}
+                >
+                    <Input
+                        placeholder="Nguyễn Văn A"
+                        {...register('shippingAddress.recipientName')}
+                    />
+                </Field>
+
+                <Field
+                    label="Số điện thoại"
+                    required
+                    error={errors.shippingAddress?.recipientPhone?.message}
+                >
+                    <Input
+                        type="tel"
+                        inputMode="numeric"
+                        placeholder="0901 234 567"
+                        {...register('shippingAddress.recipientPhone')}
+                    />
+                </Field>
             </div>
 
-            <div>
-                <Label htmlFor="recipientPhone">Số điện thoại *</Label>
+            <div className="grid gap-5 sm:grid-cols-2">
+                <Field
+                    label="Tỉnh / Thành phố"
+                    required
+                    error={errors.shippingAddress?.provinceCode?.message}
+                >
+                    <ProvinceCombobox
+                        value={provinceCode || ''}
+                        onChange={(code) => {
+                            setValue('shippingAddress.provinceCode', code);
+                            setValue('shippingAddress.wardCode', '');
+                        }}
+                    />
+                </Field>
+
+                <Field
+                    label="Phường / Xã"
+                    required
+                    error={errors.shippingAddress?.wardCode?.message}
+                    hint="Từ 7/2025 không còn cấp huyện. Tìm thẳng theo tên phường/xã mới."
+                >
+                    <WardCombobox
+                        provinceCode={provinceCode || ''}
+                        value={watch('shippingAddress.wardCode') || ''}
+                        onChange={(code) => setValue('shippingAddress.wardCode', code)}
+                    />
+                </Field>
+            </div>
+
+            <Field
+                label="Số nhà + tên đường"
+                required
+                error={errors.shippingAddress?.addressLine?.message}
+            >
                 <Input
-                    id="recipientPhone"
-                    type="tel"
-                    inputMode="numeric"
-                    placeholder="0901234567"
-                    {...register('shippingAddress.recipientPhone')}
+                    placeholder="123 Lê Thánh Tông"
+                    {...register('shippingAddress.addressLine')}
                 />
-                {errors.shippingAddress?.recipientPhone && (
-                    <p className="text-xs text-destructive mt-1">{errors.shippingAddress.recipientPhone.message}</p>
-                )}
-            </div>
+            </Field>
 
-            <div>
-                <Label>Tỉnh/Thành phố *</Label>
-                <ProvinceCombobox
-                    value={provinceCode || ''}
-                    onChange={(code) => {
-                        setValue('shippingAddress.provinceCode', code);
-                        setValue('shippingAddress.wardCode', ''); // Reset ward khi đổi tỉnh
-                    }}
-                />
-                {errors.shippingAddress?.provinceCode && (
-                    <p className="text-xs text-destructive mt-1">{errors.shippingAddress.provinceCode.message}</p>
-                )}
-            </div>
-
-            <div>
-                <Label>Phường/Xã *</Label>
-                <WardCombobox
-                    provinceCode={provinceCode || ''}
-                    value={watch('shippingAddress.wardCode') || ''}
-                    onChange={(code) => setValue('shippingAddress.wardCode', code)}
-                />
-                {errors.shippingAddress?.wardCode && (
-                    <p className="text-xs text-destructive mt-1">{errors.shippingAddress.wardCode.message}</p>
-                )}
-                <p className="text-xs text-muted-foreground mt-1">
-                    Từ 7/2025, Việt Nam bỏ cấp huyện. Tìm trực tiếp theo tên phường/xã mới.
-                </p>
-            </div>
-
-            <div>
-                <Label htmlFor="addressLine">Số nhà + tên đường *</Label>
-                <Input id="addressLine" placeholder="123 Lê Thánh Tông" {...register('shippingAddress.addressLine')} />
-                {errors.shippingAddress?.addressLine && (
-                    <p className="text-xs text-destructive mt-1">{errors.shippingAddress.addressLine.message}</p>
-                )}
-            </div>
-
-            <div>
-                <Label htmlFor="note">Ghi chú (tuỳ chọn)</Label>
+            <Field label="Ghi chú (tuỳ chọn)">
                 <Textarea
-                    id="note"
-                    placeholder="VD: Giao buổi tối, gọi trước 10 phút..."
-                    rows={2}
+                    placeholder="VD: Giao buổi tối, gọi trước 10 phút…"
+                    rows={3}
                     {...register('shippingAddress.note')}
                 />
-            </div>
+            </Field>
         </div>
     );
 }

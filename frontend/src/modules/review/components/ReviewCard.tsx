@@ -2,6 +2,7 @@
 
 import Image from 'next/image';
 import type { Review } from '../types/review.types';
+import { Stars } from './Stars';
 import { HelpfulButton } from './HelpfulButton';
 import { ReportReviewModal } from './ReportReviewModal';
 
@@ -11,31 +12,46 @@ interface Props {
 }
 
 export function ReviewCard({ review, productId }: Props) {
+    const date = new Date(review.createdAt).toLocaleDateString('vi-VN', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+    });
+
     return (
-        <article className="border-b py-4 last:border-0">
-            <header className="flex items-center justify-between mb-2">
-                <div>
-                    <div className="text-yellow-400">
-                        {'★'.repeat(review.rating)}
-                        {'☆'.repeat(5 - review.rating)}
-                    </div>
-                    <div className="text-xs text-gray-500">
-                        {new Date(review.createdAt).toLocaleDateString('vi-VN')}
+        <article className="border-b border-haze py-7 last:border-0">
+            <header className="flex items-start justify-between gap-3 mb-3">
+                <div className="space-y-2">
+                    <Stars value={review.rating} size={14} />
+                    <p className="flex items-center gap-2 text-xs text-ash tabular">
+                        <span>{date}</span>
                         {review.isVerified && (
-                            <span className="ml-2 text-emerald-600">✓ Đã mua hàng</span>
+                            <>
+                                <span className="text-ash/40">·</span>
+                                <span className="inline-flex items-center gap-1 text-moss">
+                                    Đã mua hàng
+                                </span>
+                            </>
                         )}
-                        {review.editedAt && <span className="ml-2 text-gray-400">(đã sửa)</span>}
-                    </div>
+                        {review.editedAt && (
+                            <>
+                                <span className="text-ash/40">·</span>
+                                <span className="italic">đã sửa</span>
+                            </>
+                        )}
+                    </p>
                 </div>
                 <ReportReviewModal reviewId={review.id} />
             </header>
 
             {review.comment && (
-                <p className="text-gray-800 whitespace-pre-line mb-3">{review.comment}</p>
+                <p className="mt-3 text-[15px] leading-relaxed text-ink whitespace-pre-line">
+                    {review.comment}
+                </p>
             )}
 
             {review.images.length > 0 && (
-                <div className="flex flex-wrap gap-2 mb-3">
+                <div className="mt-4 flex flex-wrap gap-2">
                     {review.images.map((src) => (
                         <Image
                             key={src}
@@ -43,7 +59,7 @@ export function ReviewCard({ review, productId }: Props) {
                             alt=""
                             width={88}
                             height={88}
-                            className="rounded object-cover"
+                            className="object-cover border border-haze"
                             unoptimized
                         />
                     ))}
@@ -51,21 +67,29 @@ export function ReviewCard({ review, productId }: Props) {
             )}
 
             {review.videoUrl && (
-                <video controls src={review.videoUrl} className="w-full max-w-sm rounded mb-3" />
+                <video
+                    controls
+                    src={review.videoUrl}
+                    className="mt-4 w-full max-w-sm border border-haze"
+                />
             )}
 
             {review.sellerReply && (
-                <div className="bg-gray-50 border-l-4 border-orange-400 px-3 py-2 mb-3 text-sm">
-                    <div className="font-semibold mb-0.5">Phản hồi của shop</div>
-                    <div className="text-gray-700 whitespace-pre-line">{review.sellerReply}</div>
+                <div className="mt-5 border-l-2 border-ember bg-ember-soft/30 px-4 py-3">
+                    <p className="eyebrow text-rust mb-1.5">Phản hồi từ shop</p>
+                    <p className="text-sm leading-relaxed text-ink whitespace-pre-line">
+                        {review.sellerReply}
+                    </p>
                 </div>
             )}
 
-            <HelpfulButton
-                reviewId={review.id}
-                productId={productId}
-                helpfulCount={review.helpfulCount}
-            />
+            <div className="mt-5">
+                <HelpfulButton
+                    reviewId={review.id}
+                    productId={productId}
+                    helpfulCount={review.helpfulCount}
+                />
+            </div>
         </article>
     );
 }
