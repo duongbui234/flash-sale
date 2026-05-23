@@ -203,12 +203,12 @@
 - [x] OwnershipStrategyRegistry: strategy pattern
 - [x] ProductOwnershipStrategy: product.shopId === user.shopId
 - [x] ADMIN bypass: skip ownership check
-- [ ] **[NEW] OrderOwnershipStrategy**: order.userId === user.id -> Phase 7
-- [ ] **[NEW] ShopOwnershipStrategy**: shop.ownerId === user.id -> Phase 4
+- [ ] **[NEW] OrderOwnershipStrategy**: order.userId === user.id -> chưa cần (Order endpoints dùng inline check via service + req.user.id)
+- [x] **[NEW] ShopOwnershipStrategy**: shop.ownerId === user.id (Phase 4 done, file `authz/strategies/ownership/shop-ownership.strategy.ts`)
 
 ---
 
-## Phase 4: Seller Onboarding & Shop Management [PARTIALLY DONE]
+## Phase 4: Seller Onboarding & Shop Management [DONE]
 
 > DEP: Phase 3
 
@@ -252,10 +252,10 @@
 - [x] Checksum dedup + reference counting
 - [x] confirmUpload() with statObject verification
 
-### 5.4 **[NEW] Category System** [BE-only — UI gap]
+### 5.4 **[NEW] Category System** [DONE]
 > WHY: San pham phai co phan loai de filter, search, navigation
 > ADR #11: Closure Table cho category tree
-> ⚠️ **UI GAP**: BE đầy đủ (CRUD + tree + breadcrumb) nhưng FE chưa consume — không có category filter trên `/products`, không có category navigation, không có category picker khi seller tạo product. Cần Phase 8.11 (xem cuối Phase 8) để build FE.
+> **UI Gap CLOSED**: Phase 8.11 đã build full FE (CategorySidebar `/products`, CategoryPicker `/dashboard/products/new`, `/categories/[slug]` breadcrumb). BE + FE đầy đủ.
 
 - [x] **[Prisma] Category + CategoryClosure models**
   - Category: id, name, slug, iconUrl, level, position, parentId, isActive
@@ -279,24 +279,22 @@
 - [x] **[Prisma] Them categoryId vao Product model** (nullable, FK Restrict)
 - [x] **[NestJS] Seed categories**: Dien tu > Dien thoai > iPhone, Thoi trang > Ao > Ao thun, ...
 
-### 5.5 **[NEW] Product Reviews** [DEFERRED → sau Phase 7]
+### 5.5 **[NEW] Product Reviews** [DONE]
 > WHY: Reviews anh huong quyet dinh mua hang. Verified purchase = trust
-> **BLOCKER**: createReview yêu cầu Order.status = COMPLETED để verify purchase → cần Phase 7 (Order State Machine) xong trước. Model + skeleton có thể làm sớm nhưng không test được E2E.
+> Commits: `00fca5b feat(phase5.5): product reviews end-to-end` (PR #1)
+> Spec: `docs/superpowers/specs/2026-05-12-phase-5.5-product-reviews-design.md`
+> Plan: `docs/superpowers/plans/2026-05-12-phase-5.5-product-reviews.md` (delivered in 7 slices)
 
-- [ ] **[Prisma] ProductReview model**
-  - id, productId, orderId, orderItemId (unique), userId
-  - rating (1-5), comment, images (JSON), sellerReply, sellerReplyAt
-  - status (PUBLISHED/HIDDEN/FLAGGED), isVerified
-- [ ] **[NestJS] ReviewService**:
-  - createReview(userId, orderId, orderItemId, rating, comment, images)
-    - Validate: order status = COMPLETED, user owns order, no existing review for orderItem
-  - getProductReviews(productId, pagination)
-  - sellerReply(reviewId, sellerId, reply)
-  - updateProductRatingAggregation(productId) -> avgRating, reviewCount
-- [ ] **[NestJS] ReviewController**:
-  - POST /products/:id/reviews (USER, verified purchase only)
-  - GET /products/:id/reviews (public)
-  - PATCH /reviews/:id/reply (SELLER, own product only)
+- [x] **[Prisma] ProductReview + ReviewVote + ReviewReport models** (catalog schema)
+- [x] **[Slice 1] CRUD verified purchase**: POST/GET/DELETE /products/:id/reviews — verifyPurchase via Order.status = COMPLETED + ownership + 1-review-per-orderItem unique
+- [x] **[Slice 3] Report flow**: user report → auto-flag at threshold + admin MODERATE queue (PUBLISHED ↔ HIDDEN transitions)
+- [x] **[Slice 4] Helpful VOTE**: ReviewVote toggle (POST/DELETE) per user × review
+- [x] **[Slice 6] UPDATE_OWN**: edit window 24h, ≤3 lần (audit trail trong metadata)
+- [x] **[Slice 7] Seller REPLY**: one-shot per review, ownership check (Shop.ownerId)
+- [x] **[NestJS] ReviewAggregationService**: avgRating + reviewCount denorm vào Product + emit `rating.aggregated` event qua outbox cho ProductView rebuild
+- [x] **[NestJS] ProfanityService**: filter chửi bậy trước khi PUBLISH
+- [x] **Permissions**: review:create / read:own / update:own / delete:own / vote / report / moderate / reply
+- [x] **Frontend**: /products/[id] review list + form + helpful button + report modal + edit modal; /orders/[id] review CTA cho order COMPLETED; /dashboard/admin/reviews moderation queue; seller reply UI
 
 ### 5.6 **[NEW] CQRS Read Model** [DONE]
 > WHY: Product listing query 5+ tables JOIN. Denormalized view = 1 table, 10-100x faster
@@ -325,14 +323,14 @@
 - [x] **[Frontend]** Product type extend, ProductCard simplified, sort dropdown + flash sale toggle
 - [x] **[Cleanup]** Drop 2 redundant index, restructure 3 suboptimal index (partial idx_pv_flash)
 
-### 5.7 **[NEW] Cursor Pagination** [PARTIALLY DONE]
+### 5.7 **[NEW] Cursor Pagination** [DONE]
 > WHY: Offset pagination O(n) cho deep pages. Cursor = O(1) consistent performance
 
 - [x] **[NestJS] CursorPaginationDto**: cursor (base64url), limit (1-100)
 - [x] **[NestJS] Cursor helper**: encode/decode (id + createdAt composite cho keyset stable)
 - [x] **[NestJS] Apply to**: GET /products (keyset on createdAt DESC, id DESC)
 - [x] **[Frontend] useProductsQuery** migrated to useInfiniteQuery + "Tải thêm" button
-- [ ] **[NestJS] Apply to**: GET /orders (-> Phase 7), GET /reviews (-> Phase 5.5), GET /notifications (-> Phase 10 [DONE])
+- [x] **[NestJS] Apply to**: GET /orders (Phase 7 `OrderRepository`), GET /reviews (Phase 5.5 services), GET /notifications (Phase 10), GET /vouchers + /vouchers/my (Phase 12)
 
 ### 5.8 **[NEW] Product Image Module** [DONE — 2026-05-16]
 > WHY: Phase 11 search cần `thumbnailUrl` cho SearchResultCard. Trước đó project KHÔNG có model nào lưu ảnh product → search results phải fallback placeholder 📦.
@@ -422,25 +420,25 @@
     - Delete guest cart
   - Trigger: on login, if request has sessionId cookie
 
-### 6.4 Checkout Flow [PARTIALLY DONE]
+### 6.4 Checkout Flow [DONE]
 > WHY: Cart -> split by shop -> create N orders + 1 payment
 
-- [x] **[NestJS] CheckoutService** (basic, skip Payment + OutboxEvent):
+- [x] **[NestJS] CheckoutService** (full flow):
   - checkout(userId, dto, idempotencyKey từ header)
     1. ✅ Idempotency check (findExistingByIdempotencyKey, replay cached result)
     2. ✅ Validate cart (CartValidationService)
-    3. ❌ Apply coupon — DEFERRED (chỉ nhận `couponCode` làm metadata, chưa apply discount)
+    3. ✅ Apply coupon — Phase 12: pre-validate qua `VoucherService.validateAndCompute` → atomic `consume(tx, ...)` write PaymentDiscount snapshots
     4. ✅ Group selected items by shopId
     5. ✅ Generate groupId (UUID) for batch payment
-    6. ✅ Calculate per-shop: subTotal + shippingFee (hardcode 30k) + discount=0 → totalPrice
+    6. ✅ Calculate per-shop: subTotal + shippingFee + discount (Hamilton pro-rata from voucher) → totalPrice
     7. $transaction:
        - ✅ Reserve inventory atomic (raw SQL UPDATE WHERE total >= reserved+qty)
        - ✅ INSERT Order × N (1 per shop, same groupId, idempotencyKey suffix `_{shopId}`)
        - ✅ INSERT OrderItems × N (createMany nested)
-       - ❌ INSERT Payment — DEFERRED → Phase 8
-       - ❌ INSERT OutboxEvent — DEFERRED → Phase 7.4
-       - ✅ DELETE selected CartItems (giữ cart ACTIVE thay vì mark CHECKOUT — phần trạng thái chờ Phase 8 enable)
-    8. ✅ Return { groupId, orders[], totalAmount } (chưa có payment object — Phase 8)
+       - ✅ Payment record — Phase 8 PaymentService creates qua `POST /payments` (split-tx pattern)
+       - ✅ INSERT OutboxEvent `order.placed` — atomic với Order create
+       - ✅ DELETE selected CartItems
+    8. ✅ Return { groupId, orders[], totalAmount } + Phase 8 redirect sang Payment page
 - [x] **[NestJS] CheckoutController**:
   - POST /checkout với header `Idempotency-Key` (required, max 255 chars) + body { shippingAddress, couponCode? }
 - [x] **[NestJS] Address validation**: ShippingAddressDto enforce recipientName, recipientPhone (regex VN), provinceCode, districtCode, wardCode, addressLine required + note optional
@@ -450,11 +448,11 @@
 
 ---
 
-## Phase 7: Order Processing & Saga [BE DONE — UI partial]
+## Phase 7: Order Processing & Saga [DONE]
 
 > DEP: Phase 6
 > WHY: Order lifecycle management, state machine, compensation
-> **UI status 2026-05-02**: 7.3/7.4/7.5/7.6/7.7 internal infra ✅. 7.1 BE đầy đủ nhưng UI mới chỉ cover: buyer xem order qua `/order-success/[groupId]` (Phase 8.6). Còn thiếu UI cho **5 actions buyer/seller** + **timeline view** (xem Phase 8.8 + 8.9).
+> **UI Gap CLOSED**: Phase 8.8 (seller dashboard /dashboard/orders + confirm/ship UI), Phase 8.9 (buyer /orders list + detail + tracking + cancel + confirm-delivered + auto-complete cron), Phase 8.10 (refund request flow). Toàn bộ 5 buyer/seller actions + timeline view đã có UI.
 
 ### 7.1 Order State Machine
 > ADR #3: Saga Choreography (event-driven, no single coordinator)
@@ -480,16 +478,16 @@
   - getOrder(orderId) with items + statusHistory
   - getOrders(userId, pagination) -> cursor-based
   - getShopOrders(shopId, status?, pagination) -> seller view
-- [x] **[NestJS] OrderController** [BE-only — 5 endpoints không UI]:
-  - [~] GET /orders (buyer's orders) — BE done, UI partial: chỉ /order-success liệt kê theo groupId, **chưa có /orders list page** → Phase 8.9
-  - [~] GET /orders/:id (order detail + timeline) — BE done, **chưa có /orders/[id] detail page** → Phase 8.9
-  - [~] POST /orders/:id/cancel (buyer cancel) — BE done, **chưa có nút cancel** ở UI → Phase 8.9
-  - [~] PATCH /orders/:id/confirm (seller confirms -> PROCESSING) — BE done, **chưa có dashboard seller** → Phase 8.8
-  - [~] PATCH /orders/:id/ship { trackingNumber, provider } — BE done, **chưa có form ship** → Phase 8.8
+- [x] **[NestJS] OrderController** (5 endpoints, BE + UI):
+  - [x] GET /orders (buyer's orders) — UI `/orders` list page (Phase 8.9)
+  - [x] GET /orders/:id (order detail + timeline) — UI `/orders/[id]` detail page (Phase 8.9)
+  - [x] POST /orders/:id/cancel (buyer cancel) — UI nút "Huỷ đơn" (Phase 8.9)
+  - [x] PATCH /orders/:id/confirm (seller confirms -> PROCESSING) — UI `/dashboard/orders` (Phase 8.8)
+  - [x] PATCH /orders/:id/ship { trackingNumber, provider } — UI ShipOrderForm (Phase 8.8)
 
-### 7.2 OrderStatusHistory [BE-only — Timeline UI gap]
+### 7.2 OrderStatusHistory [DONE]
 - [x] **[Prisma] OrderStatusHistory model**: orderId, fromStatus, toStatus, reason, changedBy, metadata, createdAt
-- [~] **[NestJS] Timeline API**: GET /orders/:id/timeline → BE done. **UI gap**: không page nào render timeline. Cần component `OrderTimeline.tsx` cho cả buyer (Phase 8.9) và seller (Phase 8.8).
+- [x] **[NestJS] Timeline API**: GET /orders/:id/timeline + **[Frontend] `OrderTimeline.tsx`** dùng cho cả buyer (`/orders/[id]`) và seller (`/dashboard/orders/[id]`) — Phase 8.8 + 8.9
 
 ### 7.3 Stock Reservation
 - [x] **[NestJS] StockService**:
@@ -528,11 +526,11 @@
 
 ---
 
-## Phase 8: Payment Integration [BACKEND DONE]
+## Phase 8: Payment Integration [DONE]
 
 > DEP: Phase 7
 > WHY: Revenue flow. Without payment, no business
-> Status 2026-05-02: backend 8.1-8.5 done. MoMo + Saga orchestrator + Frontend (8.6) defer Phase 12/8.6.
+> 8.1-8.5 backend ✅ · 8.6 frontend ✅ · 8.7 MoMo ✅ · 8.8 seller dashboard ✅ · 8.9 buyer order history ✅ · 8.10 refund flow ✅ · 8.11 category browsing ✅
 
 ### 8.1 Payment Models [DONE]
 - [x] **[Prisma] Payment model**: groupId, userId, amount, refundedAmount, provider, providerTxnId, status, paidAt, failedAt, refundedAt, expiredAt, failureCode, version, metadata
@@ -550,7 +548,7 @@
   - verifyWebhook() -> verify HMAC + 13 response codes mapping
   - refund() -> call VNPay refund API (pipe-delimited HMAC)
 - [x] **[NestJS] MockProvider**: BullMQ delayed auto-confirm (3s default) + HMAC-SHA256 + fail rate config (replaces dev stub `_dev/mark-paid`)
-- [ ] **[NestJS] MoMoProvider**: defer Phase 8.7 (optional)
+- [x] **[NestJS] MoMoProvider**: Phase 8.7 DONE (POST test-payment.momo.vn HMAC-SHA256 + IPN POST JSON + refund + query endpoints)
 - [x] **[NestJS] PaymentProviderRegistry**: multi-injection token pattern thay Factory (ADR #16)
 
 ### 8.3 Payment Service [DONE]
@@ -572,8 +570,8 @@
   - GET /webhooks/vnpay/return (browser display only, không xử lý logic)
   - Rate limit 100/s
 - [x] **[NestJS] MockWebhookController**: POST /webhooks/mock/ipn (dev only, manual trigger fallback)
-- [ ] **[NestJS] MoMoWebhookController**: defer Phase 8.7
-- [~] **[NestJS] RefundController**: POST /admin/payments/:id/refund + GET /admin/payments + /:id/transactions (ADMIN only) — BE done, **chưa có admin UI** + **chưa có buyer flow yêu cầu refund** → Phase 8.10
+- [x] **[NestJS] MoMoWebhookController**: Phase 8.7 DONE (POST /webhooks/momo/ipn body JSON + HMAC verify + 204 No Content response)
+- [x] **[NestJS] RefundController**: POST /admin/payments/:id/refund + GET /admin/payments + /:id/transactions (ADMIN only); buyer flow + admin UI delivered ở Phase 8.10 RefundRequest workflow
 - [x] **[NestJS] PaymentController**: POST /payments + GET /payments/:id (USER, idempotent, rate-limited)
 
 ### 8.5 Payment Timeout [DONE]
@@ -1089,12 +1087,12 @@
 
 ---
 
-## Phase 12: Promotions & Vouchers [IMPLEMENTATION COMPLETE — AWAITING REVIEW]
+## Phase 12: Promotions & Vouchers [DONE]
 
 > DEP: Phase 6 (Cart), Phase 7 (Order), Phase 8 (Payment/Refund)
 > Spec: `docs/superpowers/specs/2026-05-23-phase-12-promotions-vouchers-design.md`
 > Plan: `docs/superpowers/plans/2026-05-23-phase-12-promotions-vouchers.md`
-> Status 2026-05-24: BE + FE end-to-end implemented (Shopee-style 3-slot stacking). Changes unstaged in working tree pending user review + backend restart + smoke runs before commit.
+> Status 2026-05-24: BE + FE end-to-end committed + pushed to origin/master (commits `337a073` feat + `3193e84` db pool fix). Smoke 00-02 verified PASS; smokes 03-10 still pending live run (require seeded fixtures + concurrent test users).
 
 ### 12.0 Schema + Permissions [DONE]
 - [x] **[Prisma]** Extend `Coupon`: shopId?, kind enum, perUserLimit, version, isActive, deleted, createdAt, updatedAt — migration `20260523165351_phase_12_vouchers`
