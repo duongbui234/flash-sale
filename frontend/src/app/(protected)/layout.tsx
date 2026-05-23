@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { Package } from 'lucide-react';
+import { Package, Ticket } from 'lucide-react';
 import { ProtectedRoute } from '@/modules/auth';
 import { CartBadge } from '@/modules/cart';
 import { NotificationBell } from '@/modules/notifications/components/NotificationBell';
@@ -29,6 +29,14 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
                     >
                         <Package className="h-4 w-4" />
                         Đơn mua
+                    </Link>
+                    {/* Phase 12 — link Voucher Hub, mirror style với "Đơn mua". */}
+                    <Link
+                        href="/vouchers"
+                        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+                    >
+                        <Ticket className="h-4 w-4" />
+                        Voucher
                     </Link>
                     <NotificationBell />
                     <CartBadge />

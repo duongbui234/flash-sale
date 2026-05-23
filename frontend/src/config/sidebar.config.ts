@@ -9,6 +9,7 @@ import {
     HiOutlineDocumentText,
     HiOutlineUserGroup,
     HiOutlineLightningBolt,
+    HiOutlineTicket,
 } from 'react-icons/hi';
 
 export interface SidebarItem {
@@ -51,6 +52,12 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
                 icon: HiOutlineOfficeBuilding,
                 permission: 'shop:read',
             },
+            {
+                label: 'Voucher của shop',
+                href: '/dashboard/vouchers',
+                icon: HiOutlineTicket,
+                permission: 'voucher:create:shop',
+            },
         ],
     },
     {
@@ -79,6 +86,12 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
                 href: '/dashboard/flash-sale',
                 icon: HiOutlineLightningBolt,
                 permission: 'flash-sale:read',
+            },
+            {
+                label: 'Voucher hệ thống',
+                href: '/dashboard/admin/vouchers',
+                icon: HiOutlineTicket,
+                permission: 'voucher:create:platform',
             },
         ],
     },

@@ -13,6 +13,7 @@ export const ShippingAddressSchema = z.object({
 export const CheckoutSchema = z.object({
     shippingAddress: ShippingAddressSchema,
     couponCode: z.string().max(50).optional(),
+    couponCodes: z.array(z.string().max(50)).max(10).optional(),
 });
 
 export type ShippingAddressInput = z.infer<typeof ShippingAddressSchema>;

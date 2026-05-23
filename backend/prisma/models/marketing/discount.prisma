@@ -1,4 +1,4 @@
-// file: backend/prisma/models/discount.prisma
+// file: backend/prisma/models/marketing/discount.prisma
 
 model Campaign {
   id          String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
@@ -8,10 +8,9 @@ model Campaign {
   endDate     DateTime @map("end_date")
   isActive    Boolean  @default(true) @map("is_active")
 
-  // Có thể thêm trạng thái soft-delete
   deleted Int @default(0)
 
-  coupons Coupon[] // Ảo cho Code TypeScript
+  coupons Coupon[]
 
   @@map("campaigns")
   @@schema("marketing")
@@ -20,21 +19,30 @@ model Campaign {
 model Coupon {
   id            String       @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   campaignId    String       @map("campaign_id") @db.Uuid
-  code          String       @unique // VD: FLASHSALE99, giảm giá chớp nhoáng
+  shopId        String?      @map("shop_id") @db.Uuid
+  code          String       @unique
+  kind          CouponKind   @default(DISCOUNT)
   type          DiscountType
-  discountValue Decimal      @map("discount_value") @db.Decimal(19, 4) // Giảm bao nhiêu % hoặc bao nhiêu VND
-  minOrderValue Decimal?     @map("min_order_value") @db.Decimal(19, 4) // Đơn tối thiểu để áp dụng
-  maxDiscount   Decimal?     @map("max_discount") @db.Decimal(19, 4) // Giảm tối đa (hữu dụng khi type là PERCENTAGE)
-  usageLimit    Int          @default(0) @map("usage_limit") // Số lượng mã phát ra (cực quan trọng cho Flash Sale)
-  usageCount    Int          @default(0) @map("usage_count") // Đang sử dụng bao nhiêu mã
+  discountValue Decimal      @map("discount_value") @db.Decimal(19, 4)
+  minOrderValue Decimal?     @map("min_order_value") @db.Decimal(19, 4)
+  maxDiscount   Decimal?     @map("max_discount") @db.Decimal(19, 4)
+  usageLimit    Int          @default(0) @map("usage_limit")
+  usageCount    Int          @default(0) @map("usage_count")
+  perUserLimit  Int          @default(1) @map("per_user_limit")
+  version       Int          @default(0)
+  isActive      Boolean      @default(true) @map("is_active")
+  deleted       Int          @default(0)
 
-  // Soft-link nếu bạn muốn mã giảm giá chỉ áp dụng riêng biệt
-  // productId  String?      @map("product_id")
-  // userId     String?      @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaign      Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  shop          Shop?           @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  walletEntries VoucherWallet[]
 
   @@index([campaignId])
+  @@index([shopId, kind])
+  @@index([kind, campaignId])
   @@map("coupons")
   @@schema("marketing")
 }
@@ -42,6 +50,13 @@ model Coupon {
 enum DiscountType {
   PERCENTAGE
   FIXED_AMOUNT
+
+  @@schema("marketing")
+}
+
+enum CouponKind {
+  DISCOUNT
+  SHIPPING
 
   @@schema("marketing")
 }

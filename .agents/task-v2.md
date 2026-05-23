@@ -1089,39 +1089,103 @@
 
 ---
 
-## Phase 12: Promotions & Vouchers [NOT STARTED]
+## Phase 12: Promotions & Vouchers [IMPLEMENTATION COMPLETE — AWAITING REVIEW]
 
-> DEP: Phase 6 (Cart), Phase 7 (Order)
+> DEP: Phase 6 (Cart), Phase 7 (Order), Phase 8 (Payment/Refund)
+> Spec: `docs/superpowers/specs/2026-05-23-phase-12-promotions-vouchers-design.md`
+> Plan: `docs/superpowers/plans/2026-05-23-phase-12-promotions-vouchers.md`
+> Status 2026-05-24: BE + FE end-to-end implemented (Shopee-style 3-slot stacking). Changes unstaged in working tree pending user review + backend restart + smoke runs before commit.
 
-### 12.1 Coupon Enhancements
-- [ ] **[NestJS] CouponService**:
-  - validate(couponCode, userId, cartItems) -> check eligibility
-    - Active campaign, within date range
-    - Usage limit not exceeded
-    - Min order value met
-    - User hasn't used this coupon before (VoucherWallet check)
-  - apply(couponCode, orderAmount) -> calculate discount
-    - PERCENTAGE: min(orderAmount * discountValue/100, maxDiscount)
-    - FIXED_AMOUNT: discountValue
-  - consume(couponCode, userId, orderId) -> increment usageCount, mark wallet used
+### 12.0 Schema + Permissions [DONE]
+- [x] **[Prisma]** Extend `Coupon`: shopId?, kind enum, perUserLimit, version, isActive, deleted, createdAt, updatedAt — migration `20260523165351_phase_12_vouchers`
+- [x] **[Prisma]** New `VoucherWallet` (userId, couponId, usedAt, orderGroupId, expiresAt) — `@@unique([userId, couponId])`
+- [x] **[Prisma]** New `PaymentDiscount` (audit snapshot: groupId, couponId, code, kind, shopId, amount)
+- [x] **[Prisma]** CouponKind enum (DISCOUNT, SHIPPING)
+- [x] **[DB]** CHECK constraints: shipping no shop_id, usage_count ≤ usage_limit, payment_discount.amount ≥ 0
+- [x] **[DB]** Partial indexes: `idx_coupons_platform_kind` (shop_id IS NULL), `idx_coupons_shop_kind` (shop_id IS NOT NULL)
+- [x] **[shared-types]** 7 permission keys (voucher:read/claim/create:{platform,shop}/manage:{shop,platform}/audit) + SELLER + USER mappings
 
-### 12.2 Voucher Wallet
-- [ ] **[Prisma] VoucherWallet model**: userId, couponId, usedAt, orderId, expiresAt
-- [ ] **[NestJS] VoucherService**:
-  - claimVoucher(userId, couponId) -> INSERT into wallet
-  - getMyVouchers(userId) -> unused, not expired
-  - applyBestVoucher(userId, cartItems) -> auto-select optimal coupon
-- [ ] **[NestJS] VoucherController**:
-  - POST /vouchers/claim { couponCode }
-  - GET /vouchers/my (my voucher wallet)
+### 12.1 Discount Calculator (pure) [DONE]
+- [x] **[NestJS] DiscountCalculator**: pure function `apply(input)` — Decimal math, no DB
+  - Stack order: Shop discount → Platform discount (pro-rata on remaining subtotal) → Shipping (pro-rata on shippingFee)
+  - PERCENTAGE / FIXED_AMOUNT compute
+  - Largest-remainder Hamilton pro-rata — guarantees `sum(distributed) === total`
+  - Returns: perOrder[], breakdown { platform, shop[shopId], shipping }, totalDiscount, finalAmount, warnings, blocking
+- [x] **[smoke 00]** 3 cases pass (shop scope, Hamilton sum-invariant, shipping cap)
 
-### 12.3 Stacked Discount Rules
-> WHY: Shopee cho phep platform coupon + shop coupon + flash sale gia. Can priority rules
+### 12.2 Voucher Service [DONE]
+- [x] **[NestJS] VoucherRepository**: findActivePublic, findByCode, findById, listWallet, findWalletEntry, findByShop, findAllAdmin, auditUsage
+- [x] **[NestJS] VoucherService**:
+  - `listPublic` (Voucher Hub), `getByCode`, `listMy` (filter usable/used/expired), `listShopVouchers`
+  - `claim(userId, code)` — INSERT wallet (409 on duplicate, 410 on expired, 409 on exhausted)
+  - `validateAndCompute({ userId, orders, couponCodes, autoClaim })` — orchestrator: resolves codes → eligibility check → slot classification → delegate to DiscountCalculator
+  - `consume(tx, params)` — atomic in checkout tx: conditional `UPDATE coupons SET usage_count+1, version+1 WHERE version=X` (optimistic lock, retries via fresh re-read); mark VoucherWallet used; INSERT PaymentDiscount snapshots
+  - `release(tx, { groupId, userId })` — refund hook: decrement Coupon.usageCount + clear VoucherWallet.usedAt
+- [x] **[NestJS] Mapper**: `toVoucherResponseDto`, `toWalletEntryDto`
 
-- [ ] **[NestJS] DiscountCalculator**:
-  - Priority: Flash sale price > Shop coupon > Platform coupon > Shipping voucher
-  - Rule: Flash sale price is base, coupons apply on top (configurable)
-  - Rule: Max 1 platform coupon + 1 shop coupon per order
+### 12.3 Controllers [DONE]
+- [x] **[NestJS] VoucherController** (`/vouchers`): GET / (Hub), GET /my, GET /:code, POST /claim
+- [x] **[NestJS] ShopVoucherController** (`/shops`): GET /:shopId/vouchers
+- [x] **[NestJS] SellerVoucherController** (`/dashboard/vouchers`): POST + auto-set `shopId=ownedShop`, GET (own), PATCH (extend-only endDate / increase usageLimit / toggle isActive), DELETE (soft), GET /:id/stats
+- [x] **[NestJS] AdminVoucherController** (`/admin/vouchers`): full CRUD + filter (kind/shopId/isActive/campaignId) + GET /:id/audit (last 100 PaymentDiscount entries)
+- [x] All auth: `JwtAuthGuard` + `PoliciesGuard` + `@RequirePermissions(...)`
+- [x] Ownership check on seller PATCH/DELETE via `Shop.ownerId === userId`
+
+### 12.4 Checkout Integration [DONE]
+- [x] **[CheckoutDto]** add `couponCodes?: string[]` (legacy `couponCode?` kept for 1-release deprecation)
+- [x] **[CheckoutService]** pre-validate vouchers before tx (fast-fail on blocking); compute per-order discount + shippingFee via DiscountCalculator; `voucher.consume(tx, ...)` inside tx writes PaymentDiscount snapshots
+- [x] **[CheckoutController]** `POST /checkout/preview-discount` — realtime preview without consume (server reads active cart)
+
+### 12.5 Refund Integration [DONE]
+- [x] **[PaymentService.refund]** call `voucher.release(tx, { groupId, userId })` ON FULL REFUND only (skipped when `targetOrderId` set = partial refund). Guarded with `payment.userId` non-null check (User SetNull edge case).
+
+### 12.6 Frontend [DONE]
+- [x] **[FE module]** `frontend/src/modules/voucher/`: types, services (incl. seller/admin CRUD), hooks (`useVouchersQuery`, `useMyVouchersQuery`, `useClaimVoucherMutation`, `usePreviewDiscount`, dashboard hooks), `VoucherCard` component
+- [x] **[FE pages]**
+  - `/vouchers` — Voucher Hub (tabs Tất cả / Giảm giá / Freeship, "Lưu" button)
+  - `/vouchers/my` — My Vouchers (tabs Có thể dùng / Đã dùng / Hết hạn)
+  - `/checkout` — `VoucherSelector` modal: pick from wallet + manual code input + realtime preview (debounce 300ms)
+  - `/dashboard/vouchers` — Seller CRUD: table + create modal (react-hook-form + Zod) + Bật/Tắt toggle + delete
+  - `/dashboard/admin/vouchers` — Admin CRUD: extra `kind` toggle (DISCOUNT/SHIPPING), filter row (kind, isActive), shop column
+- [x] **[FE header]** Link "Voucher" → /vouchers in protected layout
+- [x] **[FE sidebar]** Dashboard sidebar entries gated by `voucher:create:shop` / `voucher:create:platform`
+
+### 12.7 Smoke Scripts [DONE]
+- [x] `backend/scripts/phase12-smoke/00-discount-calculator.ts` — pure function test (verified PASS)
+- [x] `01-seed-vouchers.ts` — 5 platform + 5 shop + 2 shipping vouchers (idempotent)
+- [x] `02-claim-voucher.ts` — happy path + duplicate 409
+- [x] `03-preview-discount.ts` — stacking preview
+- [x] `04-checkout-with-voucher.ts` — full checkout + DB verify (usageCount, wallet.usedAt, PaymentDiscount)
+- [x] `05-concurrency-flash-voucher.ts` — 50 parallel grab limit-10 → expect 10 wins
+- [x] `06-expiry-check.ts` — expired claim → 410/409
+- [x] `07-refund-release.ts` — full refund → usageCount -1 + wallet released
+- [x] `08-stacking-edge.ts` — 4-slot stacking preview
+- [x] `09-pro-rata-rounding.ts` — Hamilton sum invariant (pure, no API)
+- [x] `10-seller-scope-guard.ts` — SELLER → /admin/vouchers expect 403
+- [x] `run-all.ts` runner + `package.json` scripts `smoke:phase12` + `smoke:phase12:seed`
+- [ ] **All scripts EXECUTED on live backend** — pending user restart + seed
+- [ ] **Manual E2E** 7 scenarios from spec §8.2 — pending user verification
+
+### 12.x Deferred (post-launch)
+- [ ] `perUserLimit > 1` (schema field exists, code enforces = 1)
+- [ ] Voucher targeting rules (firstOrderOnly, tier-locked, abandoned-cart)
+- [ ] Cashback / Shopee Coin reward
+- [ ] Combo / Buy-X-Get-Y / Gift voucher
+- [ ] Form field cluster reuse (Seller + Admin form share ~95% — extract `<VoucherFormFields>` later)
+- [ ] Per-voucher edit modal (currently only Bật/Tắt toggle — BE PATCH accepts endDate + usageLimit too)
+- [ ] Admin filter row: shopId + campaignId pickers (BE supports, FE only exposes kind + isActive)
+- [ ] Voucher stats column on seller dashboard (BE endpoint `GET /:id/stats` exists, FE not wired)
+
+### Decisions captured during build
+- **Schema drift fix**: existing 2500 coupon rows required `DEFAULT CURRENT_TIMESTAMP` on `created_at` + `updated_at` columns (Prisma `@updatedAt` is client-side only)
+- **PrismaClient driverAdapter**: smoke scripts must use `new PrismaPg({ connectionString })` adapter (project uses `@prisma/adapter-pg` preview)
+- **Project guard naming**: `PoliciesGuard` (not `PermissionsGuard`); decorator `@RequirePermissions` from `check-policies.decorator`
+- **No `@CurrentUser` decorator**: controllers use `@Req() req: Request` + `(req.user as AuthenticatedUser).id` inline interface
+- **No `OptionalJwtAuthGuard`**: public-but-userId-aware endpoints have no guard (matches `/products` pattern)
+- **Cart.status enum**: string literal `'ACTIVE'` (no constant lookup needed)
+- **SHIPPING_FEE_FLAT**: `Prisma.Decimal` constant (not number)
+- **Order.appliedCoupon**: now `null` when `couponCodes[]` used; PaymentDiscount is canonical source of voucher audit
+- **FE conventions**: `apiClient` from `@/shared/lib/api` (not `@/lib/axios`), `sonner` toast, `Intl.DateTimeFormat` (no date-fns), `react-hook-form` + Zod resolver, native `<select>` for enums (Base UI Select primitive not used yet in project)
 
 ---
 

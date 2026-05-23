@@ -23,10 +23,12 @@ import {
     CartValidationBanner,
 } from '@/modules/checkout';
 import { useCreatePaymentMutation } from '@/modules/payment';
+import { VoucherSelector } from './_components/VoucherSelector';
 
 export default function CheckoutPage() {
     const router = useRouter();
     const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('VNPAY');
+    const [couponCodes, setCouponCodes] = useState<string[]>([]);
 
     const { data: cart, isLoading: cartLoading } = useCartQuery();
     const { data: validation } = useCartValidationQuery(true);
@@ -46,6 +48,7 @@ export default function CheckoutPage() {
                 note: '',
             },
             couponCode: '',
+            couponCodes: [],
         },
     });
 
@@ -80,7 +83,7 @@ export default function CheckoutPage() {
         try {
             const checkoutKey = generateIdempotencyKey();
             const checkoutResult = await checkout.mutateAsync({
-                input: data,
+                input: { ...data, couponCodes },
                 idempotencyKey: checkoutKey,
             });
 
@@ -154,6 +157,8 @@ export default function CheckoutPage() {
                             <PaymentMethodPicker value={paymentMethod} onChange={setPaymentMethod} />
                         </CardContent>
                     </Card>
+
+                    <VoucherSelector selectedCodes={couponCodes} onChange={setCouponCodes} />
 
                     <OrderPreview cart={cart} />
 

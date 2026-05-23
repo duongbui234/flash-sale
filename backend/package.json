@@ -32,7 +32,9 @@
         "smoke:phase11:10": "tsx scripts/phase11-smoke/10-rate-limit.ts",
         "smoke:phase11:11": "tsx scripts/phase11-smoke/11-reindex-zero-downtime.ts",
         "smoke:phase11:12": "tsx scripts/phase11-smoke/12-dlq-replay.ts",
-        "smoke:phase11:all": "tsx scripts/phase11-smoke/run-all.ts"
+        "smoke:phase11:all": "tsx scripts/phase11-smoke/run-all.ts",
+        "smoke:phase12": "tsx scripts/phase12-smoke/run-all.ts",
+        "smoke:phase12:seed": "tsx scripts/phase12-smoke/01-seed-vouchers.ts"
     },
     "dependencies": {
         "@elastic/elasticsearch": "~8.13.1",

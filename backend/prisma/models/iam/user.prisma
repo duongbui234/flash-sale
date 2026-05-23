@@ -19,6 +19,7 @@ model User {
   refundRequests         RefundRequest[]
   sellerApplication      SellerApplication?
   flashSaleCampaignsMade FlashSaleCampaign[] @relation("FlashSaleCampaignCreator")
+  voucherWallets         VoucherWallet[]
 
   @@map("users")
   @@schema("iam")

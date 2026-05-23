@@ -47,6 +47,7 @@ import { JobsModule } from '@modules/jobs/jobs.module';
 import { PaymentModule } from '@modules/payment/payment.module';
 import { RefundModule } from '@modules/refund/refund.module';
 import { ReviewModule } from '@modules/review/review.module';
+import { VoucherModule } from '@modules/voucher/voucher.module';
 import { FlashSaleModule } from '@modules/flash-sale/flash-sale.module';
 import { NotificationModule } from '@modules/notification/notification.module';
 import { ProductViewModule } from './modules/product-view/product-view.module';
@@ -87,6 +88,7 @@ import { ProductImageModule } from './modules/product-image/product-image.module
         PaymentModule,
         RefundModule,
         ReviewModule,
+        VoucherModule,
         FlashSaleModule,
         NotificationModule,
         ProductViewModule,

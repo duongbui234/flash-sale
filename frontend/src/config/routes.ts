@@ -37,6 +37,8 @@ export const ROUTES = {
         FLASH_SALE: '/dashboard/flash-sale',
         FLASH_SALE_NEW: '/dashboard/flash-sale/new',
         FLASH_SALE_DETAIL: (id: string) => `/dashboard/flash-sale/${id}`,
+        VOUCHERS: '/dashboard/vouchers',
+        ADMIN_VOUCHERS: '/dashboard/admin/vouchers',
     },
     FLASH_SALE: {
         LIST: '/flash-sale',

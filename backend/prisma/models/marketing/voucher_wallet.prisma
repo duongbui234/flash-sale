@@ -1,0 +1,19 @@
+// file: backend/prisma/models/marketing/voucher_wallet.prisma
+
+model VoucherWallet {
+  id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  couponId     String    @map("coupon_id") @db.Uuid
+  claimedAt    DateTime  @default(now()) @map("claimed_at")
+  usedAt       DateTime? @map("used_at")
+  orderGroupId String?   @map("order_group_id") @db.Uuid
+  expiresAt    DateTime  @map("expires_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, couponId])
+  @@index([userId, usedAt, expiresAt])
+  @@map("voucher_wallets")
+  @@schema("marketing")
+}

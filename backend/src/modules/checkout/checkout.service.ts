@@ -22,6 +22,7 @@ import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { ORDER_ROUTING_KEYS } from '@modules/order/constants/order-events';
 import { OrderPlacedEvent } from '@modules/order/events/order-placed.event';
 import { RESERVATION_EXPIRY_QUEUE } from '@modules/jobs/jobs.constants';
+import { VoucherService } from '@modules/voucher/voucher.service';
 
 import { CheckoutDto } from './dto/checkout.dto';
 import { CHECKOUT_ERROR_CODE, SHIPPING_FEE_FLAT } from './checkout.constants';
@@ -40,6 +41,7 @@ export class CheckoutService {
         private readonly stockService: StockService,
         private readonly outboxWriter: OutboxWriterService,
         private readonly eventBus: EventBus,
+        private readonly voucher: VoucherService,
         @InjectQueue(RESERVATION_EXPIRY_QUEUE) private readonly expiryQueue: Queue,
     ) {}
 
@@ -93,6 +95,39 @@ export class CheckoutService {
         const shopGroups = groupItemsByShop(selectedItems);
         const groupId = randomUUID();
 
+        // ── Step 4.5: Voucher pre-validate (fast-fail BEFORE reserving stock) ──
+        // Atomic consume xảy ra inside tx (Step 5d') — re-validate ở đó để fresh-read.
+        // Pre-validate ngoài tx tránh tốn reserveStock/unreserve nếu voucher fail.
+        const codes = [...(dto.couponCodes ?? []), ...(dto.couponCode ? [dto.couponCode] : [])];
+        const orderInputs = shopGroups.map((g) => ({
+            shopId: g.shopId,
+            subTotal: g.items.reduce(
+                (acc, i) => acc.plus(new Prisma.Decimal(i.price).mul(i.quantity)),
+                new Prisma.Decimal(0),
+            ),
+            shippingFee: SHIPPING_FEE_FLAT,
+        }));
+
+        const preview =
+            codes.length > 0
+                ? await this.voucher.validateAndCompute({
+                      userId,
+                      orders: orderInputs,
+                      couponCodes: codes,
+                      autoClaim: true,
+                  })
+                : null;
+        if (preview && preview.blocking.length > 0) {
+            throw new UnprocessableEntityException({
+                code: CHECKOUT_ERROR_CODE.CART_VALIDATION_FAILED,
+                message: 'Voucher không áp dụng được',
+                voucherErrors: preview.blocking,
+            });
+        }
+        const perOrderDiscount = new Map(
+            (preview?.perOrder ?? []).map((p) => [p.shopId, { discount: p.discount, shippingFee: p.shippingFee }]),
+        );
+
         // ── Step 5: Transaction ──
         const orders = await this.prisma.$transaction(async (tx) => {
             const created: OrderWithItems[] = [];
@@ -133,8 +168,10 @@ export class CheckoutService {
                     (acc, i) => acc.plus(new Prisma.Decimal(i.price).mul(i.quantity)),
                     new Prisma.Decimal(0),
                 );
-                const shippingFee = SHIPPING_FEE_FLAT;
-                const discount = new Prisma.Decimal(0); // Skip coupon proportional this phase
+                // Phase 12 — per-order voucher: shippingFee có thể bị FREESHIP cấn, discount = platform pro-rata + shop voucher.
+                const perO = perOrderDiscount.get(group.shopId);
+                const shippingFee = perO?.shippingFee ?? SHIPPING_FEE_FLAT;
+                const discount = perO?.discount ?? new Prisma.Decimal(0);
                 const totalPrice = subTotal.plus(shippingFee).minus(discount);
 
                 // 5c: Create Order + nested OrderItems với id pre-generated.
@@ -190,6 +227,18 @@ export class CheckoutService {
                             price: new Prisma.Decimal(i.price).toFixed(4),
                         })),
                     },
+                });
+            }
+
+            // 5d': Atomic voucher consume — updates Coupon.usageCount (conditional UPDATE),
+            // marks VoucherWallet usedAt, INSERTs PaymentDiscount snapshots.
+            // Throws STACKING_VIOLATION / EXHAUSTED / ALREADY_USED → tx rollback nguyên đơn.
+            if (codes.length > 0) {
+                await this.voucher.consume(tx, {
+                    userId,
+                    groupId,
+                    orders: orderInputs,
+                    couponCodes: codes,
                 });
             }
 

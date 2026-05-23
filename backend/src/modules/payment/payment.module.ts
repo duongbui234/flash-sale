@@ -6,6 +6,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { OrderModule } from '@modules/order/order.module';
 import { OutboxModule } from '@modules/outbox/outbox.module';
 import { IdempotencyModule } from '@modules/idempotency/idempotency.module';
+import { VoucherModule } from '@modules/voucher/voucher.module';
 import { AuditModule } from 'src/core/audit/audit.module';
 
 import { PaymentService } from './payment.service';
@@ -50,7 +51,16 @@ const mockImports = isProd ? [] : [BullModule.registerQueue({ name: MOCK_CONFIRM
 const mockControllers = isProd ? [] : [MockWebhookController];
 
 @Module({
-    imports: [CqrsModule, HttpModule, OrderModule, OutboxModule, IdempotencyModule, AuditModule, ...mockImports],
+    imports: [
+        CqrsModule,
+        HttpModule,
+        OrderModule,
+        OutboxModule,
+        IdempotencyModule,
+        VoucherModule,
+        AuditModule,
+        ...mockImports,
+    ],
     controllers: [
         PaymentController,
         VNPayWebhookController,

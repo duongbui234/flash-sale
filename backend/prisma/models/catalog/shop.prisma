@@ -12,6 +12,7 @@ model Shop {
   owner    User      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   products Product[]
   orders   Order[]
+  coupons  Coupon[]
 
   @@map("shops")
   @@schema("catalog")

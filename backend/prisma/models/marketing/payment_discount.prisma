@@ -1,0 +1,17 @@
+// file: backend/prisma/models/marketing/payment_discount.prisma
+
+model PaymentDiscount {
+  id             String     @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  groupId        String     @map("group_id") @db.Uuid
+  couponId       String     @map("coupon_id") @db.Uuid
+  couponCode     String     @map("coupon_code")
+  couponKind     CouponKind @map("coupon_kind")
+  shopId         String?    @map("shop_id") @db.Uuid
+  discountAmount Decimal    @map("discount_amount") @db.Decimal(19, 4)
+  createdAt      DateTime   @default(now()) @map("created_at")
+
+  @@index([groupId])
+  @@index([couponId])
+  @@map("payment_discounts")
+  @@schema("marketing")
+}

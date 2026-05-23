@@ -1,6 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsNotEmpty, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
+import {
+    ArrayMaxSize,
+    IsArray,
+    IsNotEmpty,
+    IsOptional,
+    IsString,
+    Matches,
+    MaxLength,
+    ValidateNested,
+} from 'class-validator';
 
 /**
  * Địa chỉ giao hàng — được lưu snapshot vào Order.shippingAddress (JSONB).
@@ -64,10 +73,22 @@ export class CheckoutDto {
 
     @ApiPropertyOptional({
         example: 'WELCOME10',
-        description: 'Mã giảm giá (optional). Phase này chỉ nhận làm metadata, chưa apply discount.',
+        description: 'Mã giảm giá đơn (DEPRECATED — dùng couponCodes[]). Giữ 1 release cho backward compat.',
+        deprecated: true,
     })
     @IsOptional()
     @IsString()
     @MaxLength(50)
     couponCode?: string;
+
+    @ApiPropertyOptional({
+        type: [String],
+        example: ['WELCOME10', 'FREESHIP'],
+        description: 'Danh sách coupon codes — platform / shop / shipping. Tối đa 20 codes.',
+    })
+    @IsOptional()
+    @IsArray()
+    @ArrayMaxSize(20)
+    @IsString({ each: true })
+    couponCodes?: string[];
 }

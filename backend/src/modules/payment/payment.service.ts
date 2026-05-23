@@ -22,6 +22,7 @@ import { PaymentProviderRegistry } from './providers/payment-provider.registry';
 import { PaymentProviderInfoDto } from './dto/payment-provider-info.dto';
 import { OrderService } from '@modules/order/order.service';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
+import { VoucherService } from '@modules/voucher/voucher.service';
 
 import { ConcurrentModificationException } from './exceptions/concurrent-modification.exception';
 import { IdempotentReplayException } from './exceptions/idempotent-replay.exception';
@@ -85,6 +86,7 @@ export class PaymentService {
         private readonly outboxWriter: OutboxWriterService,
         private readonly config: PaymentConfig,
         private readonly eventBus: EventBus,
+        private readonly voucherService: VoucherService,
     ) {}
 
     // ═══════════════════════════════════════════════════════════════
@@ -177,7 +179,7 @@ export class PaymentService {
                 userId,
                 amount: totalAmount,
                 currencyCode,
-                provider: dto.provider as PaymentProviderEnum,
+                provider: dto.provider,
                 status: PaymentStatus.PENDING,
                 expiredAt: new Date(Date.now() + this.config.timeoutMs),
                 metadata: {
@@ -186,14 +188,14 @@ export class PaymentService {
                     clientIp,
                     userAgent,
                     idempotencyKey,
-                } as Prisma.InputJsonValue,
+                },
             },
         });
 
         // [G] Provider call OUTSIDE tx (slow)
         let providerResult;
         try {
-            providerResult = await this.registry.get(dto.provider as PaymentProviderEnum).createPayment({
+            providerResult = await this.registry.get(dto.provider).createPayment({
                 paymentId: payment.id,
                 amount: totalAmount,
                 currencyCode: currencyCode as 'VND' | 'USD',
@@ -238,11 +240,11 @@ export class PaymentService {
                         groupId: dto.groupId,
                         provider: dto.provider,
                         returnUrl: dto.returnUrl,
-                    } as Prisma.InputJsonValue,
+                    },
                     rawResponse: {
                         paymentUrl: providerResult.paymentUrl,
                         providerTxnId: providerResult.providerTxnId,
-                    } as Prisma.InputJsonValue,
+                    },
                 },
             });
         });
@@ -345,7 +347,7 @@ export class PaymentService {
                                 rawRequest: v.rawData as Prisma.InputJsonValue,
                                 rawResponse: {
                                     processedAt: new Date().toISOString(),
-                                } as Prisma.InputJsonValue,
+                                },
                             },
                         });
                     } catch (e) {
@@ -522,7 +524,7 @@ export class PaymentService {
                     reason: input.reason,
                     initiatedBy: input.adminUserId,
                     amount: payment.amount.toString(),
-                } as Prisma.InputJsonValue,
+                },
             },
         });
 
@@ -584,6 +586,15 @@ export class PaymentService {
                             refundAmount: payment.amount.toString(),
                         },
                         tx,
+                    });
+                }
+
+                // Phase 12 — release vouchers on full refund (skip on partial/targeted refund)
+                const isFullRefund = !input.targetOrderId;
+                if (isFullRefund && payment.userId) {
+                    await this.voucherService.release(tx, {
+                        groupId: payment.groupId,
+                        userId: payment.userId,
                     });
                 }
             }
@@ -719,7 +730,7 @@ export class PaymentService {
         return this.registry
             .available()
             .filter((name) => !(isProd && name === 'MOCK'))
-            .map((name) => ({ name: name as PaymentProviderInfoDto['name'], ...PROVIDER_META[name] }));
+            .map((name) => ({ name: name, ...PROVIDER_META[name] }));
     }
 
     // ─── Helpers ──────────────────────────────────────────────────

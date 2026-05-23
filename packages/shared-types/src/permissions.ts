@@ -150,6 +150,36 @@ export const PERMISSION_DEFS = {
             description: 'Seller reply on a review (one-shot)',
         },
     },
+    VOUCHER: {
+        READ: {
+            key: 'voucher:read',
+            description: 'Browse active vouchers (Hub + shop page)',
+        },
+        CLAIM: {
+            key: 'voucher:claim',
+            description: 'Save (claim) voucher into wallet',
+        },
+        CREATE_PLATFORM: {
+            key: 'voucher:create:platform',
+            description: 'Create platform/shipping vouchers (admin)',
+        },
+        CREATE_SHOP: {
+            key: 'voucher:create:shop',
+            description: 'Create shop voucher (seller own shop)',
+        },
+        MANAGE_SHOP: {
+            key: 'voucher:manage:shop',
+            description: 'Edit/disable own shop voucher (ownership-checked)',
+        },
+        MANAGE_PLATFORM: {
+            key: 'voucher:manage:platform',
+            description: 'Edit/disable platform vouchers',
+        },
+        AUDIT: {
+            key: 'voucher:audit',
+            description: 'Voucher usage audit (admin only)',
+        },
+    },
 } as const;
 
 // ── Frontend-friendly constants (just the key strings) ─────
@@ -198,6 +228,9 @@ export const ROLE_PERMISSIONS = {
         // SELLER cũng cần `review:read:own` để list reviews thuộc shop của mình,
         // nhưng key đó được inherit qua ROLE_HIERARCHY['SELLER','USER'] → ko cần lặp ở đây.
         PERMISSIONS.REVIEW.REPLY,
+        PERMISSIONS.VOUCHER.READ,
+        PERMISSIONS.VOUCHER.CREATE_SHOP,
+        PERMISSIONS.VOUCHER.MANAGE_SHOP,
     ] as const,
     USER: [
         PERMISSIONS.PRODUCT.READ,
@@ -223,6 +256,8 @@ export const ROLE_PERMISSIONS = {
         PERMISSIONS.REVIEW.DELETE_OWN,
         PERMISSIONS.REVIEW.VOTE,
         PERMISSIONS.REVIEW.REPORT,
+        PERMISSIONS.VOUCHER.READ,
+        PERMISSIONS.VOUCHER.CLAIM,
     ] as const,
 };
 
