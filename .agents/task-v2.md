@@ -1191,56 +1191,66 @@
 
 ---
 
-## Phase 13: Error Handling & Resilience [NOT STARTED]
+## Phase 13: Error Handling & Resilience [DONE]
 
 > DEP: Stage 1 complete
+> Spec 1 (13.1, 13.2, 13.3, 13.6): docs/superpowers/specs/2026-05-24-phase-13-spec1-app-layer-resilience-design.md
+> Spec 2 (13.4, 13.5): docs/superpowers/specs/2026-05-25-phase-13-spec2-infra-resilience-design.md
 
-### 13.1 Circuit Breaker
-- [ ] **[NestJS] CircuitBreakerService**: for external calls (payment gateway, shipping API)
-  - States: CLOSED -> OPEN -> HALF_OPEN
-  - Config: failureThreshold (5), resetTimeout (30s)
-  - Fallback: graceful degradation (cached data, queue for retry)
+### 13.1 Circuit Breaker [DONE]
+- [x] **[NestJS] CircuitBreakerService**: opossum-backed, per-name singleton map (`backend/src/resilience/circuit-breaker.service.ts`)
+  - States: CLOSED -> OPEN -> HALF_OPEN (opossum lifecycle)
+  - Config per-target: timeout/errorThresholdPercentage/volumeThreshold/rollingCountTimeout/resetTimeout
+  - Wired into: Momo + VNPay providers (Pattern C, no auto-retry), SearchCircuitBreaker (migrated to delegate)
 
-### 13.2 Retry + Jitter
-- [ ] **[NestJS] RetryService**: exponential backoff with jitter
-  - For: RabbitMQ publish, Elasticsearch sync, external API calls
-  - Config: maxRetries (3), baseDelay (1s), maxDelay (30s)
+### 13.2 Retry + Jitter [DONE]
+- [x] **[NestJS] RetryService**: exponential backoff + full jitter (AWS pattern) (`backend/src/resilience/retry.service.ts`)
+- [x] **[NestJS] ResilientCallService**: composes CB(Retry(action)) Pattern A
+  - Wired into: OutboxPublisher (rabbitmq-publish), SearchSyncService (es-bulk-index)
 
-### 13.3 Graceful Shutdown
-- [ ] **[NestJS] GracefulShutdownService**:
-  - onApplicationShutdown: drain HTTP connections, finish queue jobs
-  - Close Redis, Prisma, RabbitMQ connections
-  - PM2 signal handling (SIGTERM, SIGINT)
+### 13.3 Graceful Shutdown [DONE]
+- [x] **[NestJS] ShutdownService + DrainTracker + ReadinessState** (`backend/src/lifecycle/`)
+  - 3-phase orchestrator: stop-accept (2s) → drain (20s) → close (5s), 27s budget < K8s 30s SIGKILL
+  - DrainTracker scopes: http (middleware), mq-handler (BaseConsumer opt-in), outbox-publish, bullmq-job
+  - SIGTERM + SIGINT handled in main.ts; replaces app.enableShutdownHooks()
 
-### 13.4 PgBouncer Setup
-- [ ] **[Docker Compose] PgBouncer** container
+### 13.4 PgBouncer Setup [DONE]
+- [x] **[Docker Compose] PgBouncer** container (`edoburu/pgbouncer:1.22.1-p0`)
   - pool_mode = transaction
   - max_client_conn = 1000
   - default_pool_size = 20
-- [ ] **[Prisma] Update DATABASE_URL** to point to PgBouncer
+  - reserve_pool_size = 5
+  - ignore_startup_parameters = extra_float_digits,search_path
+  - LISTEN_PORT = 6432 (edoburu image defaults to 5432 internally — must override)
+- [x] **[Prisma] DATABASE_URL** points to PgBouncer (port 6432) with `?pgbouncer=true&connection_limit=10`
+- [x] **[Prisma 7] DIRECT_URL** added to `.env` + JOI required + `prisma.config.ts` consumes it for migrations
+- [x] **[Verified compat]** Codebase uses `pg_try_advisory_xact_lock` (tx-scoped) — verified through bouncer via smoke 13. No LISTEN/NOTIFY, no SET LOCAL in codebase.
 
-### 13.5 Health Checks
-- [ ] **[NestJS] HealthController**: GET /health
-  - Database connectivity
-  - Redis connectivity
-  - RabbitMQ connectivity
-  - Elasticsearch connectivity
-  - Disk space / memory usage
+### 13.5 Health Checks [DONE]
+- [x] **[NestJS] HealthController** split into `/health/live` + `/health/ready` + `/health` legacy alias
+  - `/health/live` — memory_heap (512MB threshold, triggers K8s pod restart if heap leak)
+  - `/health/ready` — DB + Redis + RabbitMQ + ES + ReadinessState short-circuit
+  - `/health` retained as alias for ready (backward compat)
+- [x] Database connectivity (Prisma $queryRaw)
+- [x] Redis connectivity (ioredis ping)
+- [x] RabbitMQ connectivity (new `RabbitMqHealthIndicator` using AmqpConnection.connected — no broker roundtrip)
+- [x] Elasticsearch connectivity (existing `ElasticsearchHealthIndicator` — Phase 11)
+- [x] Memory heap check on liveness (Terminus `MemoryHealthIndicator.checkHeap`)
+  - Skipped disk + RSS per Spec 2 brainstorm (low signal-to-noise without heavy disk I/O; RSS noisy due to V8+native mix)
+- [x] **ReadinessState wiring**: `/health/ready` returns 503 within ~50ms of ShutdownService.Phase1 `readiness.markNotReady()` — K8s removes pod from rotation before drain begins.
 
-### 13.6 **[NEW] Rate Limiting** [Phase 11 Gap 3 — DEFERRED to here]
-> WHY: Phase 11 search endpoints (`/search`, `/search/suggest`, `/search/popular`) hiện KHÔNG có rate limit → bot abuse có thể overload ES cluster. Phase 11 đã defer + để TODO comment trong `SearchController`.
+### 13.6 **[NEW] Rate Limiting** [DONE]
+> Implemented as custom Token Bucket (Lua-atomic Redis) instead of @nestjs/throttler — per-route auth tier + atomic distributed counter.
 
-- [ ] **[NestJS]** Install `@nestjs/throttler` + config named throttlers trong `app.module.ts`:
-  - `default`: 100 req/min/IP
-  - `search`: 60 req/min anon, 120 req/min auth
-  - `suggest`: 300 req/min (autocomplete fires often)
-  - `popular`: 30 req/min (heavy cache, low priority)
-- [ ] **[NestJS] @Throttle decorators** trên SearchController endpoints + remove TODO comments
-- [ ] **[NestJS] IP identification**: trust proxy `X-Forwarded-For` (nginx/CDN aware). Verify `app.set('trust proxy', true)` đã có (Phase 1 bootstrap)
-- [ ] **[NestJS] Custom tracker**: identify by `req.user?.id ?? req.ip` (auth users get higher limit)
-- [ ] **[NestJS] Throttle Redis store**: dùng `@nest-lab/throttler-storage-redis` để distributed (multi-instance) — không lose state khi container restart
-- [ ] **[Test]** Burst test: `for i in {1..70}; do curl /search?q=test$i; done` → expect ~60 OK + ~10 × 429
-- [ ] **[Other endpoints]** Apply rate limit cho login (5/min), checkout (10/min), payment webhook (no limit — provider-controlled)
+- [x] **[NestJS]** Custom `TokenBucketRedisStore` + `TokenBucketGuard` + `@TokenBucket()` decorator (`backend/src/throttler/`)
+  - Token Bucket algorithm (vs fixed window) — burst-friendly, Stripe/AWS pattern
+  - Atomic Lua script (`token-bucket.lua`) — distributed-safe, EVALSHA cache, NOSCRIPT fallback
+  - Per-route config: search (60/120), suggest (300), popular (30), login (5), checkout (10) — all overridable via ENV
+- [x] **[NestJS] @TokenBucket decorators** on SearchController (3 endpoints), AuthController.login, CheckoutController.create. Phase 11 TODO comments removed.
+- [x] **[NestJS] IP identification**: trust proxy already on (verified Phase 1 bootstrap line 46)
+- [x] **[NestJS] Custom tracker**: `req.user?.id ?? req.ip` (hybrid — auth users get higher tier on search)
+- [x] **[NestJS] Distributed store**: Lua atomic in Redis (vs @nest-lab/throttler-storage-redis)
+- [ ] **[Test]** Burst test deferred to user (needs Redis + running backend): `autocannon -c 70 -d 60 http://localhost:3000/api/v1/search?q=test`
 
 ---
 
