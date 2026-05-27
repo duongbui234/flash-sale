@@ -3,6 +3,7 @@ import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { randomUUID } from 'crypto';
 import { PaymentProvider as PaymentProviderEnum, Prisma } from 'src/generated/prisma/client';
+import { CircuitBreakerService } from '../../../../resilience/circuit-breaker.service';
 
 import {
     IPaymentProvider,
@@ -42,6 +43,7 @@ export class MoMoProvider implements IPaymentProvider {
         private readonly config: MoMoConfig,
         private readonly signer: MoMoSigner,
         private readonly httpService: HttpService,
+        private readonly cb: CircuitBreakerService,
     ) {}
 
     async createPayment(request: CreatePaymentRequest): Promise<CreatePaymentResult> {
@@ -82,13 +84,17 @@ export class MoMoProvider implements IPaymentProvider {
 
         let response: MoMoCreatePaymentResponse;
         try {
-            const httpResponse = await firstValueFrom(
-                this.httpService.post<MoMoCreatePaymentResponse>(this.config.endpoint, body, {
-                    timeout: CREATE_TIMEOUT_MS,
-                    headers: { 'Content-Type': 'application/json' },
-                }),
-            );
-            response = httpResponse.data;
+            // Phase 13 — CB protection (Pattern C, no auto-retry — payment is non-idempotent
+            // without an idempotency key; double-charge risk if response lost mid-flight).
+            response = await this.cb.fire('momo-charge', async () => {
+                const httpResponse = await firstValueFrom(
+                    this.httpService.post<MoMoCreatePaymentResponse>(this.config.endpoint, body, {
+                        timeout: CREATE_TIMEOUT_MS,
+                        headers: { 'Content-Type': 'application/json' },
+                    }),
+                );
+                return httpResponse.data;
+            });
         } catch (error) {
             const err = error as Error;
             this.logger.error(`MoMo createPayment HTTP failed: ${err.message}`, err.stack);
@@ -197,13 +203,15 @@ export class MoMoProvider implements IPaymentProvider {
         };
 
         try {
-            const httpResponse = await firstValueFrom(
-                this.httpService.post<MoMoRefundResponse>(this.config.refundEndpoint, body, {
-                    timeout: REFUND_TIMEOUT_MS,
-                    headers: { 'Content-Type': 'application/json' },
-                }),
-            );
-            const data = httpResponse.data;
+            const data = await this.cb.fire('momo-charge', async () => {
+                const httpResponse = await firstValueFrom(
+                    this.httpService.post<MoMoRefundResponse>(this.config.refundEndpoint, body, {
+                        timeout: REFUND_TIMEOUT_MS,
+                        headers: { 'Content-Type': 'application/json' },
+                    }),
+                );
+                return httpResponse.data;
+            });
             const success = data.resultCode === 0;
 
             return {
@@ -248,13 +256,15 @@ export class MoMoProvider implements IPaymentProvider {
         };
 
         try {
-            const httpResponse = await firstValueFrom(
-                this.httpService.post<MoMoQueryResponse>(this.config.queryEndpoint, body, {
-                    timeout: QUERY_TIMEOUT_MS,
-                    headers: { 'Content-Type': 'application/json' },
-                }),
-            );
-            const data = httpResponse.data;
+            const data = await this.cb.fire('momo-charge', async () => {
+                const httpResponse = await firstValueFrom(
+                    this.httpService.post<MoMoQueryResponse>(this.config.queryEndpoint, body, {
+                        timeout: QUERY_TIMEOUT_MS,
+                        headers: { 'Content-Type': 'application/json' },
+                    }),
+                );
+                return httpResponse.data;
+            });
             const info = MOMO_RESPONSE_CODE_MAP[data.resultCode];
             const status: PaymentStatusResult['status'] = info?.status ?? 'PENDING';
 

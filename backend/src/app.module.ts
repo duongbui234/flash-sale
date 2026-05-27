@@ -24,6 +24,7 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 
 // Config
 import { envValidationSchema } from './config/env.validation';
+import appConfig from '@config/app.config';
 
 // Modules — Business features
 import { AuthModule } from './modules/auth/auth.module';
@@ -35,7 +36,6 @@ import { ShopModule } from './modules/shop/shop.module';
 import { CategoryModule } from './modules/category/category.module';
 import { CartModule } from './modules/cart/cart.module';
 import { HealthModule } from './health/health.module';
-import appConfig from '@config/app.config';
 import { CheckoutModule } from '@modules/checkout/checkout.module';
 import { MessagingModule } from '@modules/messaging/messaging.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
@@ -53,6 +53,14 @@ import { NotificationModule } from '@modules/notification/notification.module';
 import { ProductViewModule } from './modules/product-view/product-view.module';
 import { SearchModule } from './modules/search/search.module';
 import { ProductImageModule } from './modules/product-image/product-image.module';
+
+// Resilience — Phase 13 Spec 1
+import { ResilienceModule } from './resilience/resilience.module';
+// Lifecycle — Phase 13 Spec 1
+import { LifecycleModule } from './lifecycle/lifecycle.module';
+import { DrainTrackerMiddleware } from './lifecycle/drain-tracker.middleware';
+// Throttler — Phase 13 Spec 1
+import { ThrottlerModule } from './throttler/throttler.module';
 
 @Module({
     imports: [
@@ -97,6 +105,9 @@ import { ProductImageModule } from './modules/product-image/product-image.module
         OutboxModule,
         MessagingModule,
         HealthModule,
+        ResilienceModule,
+        LifecycleModule,
+        ThrottlerModule,
     ],
     controllers: [],
     providers: [
@@ -111,6 +122,6 @@ import { ProductImageModule } from './modules/product-image/product-image.module
 })
 export class AppModule implements NestModule {
     configure(consumer: MiddlewareConsumer) {
-        consumer.apply(CorrelationIdMiddleware).forRoutes('*');
+        consumer.apply(CorrelationIdMiddleware, DrainTrackerMiddleware).forRoutes('*');
     }
 }

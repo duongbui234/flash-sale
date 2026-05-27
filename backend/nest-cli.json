@@ -15,6 +15,10 @@
                 "watchAssets": true
             },
             {
+                "include": "throttler/*.lua",
+                "watchAssets": true
+            },
+            {
                 "include": "**/*.hbs",
                 "outDir": "dist",
                 "watchAssets": true

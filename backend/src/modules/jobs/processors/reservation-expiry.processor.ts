@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { OrderService } from '@modules/order/order.service';
 import { OrderStatus } from 'src/generated/prisma/client';
+import { DrainTracker } from 'src/lifecycle/drain-tracker.service';
 import { RESERVATION_EXPIRY_QUEUE } from '../jobs.constants';
 
 // ============================================================================
@@ -25,11 +26,23 @@ interface ReservationExpiryJob {
 export class ReservationExpiryProcessor extends WorkerHost {
     private readonly logger = new Logger(ReservationExpiryProcessor.name);
 
-    constructor(private readonly orderService: OrderService) {
+    constructor(
+        private readonly orderService: OrderService,
+        private readonly drainTracker: DrainTracker,
+    ) {
         super();
     }
 
     async process(job: Job<ReservationExpiryJob>): Promise<{ skipped: boolean; reason?: string }> {
+        this.drainTracker.enter('bullmq-job');
+        try {
+            return await this.processInner(job);
+        } finally {
+            this.drainTracker.exit('bullmq-job');
+        }
+    }
+
+    private async processInner(job: Job<ReservationExpiryJob>): Promise<{ skipped: boolean; reason?: string }> {
         const { orderId } = job.data;
 
         // 1. Read current order status — idempotent precheck.

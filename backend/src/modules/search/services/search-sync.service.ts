@@ -1,9 +1,14 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Client } from '@elastic/elasticsearch';
 import { ProductViewRepository } from '@modules/product-view/product-view.repository';
+import { ResilientCallService } from '../../../resilience/resilient-call.service';
 import { ELASTICSEARCH_CLIENT } from '../infrastructure/elasticsearch-client.provider';
 import { SEARCH_INDEX_ALIAS } from '../constants/search-events';
 import { ProductViewForIndex, toSearchDocument } from '../domain/search-document';
+
+const ES_WRITE_OPTS = {
+    retry: { maxAttempts: 3, baseDelayMs: 300, maxDelayMs: 3000 },
+} as const;
 
 // ============================================================================
 // SearchSyncService — ES write logic (upsert + delete + bulk).
@@ -23,6 +28,7 @@ export class SearchSyncService {
     constructor(
         @Inject(ELASTICSEARCH_CLIENT) private readonly es: Client,
         private readonly viewRepo: ProductViewRepository,
+        private readonly resilient: ResilientCallService,
     ) {}
 
     /**
@@ -39,12 +45,17 @@ export class SearchSyncService {
 
         const doc = toSearchDocument(view);
 
-        await this.es.index({
-            index: SEARCH_INDEX_ALIAS,
-            id: productId,
-            document: doc,
-            refresh: false,
-        });
+        await this.resilient.execute(
+            'es-bulk-index',
+            () =>
+                this.es.index({
+                    index: SEARCH_INDEX_ALIAS,
+                    id: productId,
+                    document: doc,
+                    refresh: false,
+                }),
+            ES_WRITE_OPTS,
+        );
         this.logger.debug(`Upserted product ${productId} into ES`);
     }
 
@@ -53,7 +64,11 @@ export class SearchSyncService {
      */
     async deleteProduct(productId: string): Promise<void> {
         try {
-            await this.es.delete({ index: SEARCH_INDEX_ALIAS, id: productId });
+            await this.resilient.execute(
+                'es-bulk-index',
+                () => this.es.delete({ index: SEARCH_INDEX_ALIAS, id: productId }),
+                ES_WRITE_OPTS,
+            );
             this.logger.debug(`Deleted product ${productId} from ES`);
         } catch (err) {
             const statusCode =
@@ -78,7 +93,11 @@ export class SearchSyncService {
             operations.push(doc);
         }
 
-        const result = await this.es.bulk({ refresh: false, operations });
+        const result = await this.resilient.execute(
+            'es-bulk-index',
+            () => this.es.bulk({ refresh: false, operations }),
+            ES_WRITE_OPTS,
+        );
         let errors = 0;
         if (result.errors) {
             for (const item of result.items) {

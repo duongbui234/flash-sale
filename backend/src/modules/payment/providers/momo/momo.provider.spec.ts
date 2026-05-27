@@ -126,7 +126,18 @@ describe('MoMoProvider', () => {
         httpService = {
             post: jest.fn(),
         } as unknown as jest.Mocked<Pick<HttpService, 'post'>>;
-        provider = new MoMoProvider(FAKE_CONFIG, signer, httpService as unknown as HttpService);
+        // Phase 13 — fake CircuitBreakerService that just executes the action (no breaker behavior in unit test).
+        const fakeCb = {
+            fire: async <T>(_name: string, action: () => Promise<T>) => action(),
+            isOpen: () => false,
+            getState: () => 'CLOSED' as const,
+        };
+        provider = new MoMoProvider(
+            FAKE_CONFIG,
+            signer,
+            httpService as unknown as HttpService,
+            fakeCb as unknown as ConstructorParameters<typeof MoMoProvider>[3],
+        );
     });
 
     // ─── createPayment ────────────────────────────────────────────────
@@ -206,7 +217,7 @@ describe('MoMoProvider', () => {
         });
 
         it('HTTP timeout/error → throw BadGatewayException', async () => {
-            httpService.post.mockReturnValue(throwError(() => new Error('ECONNABORTED: timeout')) as never);
+            httpService.post.mockReturnValue(throwError(() => new Error('ECONNABORTED: timeout')));
 
             await expect(provider.createPayment(makeCreateRequest())).rejects.toThrow(BadGatewayException);
             await expect(provider.createPayment(makeCreateRequest())).rejects.toThrow(/ECONNABORTED/);
@@ -287,7 +298,7 @@ describe('MoMoProvider', () => {
         });
 
         it('HTTP error → return success=false với errorCode=HTTP_ERROR (KHÔNG throw)', async () => {
-            httpService.post.mockReturnValue(throwError(() => new Error('Network down')) as never);
+            httpService.post.mockReturnValue(throwError(() => new Error('Network down')));
 
             const result = await provider.refund(makeRefundRequest());
 

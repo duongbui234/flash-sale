@@ -8,6 +8,8 @@ export const envValidationSchema = Joi.object({
 
     // Database
     DATABASE_URL: Joi.string().required(),
+    // Phase 13 Spec 2 — DIRECT_URL bypasses PgBouncer for migrations (prisma.config.ts).
+    DIRECT_URL: Joi.string().required(),
 
     // Redis
     REDIS_HOST: Joi.string().default('localhost'),
@@ -72,4 +74,33 @@ export const envValidationSchema = Joi.object({
     SMTP_USER: Joi.string().optional().allow(''),
     SMTP_PASS: Joi.string().optional().allow(''),
     SENDGRID_API_KEY: Joi.string().optional().allow(''),
+
+    // Phase 13 Spec 1 — Resilience (circuit breaker timeouts & error thresholds)
+    RESILIENCE_MOMO_CHARGE_TIMEOUT_MS: Joi.number().min(100).default(5000),
+    RESILIENCE_MOMO_CHARGE_ERROR_THR_PCT: Joi.number().min(1).max(100).default(50),
+    RESILIENCE_VNPAY_CHARGE_TIMEOUT_MS: Joi.number().min(100).default(5000),
+    RESILIENCE_VNPAY_CHARGE_ERROR_THR_PCT: Joi.number().min(1).max(100).default(50),
+    RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS: Joi.number().min(100).default(2000),
+    RESILIENCE_RABBITMQ_PUBLISH_ERROR_THR_PCT: Joi.number().min(1).max(100).default(30),
+    RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS: Joi.number().min(100).default(3000),
+
+    // Phase 13 Spec 1 — Lifecycle (graceful shutdown phase budgets)
+    SHUTDOWN_PHASE1_MS: Joi.number().min(500).max(10_000).default(2000),
+    SHUTDOWN_PHASE2_MS: Joi.number().min(1000).max(60_000).default(20_000),
+    SHUTDOWN_PHASE3_MS: Joi.number().min(500).max(10_000).default(5000),
+
+    // Phase 13 Spec 1 — Throttler (token-bucket rate limit)
+    THROTTLER_FAIL_OPEN: Joi.boolean().default(true),
+    THROTTLER_SEARCH_ANON_CAP: Joi.number().min(1).default(60),
+    THROTTLER_SEARCH_ANON_RATE: Joi.number().min(0.01).default(1.0),
+    THROTTLER_SEARCH_AUTH_CAP: Joi.number().min(1).default(120),
+    THROTTLER_SEARCH_AUTH_RATE: Joi.number().min(0.01).default(2.0),
+    THROTTLER_SUGGEST_CAP: Joi.number().min(1).default(300),
+    THROTTLER_SUGGEST_RATE: Joi.number().min(0.01).default(5.0),
+    THROTTLER_POPULAR_CAP: Joi.number().min(1).default(30),
+    THROTTLER_POPULAR_RATE: Joi.number().min(0.01).default(0.5),
+    THROTTLER_LOGIN_CAP: Joi.number().min(1).default(5),
+    THROTTLER_LOGIN_RATE: Joi.number().min(0.001).default(0.083),
+    THROTTLER_CHECKOUT_CAP: Joi.number().min(1).default(10),
+    THROTTLER_CHECKOUT_RATE: Joi.number().min(0.001).default(0.166),
 });

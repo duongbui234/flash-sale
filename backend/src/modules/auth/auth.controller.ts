@@ -6,6 +6,7 @@ import { LoginDto } from './dto/login.dto';
 import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
 import { Public } from 'src/common/decorators/public.decorator';
 import { RateLimit } from 'src/common/decorators/rate-limit.decorator';
+import { TokenBucket } from 'src/throttler/token-bucket.decorator';
 import type { Request, Response } from 'express';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 
@@ -47,6 +48,7 @@ export class AuthController {
     @Post('login')
     @Public()
     @RateLimit({ max: 5, windowMs: 60_000 })
+    @TokenBucket({ name: 'login' })
     @ApiOperation({ summary: 'Đăng nhập tài khoản' })
     @ResponseMessage('Đăng nhập thành công')
     @ApiResponse({ status: 200, description: 'Đăng nhập thành công' })

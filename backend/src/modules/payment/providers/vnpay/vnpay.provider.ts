@@ -3,6 +3,7 @@ import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import * as crypto from 'crypto';
 import { PaymentProvider as PaymentProviderEnum, Prisma } from 'src/generated/prisma/client';
+import { CircuitBreakerService } from '../../../../resilience/circuit-breaker.service';
 
 import {
     IPaymentProvider,
@@ -26,6 +27,7 @@ export class VNPayProvider implements IPaymentProvider {
     constructor(
         private readonly config: VNPayConfig,
         private readonly httpService: HttpService,
+        private readonly cb: CircuitBreakerService,
     ) {}
 
     // Lazy-init signer — config có thể chưa set ở dev nếu chưa register sandbox
@@ -108,14 +110,16 @@ export class VNPayProvider implements IPaymentProvider {
         const signedPayload = this.getSigner().buildRefundPayload(params);
 
         try {
-            const response = await firstValueFrom(
-                this.httpService.post<Record<string, unknown>>(this.config.apiUrl, signedPayload, {
-                    timeout: this.config.apiTimeoutMs,
-                    headers: { 'Content-Type': 'application/json' },
-                }),
-            );
-
-            const result = response.data;
+            // Phase 13 — CB protection (Pattern C, no auto-retry — payment non-idempotent).
+            const result = await this.cb.fire('vnpay-charge', async () => {
+                const response = await firstValueFrom(
+                    this.httpService.post<Record<string, unknown>>(this.config.apiUrl, signedPayload, {
+                        timeout: this.config.apiTimeoutMs,
+                        headers: { 'Content-Type': 'application/json' },
+                    }),
+                );
+                return response.data;
+            });
             const rawCode = result['vnp_ResponseCode'];
             const rawTxnNo = result['vnp_TransactionNo'];
             const responseCode = typeof rawCode === 'string' || typeof rawCode === 'number' ? String(rawCode) : '';

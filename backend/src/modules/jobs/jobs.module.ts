@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ReservationExpiryProcessor } from './processors/reservation-expiry.processor';
+import { JobsManager } from './jobs.manager';
 import { OrderModule } from '@modules/order/order.module';
 import { RESERVATION_EXPIRY_QUEUE } from './jobs.constants';
 
@@ -44,7 +45,7 @@ import { RESERVATION_EXPIRY_QUEUE } from './jobs.constants';
             },
         }),
     ],
-    providers: [ReservationExpiryProcessor],
-    exports: [BullModule], // export để CheckoutService inject @InjectQueue
+    providers: [ReservationExpiryProcessor, JobsManager],
+    exports: [BullModule, JobsManager], // export để CheckoutService inject @InjectQueue + ShutdownService pause
 })
 export class JobsModule {}

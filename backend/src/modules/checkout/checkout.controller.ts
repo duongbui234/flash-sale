@@ -16,6 +16,7 @@ import { CheckoutService } from './checkout.service';
 import { CheckoutDto } from './dto/checkout.dto';
 import { CHECKOUT_ERROR_CODE, SHIPPING_FEE_FLAT } from './checkout.constants';
 import { groupItemsByShop } from './checkout.utils';
+import { TokenBucket } from 'src/throttler/token-bucket.decorator';
 
 interface AuthenticatedUser {
     id: string;
@@ -35,6 +36,7 @@ export class CheckoutController {
     @Post()
     @UseGuards(JwtAuthGuard, PoliciesGuard)
     @RequirePermissions('order:create')
+    @TokenBucket({ name: 'checkout' })
     @ApiOperation({
         summary: 'Tạo orders từ giỏ hàng (1 order/shop). Reserve inventory atomic + idempotent retry.',
     })

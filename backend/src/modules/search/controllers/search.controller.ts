@@ -2,6 +2,7 @@ import { Controller, Get, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
 import { Public } from '@common/decorators/public.decorator';
+import { TokenBucket } from '../../../throttler/token-bucket.decorator';
 import { SearchService } from '../services/search.service';
 import { SearchSuggestService } from '../services/search-suggest.service';
 import { SearchPopularService } from '../services/search-popular.service';
@@ -27,9 +28,11 @@ type SearchRequest = Request & {
  * Global API prefix `api/v1` được áp dụng từ main.ts.
  * `@Public()` để opt-out khỏi JwtAuthGuard (registered global ở app.module).
  *
- * TODO Phase 13 — Rate limiting: @nestjs/throttler chưa được cài. Khi cài
- * sẽ add named throttlers `search` (60 req/min), `suggest` (300 req/min),
- * `popular` (30 req/min) qua @Throttle decorator.
+ * Phase 13 — Rate limit via Token Bucket (Lua atomic, Redis-backed).
+ * Per-route tier config in `backend/src/throttler/throttler.config.ts`.
+ *   - search:  60/min anon, 120/min auth
+ *   - suggest: 300/min (autocomplete fires often)
+ *   - popular: 30/min (heavy cache, low priority)
  */
 @ApiTags('Search')
 @Controller('search')
@@ -42,6 +45,7 @@ export class SearchController {
     ) {}
 
     @Get()
+    @TokenBucket({ name: 'search' })
     @ApiOperation({ summary: 'Main product search (ranked + filtered + faceted)' })
     async doSearch(@Query() dto: SearchQueryDto, @Req() req: SearchRequest): Promise<SearchResultDto> {
         return this.search.search(dto, {
@@ -51,12 +55,14 @@ export class SearchController {
     }
 
     @Get('suggest')
+    @TokenBucket({ name: 'suggest' })
     @ApiOperation({ summary: 'Hybrid autocomplete: product hits + query suggestions' })
     async doSuggest(@Query() dto: SearchSuggestDto): Promise<SearchSuggestDtoResponse> {
         return this.suggest.suggest(dto.q);
     }
 
     @Get('popular')
+    @TokenBucket({ name: 'popular' })
     @ApiOperation({ summary: 'Top 20 popular search queries (7d window)' })
     async getPopular(): Promise<{ items: Array<{ query: string; searchCount: number }> }> {
         return { items: await this.popular.getPopular() };

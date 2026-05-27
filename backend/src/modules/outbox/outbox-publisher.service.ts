@@ -3,6 +3,8 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import { context, propagation, ROOT_CONTEXT } from '@opentelemetry/api';
 import { PrismaService } from 'src/core/database/prisma.service';
+import { ResilientCallService } from '../../resilience/resilient-call.service';
+import { DrainTracker } from '../../lifecycle/drain-tracker.service';
 import { FLASH_SALE_EVENTS_EXCHANGE } from '../flash-sale/constants/flash-sale-events';
 import { ORDERS_EVENTS_EXCHANGE } from '../order/constants/order-events';
 import { PRODUCT_EVENTS_EXCHANGE } from '../product/constants/product-events';
@@ -90,7 +92,21 @@ export class OutboxPublisherService {
     constructor(
         private readonly prisma: PrismaService,
         private readonly amqp: AmqpConnection,
+        private readonly resilient: ResilientCallService,
+        private readonly drainTracker: DrainTracker,
     ) {}
+
+    private shouldStop = false;
+
+    /**
+     * Phase 13 — signal Phase 1 shutdown to skip subsequent @Cron ticks.
+     * Cron handler exits early when shouldStop=true. In-flight publishes
+     * finish naturally (tracked via DrainTracker 'outbox-publish').
+     */
+    stopLoop(): void {
+        this.shouldStop = true;
+        this.logger.warn({ event: 'outbox_stop_loop' });
+    }
 
     /**
      * Cron mỗi 1 giây — poll outbox PENDING + publish AMQP.
@@ -98,6 +114,7 @@ export class OutboxPublisherService {
      */
     @Cron(CronExpression.EVERY_SECOND, { name: 'outbox-publish' })
     async publishPending(): Promise<void> {
+        if (this.shouldStop) return;
         try {
             const startTime = Date.now();
             const result = await this.prisma.$transaction(
@@ -193,43 +210,46 @@ export class OutboxPublisherService {
             return false;
         }
 
+        // Phase 13 — track in-flight publish for graceful drain (Phase 2 awaitDrain).
+        this.drainTracker.enter('outbox-publish');
         try {
-            // Extract context từ JSONB. Nếu null → ROOT_CONTEXT (không trace bridge).
-            const carrier: Record<string, string> = event.traceContext ?? {};
-            const extractedCtx = propagation.extract(ROOT_CONTEXT, carrier);
+            // Phase 13 — wrap broker call with ResilientCallService:
+            // CB(Retry(action)) Pattern A. CB key 'rabbitmq-publish' uses
+            // per-target config from resilience.config.ts (timeout 2s,
+            // errorThr 30%, volTh 10). Retry: 3 attempts with full jitter.
+            // On CB OPEN or retry exhaust → throw caught below → return false
+            // → cron marks for next-tick retry (existing semantics preserved).
+            return await this.resilient.execute(
+                'rabbitmq-publish',
+                async () => {
+                    const carrier: Record<string, string> = event.traceContext ?? {};
+                    const extractedCtx = propagation.extract(ROOT_CONTEXT, carrier);
+                    const exchange = resolveExchange(event.aggregateType);
 
-            // Resolve target exchange theo aggregateType. Mỗi domain (orders, reviews)
-            // có exchange riêng → cô lập binding + failure scope.
-            const exchange = resolveExchange(event.aggregateType);
-
-            // Run publish trong extracted context để amqplib instrument bridge trace.
-            return await context.with(extractedCtx, async () => {
-                return this.amqp.publish(
-                    exchange,
-                    event.eventType, // routing key
-                    event.payload,
-                    {
-                        // AMQP message_id = outbox row id (BigInt → string) cho consumer dedup.
-                        messageId: event.id.toString(),
-                        // Type field = event type cho debugging trên Management UI.
-                        type: event.eventType,
-                        // Persistent: message survive broker restart (ghép với durable exchange).
-                        persistent: true,
-                        // Timestamp seconds-since-epoch.
-                        timestamp: Math.floor(Date.now() / 1000),
-                        // Headers: thêm aggregate refs cho consumer routing.
-                        headers: {
-                            'x-aggregate-type': event.aggregateType,
-                            'x-aggregate-id': event.aggregateId,
-                            'x-event-id': event.id.toString(),
-                        },
-                    },
-                );
-            });
+                    return await context.with(extractedCtx, async () => {
+                        return this.amqp.publish(exchange, event.eventType, event.payload, {
+                            messageId: event.id.toString(),
+                            type: event.eventType,
+                            persistent: true,
+                            timestamp: Math.floor(Date.now() / 1000),
+                            headers: {
+                                'x-aggregate-type': event.aggregateType,
+                                'x-aggregate-id': event.aggregateId,
+                                'x-event-id': event.id.toString(),
+                            },
+                        });
+                    });
+                },
+                {
+                    retry: { maxAttempts: 3, baseDelayMs: 200, maxDelayMs: 2000 },
+                },
+            );
         } catch (err) {
             const errMsg = (err as Error).message;
             this.logger.warn(`AMQP publish failed for event ${event.id} (${event.eventType}): ${errMsg}`);
             return false;
+        } finally {
+            this.drainTracker.exit('outbox-publish');
         }
     }
 }

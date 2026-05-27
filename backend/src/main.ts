@@ -14,6 +14,12 @@ import helmet from 'helmet';
 import { winstonConfig } from './core/logger/winston.config';
 import { WinstonModule } from 'nest-winston';
 import { RedisIoAdapter } from './core/realtime/redis-io-adapter';
+import { ShutdownService } from './lifecycle/shutdown.service';
+import { DrainTracker } from './lifecycle/drain-tracker.service';
+import { ReadinessState } from './lifecycle/readiness-state.service';
+import { OutboxPublisherService } from './modules/outbox/outbox-publisher.service';
+import { JobsManager } from './modules/jobs/jobs.manager';
+import { PrismaService } from './core/database/prisma.service';
 
 async function bootstrap() {
     const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -75,7 +81,48 @@ async function bootstrap() {
     await redisIoAdapter.connectToRedis();
     app.useWebSocketAdapter(redisIoAdapter);
 
-    app.enableShutdownHooks();
+    // Phase 13 — Graceful shutdown wiring. Replaces app.enableShutdownHooks().
+    // Phase 1 (stop accepting, ~2s) → Phase 2 (drain in-flight, ~20s) → Phase 3 (close resources, ~5s).
+    const shutdown = app.get(ShutdownService);
+    const drain = app.get(DrainTracker);
+    const readiness = app.get(ReadinessState);
+    const outbox = app.get(OutboxPublisherService);
+    const jobs = app.get(JobsManager);
+    const prisma = app.get(PrismaService);
+
+    shutdown.registerPhase1('readiness-flip', () => readiness.markNotReady());
+    shutdown.registerPhase1(
+        'http-stop-accepting',
+        () =>
+            new Promise<void>((resolve) => {
+                app.getHttpServer().close(() => resolve());
+            }),
+    );
+    shutdown.registerPhase1('outbox-stop-loop', () => outbox.stopLoop());
+    shutdown.registerPhase1('bullmq-pause', () => jobs.pauseAll());
+
+    shutdown.registerPhase2('drain-http', async () => {
+        await drain.awaitDrain('http', 20_000);
+    });
+    shutdown.registerPhase2('drain-mq', async () => {
+        await drain.awaitDrain('mq-handler', 20_000);
+    });
+    shutdown.registerPhase2('drain-outbox', async () => {
+        await drain.awaitDrain('outbox-publish', 20_000);
+    });
+    shutdown.registerPhase2('drain-bullmq', async () => {
+        await drain.awaitDrain('bullmq-job', 20_000);
+    });
+
+    shutdown.registerPhase3('prisma-close', () => prisma.$disconnect());
+
+    process.on('SIGTERM', () => {
+        void shutdown.run('SIGTERM');
+    });
+    process.on('SIGINT', () => {
+        void shutdown.run('SIGINT');
+    });
+
     await app.listen(configService.getOrThrow<number>('PORT'));
     logger.log(`Application is running on: ${await app.getUrl()}`);
 }
