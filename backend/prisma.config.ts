@@ -9,7 +9,10 @@ export default defineConfig({
     path: "prisma/migrations",
     seed: "node --import tsx prisma/seed.ts"
   },
+  // Phase 13 Spec 2 — Migrate uses DIRECT_URL (port 5432, session mode) to bypass PgBouncer.
+  // Runtime PrismaClient still reads DATABASE_URL from env (points at PgBouncer 6432).
+  // Falls back to DATABASE_URL if DIRECT_URL not set (backward-compat for dev before .env update).
   datasource: {
-    url: process.env["DATABASE_URL"],
+    url: process.env["DIRECT_URL"] ?? process.env["DATABASE_URL"],
   },
 });
