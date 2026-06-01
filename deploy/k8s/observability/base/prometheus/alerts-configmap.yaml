@@ -1,0 +1,123 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-alerts
+  namespace: observability
+data:
+  flash-sale.rules.yml: |
+    groups:
+      - name: flash-sale-critical
+        interval: 30s
+        rules:
+          - alert: FlashSaleKillSwitchToggled
+            expr: increase(feature_flag_kill_switch_toggles_total[5m]) > 0
+            for: 0m
+            labels:
+              severity: critical
+              team: oncall
+            annotations:
+              summary: 'Kill switch {{ $labels.flag }} toggled to {{ $labels.new_state }}'
+              runbook: 'docs/runbooks/flash-sale-kill-switch.md'
+
+          - alert: FlashSaleOversell
+            expr: flash_sale_stock_remaining < 0
+            for: 1m
+            labels:
+              severity: critical
+              team: oncall
+            annotations:
+              summary: 'Oversell detected: campaign {{ $labels.campaign_id }} sku {{ $labels.sku_id }} stock={{ $value }}'
+              runbook: 'docs/runbooks/flash-sale-oversell.md'
+
+          - alert: FlashSaleQueueDepthHigh
+            expr: flash_sale_queue_depth > 1000
+            for: 10m
+            labels:
+              severity: warning
+              team: backend
+            annotations:
+              summary: 'Queue depth {{ $value }} for campaign {{ $labels.campaign_id }} 10min+'
+              runbook: 'docs/runbooks/flash-sale-queue-depth.md'
+  http.rules.yml: |
+    groups:
+      - name: api-golden-signals
+        interval: 30s
+        rules:
+          - alert: HighErrorRate
+            expr: |
+              sum(rate(http_requests_total{status_code=~"5.."}[5m]))
+              / sum(rate(http_requests_total[5m])) > 0.05
+            for: 5m
+            labels:
+              severity: critical
+              team: oncall
+            annotations:
+              summary: 'Error rate >5% for 5min — current {{ $value | humanizePercentage }}'
+              runbook: 'docs/runbooks/high-error-rate.md'
+
+          - alert: HighP99Latency
+            expr: |
+              histogram_quantile(0.99,
+                sum(rate(http_request_duration_seconds_bucket[5m])) by (route, le)
+              ) > 2
+            for: 5m
+            labels:
+              severity: warning
+              team: backend
+            annotations:
+              summary: 'P99 latency >2s on {{ $labels.route }}'
+              runbook: 'docs/runbooks/high-p99-latency.md'
+
+          - alert: FeatureFlagEvalErrors
+            expr: rate(feature_flag_eval_errors_total[5m]) > 0
+            for: 5m
+            labels:
+              severity: warning
+              team: backend
+            annotations:
+              summary: 'Feature flag eval errors — source={{ $labels.source }} ({{ $value }}/s)'
+              runbook: 'docs/runbooks/feature-flag-eval-errors.md'
+
+          - alert: CircuitBreakerOpen
+            expr: cb_state == 2
+            for: 1m
+            labels:
+              severity: critical
+              team: oncall
+            annotations:
+              summary: 'Circuit breaker {{ $labels.name }} OPEN'
+              runbook: 'docs/runbooks/circuit-breaker-open.md'
+  infra.rules.yml: |
+    groups:
+      - name: infra
+        interval: 60s
+        rules:
+          - alert: HighCpuUsage
+            expr: 1 - rate(node_cpu_seconds_total{mode="idle"}[5m]) > 0.85
+            for: 10m
+            labels:
+              severity: warning
+              team: infra
+            annotations:
+              summary: 'CPU usage >85% for 10min on {{ $labels.instance }}'
+
+          - alert: HighMemoryUsage
+            expr: 1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.9
+            for: 5m
+            labels:
+              severity: warning
+              team: infra
+            annotations:
+              summary: 'Memory usage >90% for 5min on {{ $labels.instance }}'
+
+          - alert: ShutdownPhaseExceeded
+            expr: |
+              histogram_quantile(0.95,
+                sum(rate(shutdown_phase_duration_seconds_bucket[5m])) by (phase, le)
+              ) > 25
+            for: 5m
+            labels:
+              severity: warning
+              team: backend
+            annotations:
+              summary: 'Shutdown phase {{ $labels.phase }} p95 >25s — check graceful drain'

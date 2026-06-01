@@ -1,0 +1,33 @@
+groups:
+  - name: flash-sale-critical
+    interval: 30s
+    rules:
+      - alert: FlashSaleKillSwitchToggled
+        expr: increase(feature_flag_kill_switch_toggles_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: oncall
+        annotations:
+          summary: 'Kill switch {{ $labels.flag }} toggled to {{ $labels.new_state }}'
+          runbook: 'docs/runbooks/flash-sale-kill-switch.md'
+
+      - alert: FlashSaleOversell
+        expr: flash_sale_stock_remaining < 0
+        for: 1m
+        labels:
+          severity: critical
+          team: oncall
+        annotations:
+          summary: 'Oversell detected: campaign {{ $labels.campaign_id }} sku {{ $labels.sku_id }} stock={{ $value }}'
+          runbook: 'docs/runbooks/flash-sale-oversell.md'
+
+      - alert: FlashSaleQueueDepthHigh
+        expr: flash_sale_queue_depth > 1000
+        for: 10m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: 'Queue depth {{ $value }} for campaign {{ $labels.campaign_id }} 10min+'
+          runbook: 'docs/runbooks/flash-sale-queue-depth.md'

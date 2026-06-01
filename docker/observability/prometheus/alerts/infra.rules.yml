@@ -1,0 +1,33 @@
+groups:
+  - name: infra
+    interval: 60s
+    rules:
+      - alert: HighCpuUsage
+        expr: 1 - rate(node_cpu_seconds_total{mode="idle"}[5m]) > 0.85
+        for: 10m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: 'CPU usage >85% for 10min on {{ $labels.instance }}'
+
+      - alert: HighMemoryUsage
+        expr: 1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: 'Memory usage >90% for 5min on {{ $labels.instance }}'
+
+      - alert: ShutdownPhaseExceeded
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(shutdown_phase_duration_seconds_bucket[5m])) by (phase, le)
+          ) > 25
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: 'Shutdown phase {{ $labels.phase }} p95 >25s — check graceful drain'

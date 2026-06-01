@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logstash
+  namespace: observability
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: logstash
+  template:
+    metadata:
+      labels:
+        app: logstash
+    spec:
+      containers:
+        - name: logstash
+          image: docker.elastic.co/logstash/logstash:8.13.0
+          ports:
+            - containerPort: 5044
+              name: beats
+            - containerPort: 5000
+              name: tcp
+            - containerPort: 9600
+              name: mgmt
+          env:
+            - name: LS_JAVA_OPTS
+              value: '-Xms512m -Xmx512m'
+          resources:
+            requests: {cpu: 300m, memory: 700Mi}
+            limits: {cpu: 1000m, memory: 1.2Gi}
+          volumeMounts:
+            - name: pipeline
+              mountPath: /usr/share/logstash/pipeline
+          readinessProbe:
+            httpGet: {path: /, port: 9600}
+            initialDelaySeconds: 60
+            periodSeconds: 10
+      volumes:
+        - name: pipeline
+          configMap:
+            name: logstash-pipeline

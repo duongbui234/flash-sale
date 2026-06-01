@@ -2,3 +2,24 @@ export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
 
 npx lint-staged
+
+# Phase 14 — Expand-Contract migration safety guard
+if [ -x backend/scripts/migration/check-safe-migration.sh ]; then
+  bash backend/scripts/migration/check-safe-migration.sh || {
+    echo ""
+    echo "Migration safety check failed."
+    echo "Read docs/architecture/expand-contract-migration.md for safe alternatives."
+    echo "Override: 'git commit --no-verify' (NOT recommended)."
+    exit 1
+  }
+fi
+
+# Phase 16 — Raw SQL audit
+if [ -x backend/scripts/security/audit-raw-sql.sh ]; then
+  bash backend/scripts/security/audit-raw-sql.sh || {
+    echo ""
+    echo "SQL audit failed. Use \$queryRaw\`...\${var}...\` tagged template; avoid \$queryRawUnsafe."
+    echo "Override: 'git commit --no-verify' (NOT recommended)."
+    exit 1
+  }
+fi

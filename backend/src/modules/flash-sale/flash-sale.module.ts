@@ -14,6 +14,8 @@ import { FlashSaleProcessor } from './workers/flash-sale.processor';
 import { FlashSaleGateway } from './realtime/flash-sale.gateway';
 import { FlashSaleLuaLoader } from './helpers/flash-sale-lua-loader';
 import { FLASH_SALE_QUEUE } from './flash-sale.constants';
+import { FlashSaleMetrics } from './flash-sale.metrics';
+import { FlashSaleMetricsScheduler } from './flash-sale-metrics.scheduler';
 
 // ============================================================================
 // FlashSaleModule — tổ hợp Phase 9.
@@ -53,6 +55,8 @@ import { FLASH_SALE_QUEUE } from './flash-sale.constants';
         FlashSaleProcessor,
         FlashSaleGateway,
         FlashSaleLuaLoader,
+        FlashSaleMetrics,
+        FlashSaleMetricsScheduler,
     ],
     exports: [FlashSaleCampaignService, FlashSaleQueueService],
 })

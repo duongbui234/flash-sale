@@ -1,0 +1,111 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  namespace: observability
+data:
+  flash-sale-overview.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "liveNow": false,
+      "panels": [],
+      "refresh": "30s",
+      "schemaVersion": 38,
+      "tags": ["flash-sale", "phase-15"],
+      "templating": { "list": [] },
+      "time": { "from": "now-1h", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "Flash Sale Overview",
+      "uid": "flash-sale-overview",
+      "version": 0
+    }
+  api-golden-signals.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "liveNow": false,
+      "panels": [],
+      "refresh": "30s",
+      "schemaVersion": 38,
+      "tags": ["flash-sale", "phase-15"],
+      "templating": { "list": [] },
+      "time": { "from": "now-1h", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "API Golden Signals (RED)",
+      "uid": "api-golden-signals",
+      "version": 0
+    }
+  feature-flags.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "liveNow": false,
+      "panels": [],
+      "refresh": "30s",
+      "schemaVersion": 38,
+      "tags": ["flash-sale", "phase-15"],
+      "templating": { "list": [] },
+      "time": { "from": "now-1h", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "Feature Flags",
+      "uid": "feature-flags",
+      "version": 0
+    }
+  resilience.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "liveNow": false,
+      "panels": [],
+      "refresh": "30s",
+      "schemaVersion": 38,
+      "tags": ["flash-sale", "phase-15"],
+      "templating": { "list": [] },
+      "time": { "from": "now-1h", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "Resilience (CB / Retry / Throttler)",
+      "uid": "resilience",
+      "version": 0
+    }
+  infra-host.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "liveNow": false,
+      "panels": [],
+      "refresh": "30s",
+      "schemaVersion": 38,
+      "tags": ["flash-sale", "phase-15"],
+      "templating": { "list": [] },
+      "time": { "from": "now-1h", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "Infra Host (Node Exporter)",
+      "uid": "infra-host",
+      "version": 0
+    }

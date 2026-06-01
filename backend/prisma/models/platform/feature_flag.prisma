@@ -1,0 +1,20 @@
+model FeatureFlag {
+  id                String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  name              String   @unique @db.VarChar(64)
+  description       String?  @db.Text
+  enabled           Boolean  @default(false)
+  rolloutPercentage Int      @default(0) @map("rollout_percentage")
+  allowedUserIds    String[] @default([]) @map("allowed_user_ids")
+  allowedRoles      String[] @default([]) @map("allowed_roles")
+  clientVisible     Boolean  @default(false) @map("client_visible")
+  killSwitch        Boolean  @default(false) @map("kill_switch")
+  version           Int      @default(1)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+  createdById       String   @map("created_by_id") @db.Uuid
+  updatedById       String   @map("updated_by_id") @db.Uuid
+
+  @@index([enabled])
+  @@map("feature_flags")
+  @@schema("platform")
+}

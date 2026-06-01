@@ -1,0 +1,13 @@
+apiVersion: 1
+policies:
+  - orgId: 1
+    receiver: 'default-email'
+    group_by: ['alertname', 'severity']
+    routes:
+      - receiver: 'slack-oncall'
+        object_matchers:
+          - ['severity', '=', 'critical']
+        continue: true
+      - receiver: 'default-email'
+        object_matchers:
+          - ['severity', '=', 'warning']

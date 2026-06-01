@@ -1,0 +1,11 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: flash-sale-api
+  namespace: flash-sale
+spec:
+  # Cluster operations (node drain, upgrade) cannot kill all 3 pods at once.
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: flash-sale-api

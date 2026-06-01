@@ -1,0 +1,38 @@
+# Phase 16 — SAST workflow skeleton.
+# DEFERRED: enable in Phase 17 when CI/CD pipeline goes live.
+# To activate: rename .yml.disabled → .yml
+
+name: SAST
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v3
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: 'pnpm' }
+      - run: pnpm install --frozen-lockfile
+      - name: pnpm audit
+        run: cd backend && pnpm audit --audit-level=high --prod
+      - name: SAST script
+        run: bash backend/scripts/security/sast-check.sh
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: TruffleHog secret scan
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: ${{ github.event.repository.default_branch }}
+          head: HEAD
+          extra_args: --only-verified

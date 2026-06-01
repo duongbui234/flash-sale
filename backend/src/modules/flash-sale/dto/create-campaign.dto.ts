@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { IsDate, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { SanitizePlain } from 'src/common/sanitize/sanitize.decorators';
 
 // ============================================================================
 // CreateCampaignDto — tạo Flash Sale campaign mới (status DRAFT).
@@ -13,12 +14,14 @@ import { IsDate, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinL
 
 export class CreateCampaignDto {
     @ApiProperty({ example: 'Flash Sale 12.12', description: 'Tên hiển thị campaign' })
+    @SanitizePlain()
     @IsString()
     @MinLength(3)
     @MaxLength(255)
     name!: string;
 
     @ApiProperty({ example: 'flash-sale-12-12', description: 'URL slug, kebab-case unique' })
+    @SanitizePlain()
     @IsString()
     @MinLength(3)
     @MaxLength(255)
@@ -61,6 +64,7 @@ export class CreateCampaignDto {
 
 export class UpdateCampaignDto {
     @ApiPropertyOptional()
+    @SanitizePlain()
     @IsOptional()
     @IsString()
     @MinLength(3)

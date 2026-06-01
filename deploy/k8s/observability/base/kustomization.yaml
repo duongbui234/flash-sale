@@ -1,0 +1,37 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - namespace.yaml
+  - elasticsearch/configmap.yaml
+  - elasticsearch/service.yaml
+  - elasticsearch/statefulset.yaml
+  - logstash/configmap-pipeline.yaml
+  - logstash/deployment.yaml
+  - logstash/service.yaml
+  - apm-server/configmap.yaml
+  - apm-server/deployment.yaml
+  - apm-server/service.yaml
+  - kibana/deployment.yaml
+  - kibana/service.yaml
+  - kibana/ingress.yaml
+  - prometheus/rbac.yaml
+  - prometheus/configmap.yaml
+  - prometheus/alerts-configmap.yaml
+  - prometheus/service.yaml
+  - prometheus/statefulset.yaml
+  - grafana/configmap-datasources.yaml
+  - grafana/configmap-dashboards.yaml
+  - grafana/pvc.yaml
+  - grafana/deployment.yaml
+  - grafana/service.yaml
+  - grafana/ingress.yaml
+  - alertmanager/configmap.yaml
+  - alertmanager/pvc.yaml
+  - alertmanager/deployment.yaml
+  - alertmanager/service.yaml
+  - node-exporter/daemonset.yaml
+labels:
+  - pairs:
+      tier: observability
+    includeSelectors: false

@@ -41,6 +41,7 @@ export class SearchLogPartitionService {
         const fromStr = target.toISOString().slice(0, 10);
         const toStr = end.toISOString().slice(0, 10);
 
+        // @safe-sql: DDL CREATE TABLE PARTITION — identifiers (partitionName/fromStr/toStr) derived from server-side date math, not user input
         await this.prisma.$executeRawUnsafe(
             `CREATE TABLE IF NOT EXISTS "search"."${partitionName}" ` +
                 `PARTITION OF "search"."search_log" ` +
@@ -74,6 +75,7 @@ export class SearchLogPartitionService {
             // retention window.
             const endOfPartition = new Date(Date.UTC(Number(year), Number(month), 1));
             if (endOfPartition < cutoff) {
+                // @safe-sql: DDL DROP TABLE — partition_name từ pg_partitions query result (server-side metadata, không phải user input)
                 await this.prisma.$executeRawUnsafe(`DROP TABLE IF EXISTS "search"."${p.partition_name}"`);
                 this.logger.log(`Dropped old partition ${p.partition_name}`);
                 dropped.push(p.partition_name);

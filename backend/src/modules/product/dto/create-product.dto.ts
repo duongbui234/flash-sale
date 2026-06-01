@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
+import { SanitizePlain, SanitizeRich } from 'src/common/sanitize/sanitize.decorators';
 import {
     IsArray,
     IsInt,
@@ -71,11 +72,13 @@ export class CreateProductDto {
     @IsOptional()
     shopId?: string;
     @ApiProperty({ example: 'iPhone 15 Pro Max' })
+    @SanitizePlain()
     @IsString()
     @IsNotEmpty({ message: 'Tên sản phẩm không được để trống' })
     name!: string;
 
     @ApiProperty({ example: 'Mô tả sản phẩm' })
+    @SanitizeRich()
     @IsString()
     @IsOptional()
     description?: string;

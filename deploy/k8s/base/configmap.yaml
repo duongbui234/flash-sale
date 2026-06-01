@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flash-sale-api-config
+  namespace: flash-sale
+data:
+  NODE_ENV: "production"
+  PORT: "3000"
+  LOG_LEVEL: "info"
+  # Phase 14 — Feature Flags
+  FEATURE_FLAGS_L2_TTL_SECONDS: "60"
+  FEATURE_FLAGS_PUBSUB_CHANNEL: "feature-flags:invalidate"
+  # Phase 13 — Graceful shutdown budgets (2s + 20s + 5s = 27s, matches terminationGracePeriodSeconds=45 = 15s preStop + 27s + 3s buffer)
+  SHUTDOWN_PHASE1_MS: "2000"
+  SHUTDOWN_PHASE2_MS: "20000"
+  SHUTDOWN_PHASE3_MS: "5000"

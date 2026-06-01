@@ -5,6 +5,7 @@ import { PaymentProvider } from 'src/generated/prisma/client';
 import { Public } from 'src/common/decorators/public.decorator';
 import { RateLimit } from 'src/common/decorators/rate-limit.decorator';
 import { SkipResponseTransform } from 'src/common/decorators/skip-response-transform.decorator';
+import { CsrfExempt } from 'src/common/csrf/csrf-exempt.decorator';
 
 import { PaymentService } from '../payment.service';
 import type { MoMoIpnPayload } from '../providers/momo/momo.types';
@@ -19,6 +20,7 @@ export class MoMoWebhookController {
     constructor(private readonly paymentService: PaymentService) {}
 
     @Public()
+    @CsrfExempt()
     @SkipResponseTransform()
     @Post('ipn')
     @HttpCode(HttpStatus.NO_CONTENT) // 204 — MoMo ACK signal

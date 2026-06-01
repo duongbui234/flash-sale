@@ -11,10 +11,11 @@ import {
     MinLength,
 } from 'class-validator';
 import { DiscountType } from 'src/generated/prisma/client';
+import { SanitizePlain } from 'src/common/sanitize/sanitize.decorators';
 
 export class CreateSellerVoucherDto {
-    @IsString() @MaxLength(120) @IsOptional() campaignName?: string;
-    @IsString() @MinLength(3) @MaxLength(64) code!: string;
+    @SanitizePlain() @IsString() @MaxLength(120) @IsOptional() campaignName?: string;
+    @SanitizePlain() @IsString() @MinLength(3) @MaxLength(64) code!: string;
     @IsEnum(DiscountType) type!: DiscountType;
     @IsNumberString() discountValue!: string;
     @IsNumberString() @IsOptional() minOrderValue?: string;

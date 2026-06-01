@@ -1,8 +1,9 @@
-import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'crypto';
 import { OrderStatus, Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from '@core/cache/redis.service';
+import { FeatureFlagsService } from 'src/core/feature-flags/feature-flags.service';
 import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { INVENTORY_ROUTING_KEYS } from '@modules/stock/constants/inventory-events';
@@ -55,6 +56,7 @@ export class FlashSaleOrderService {
         private readonly luaLoader: FlashSaleLuaLoader,
         private readonly outboxWriter: OutboxWriterService,
         private readonly gateway: FlashSaleGateway,
+        private readonly featureFlags: FeatureFlagsService,
     ) {}
 
     /**
@@ -88,6 +90,13 @@ export class FlashSaleOrderService {
      */
     async placeOrder(userId: string, campaignId: string, dto: PlaceFlashSaleOrderDto) {
         const { skuId, quantity } = dto;
+
+        // ── STEP 0 (Phase 14): Kill switch — armed by default; admin can disarm via API ──
+        const armed = await this.featureFlags.isEnabled('flash_sale_kill_switch', { userId });
+        if (!armed) {
+            throw new ServiceUnavailableException('Flash sale tạm thời không khả dụng — vui lòng thử lại sau ít phút.');
+        }
+
         const redis = this.redisService.getClient();
 
         // ── STEP 1: Đọc + verify metadata từ Redis ─────────────────────

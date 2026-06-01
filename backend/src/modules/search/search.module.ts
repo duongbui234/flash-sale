@@ -5,7 +5,6 @@ import { ElasticsearchHealthIndicator } from './infrastructure/elasticsearch.hea
 import { ProductIndexBootstrap } from './infrastructure/product-index.bootstrap';
 import { ProductIndexMigrator } from './infrastructure/product-index.migrator';
 import { SearchCircuitBreaker } from './infrastructure/search-circuit-breaker';
-import { MetricsController } from './controllers/metrics.controller';
 import { SearchAdminController } from './controllers/search-admin.controller';
 import { SearchController } from './controllers/search.controller';
 import { SearchMetrics } from './metrics/search-metrics';
@@ -31,7 +30,7 @@ import { SearchSyncConsumer } from './consumers/search-sync.consumer';
 //   - Slice 7: Analytics (SearchLogService fire-and-forget + SearchLogPartitionService monthly cron).
 @Module({
     imports: [ProductViewModule],
-    controllers: [SearchAdminController, SearchController, MetricsController],
+    controllers: [SearchAdminController, SearchController],
     providers: [
         elasticsearchClientProvider,
         ElasticsearchHealthIndicator,

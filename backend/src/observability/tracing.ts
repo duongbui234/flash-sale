@@ -16,6 +16,7 @@ import { ConsoleSpanExporter, BatchSpanProcessor } from '@opentelemetry/sdk-trac
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
 import { propagation } from '@opentelemetry/api';
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { Logger } from '@nestjs/common';
 
 const logger = new Logger('OpenTelemetry');
@@ -66,6 +67,18 @@ if (enableConsoleExport) {
         scheduledDelayMillis: 1000,
     });
     logger.log('OpenTelemetry: ConsoleSpanExporter enabled (OTEL_DEV_TRACES=1)');
+}
+
+// Phase 15 — Ship traces to Elastic APM Server via OTLP/HTTP.
+// Set OTEL_EXPORTER_OTLP_ENDPOINT to enable (e.g., http://localhost:8200 dev,
+// http://apm-server:8200 k8s). Empty → no trace export (instrumentation still
+// runs, propagators still work for log↔trace correlation).
+const otlpEndpoint = process.env['OTEL_EXPORTER_OTLP_ENDPOINT'];
+if (otlpEndpoint) {
+    sdkConfig.traceExporter = new OTLPTraceExporter({
+        url: `${otlpEndpoint}/v1/traces`,
+    });
+    logger.log(`OpenTelemetry: OTLP exporter enabled → ${otlpEndpoint}/v1/traces`);
 }
 
 const sdk = new NodeSDK(sdkConfig);

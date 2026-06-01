@@ -34,7 +34,9 @@
         "smoke:phase11:12": "tsx scripts/phase11-smoke/12-dlq-replay.ts",
         "smoke:phase11:all": "tsx scripts/phase11-smoke/run-all.ts",
         "smoke:phase12": "tsx scripts/phase12-smoke/run-all.ts",
-        "smoke:phase12:seed": "tsx scripts/phase12-smoke/01-seed-vouchers.ts"
+        "smoke:phase12:seed": "tsx scripts/phase12-smoke/01-seed-vouchers.ts",
+        "sast": "bash scripts/security/sast-check.sh",
+        "idor:audit": "bash scripts/security/idor-audit.sh"
     },
     "dependencies": {
         "@elastic/elasticsearch": "~8.13.1",
@@ -90,10 +92,12 @@
         "redis": "^4.7.1",
         "reflect-metadata": "^0.2.2",
         "rxjs": "^7.8.1",
+        "sanitize-html": "^2.17.4",
         "slug": "^11.0.1",
         "socket.io": "^4.8.3",
         "uuid": "^14.0.0",
-        "winston": "^3.19.0"
+        "winston": "^3.19.0",
+        "winston-elasticsearch": "^0.19.0"
     },
     "devDependencies": {
         "@eslint/eslintrc": "^3.2.0",
@@ -113,6 +117,7 @@
         "@types/opossum": "^8.1.9",
         "@types/passport-jwt": "^4.0.1",
         "@types/pg": "^8.18.0",
+        "@types/sanitize-html": "^2.16.1",
         "@types/slug": "^5.0.9",
         "@types/supertest": "^6.0.2",
         "@types/uuid": "^10.0.0",

@@ -1,0 +1,25 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kibana
+  namespace: observability
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    # Private access — replace <admin-ip-range> via overlay
+    nginx.ingress.kubernetes.io/whitelist-source-range: '10.0.0.0/8'
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [kibana.flashsale.vn]
+      secretName: kibana-tls
+  rules:
+    - host: kibana.flashsale.vn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: kibana
+                port:
+                  number: 5601

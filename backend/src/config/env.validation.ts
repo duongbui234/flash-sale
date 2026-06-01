@@ -103,4 +103,13 @@ export const envValidationSchema = Joi.object({
     THROTTLER_LOGIN_RATE: Joi.number().min(0.001).default(0.083),
     THROTTLER_CHECKOUT_CAP: Joi.number().min(1).default(10),
     THROTTLER_CHECKOUT_RATE: Joi.number().min(0.001).default(0.166),
+
+    // Phase 14 — Feature Flags
+    FEATURE_FLAGS_L2_TTL_SECONDS: Joi.number().integer().min(10).max(3600).default(60),
+    FEATURE_FLAGS_PUBSUB_CHANNEL: Joi.string().default('feature-flags:invalidate'),
+
+    // Phase 15 — Observability
+    LOG_ELASTICSEARCH_URL: Joi.string().uri().optional().allow(''),
+    OTEL_EXPORTER_OTLP_ENDPOINT: Joi.string().uri().optional().allow(''),
+    OTEL_DEV_TRACES: Joi.string().valid('0', '1').optional().default('0'),
 });

@@ -12,10 +12,11 @@ import {
     IsUUID,
 } from 'class-validator';
 import { CouponKind, DiscountType } from 'src/generated/prisma/client';
+import { SanitizePlain } from 'src/common/sanitize/sanitize.decorators';
 
 export class CreateAdminVoucherDto {
-    @IsString() @MaxLength(120) @IsOptional() campaignName?: string;
-    @IsString() @MinLength(3) @MaxLength(64) code!: string;
+    @SanitizePlain() @IsString() @MaxLength(120) @IsOptional() campaignName?: string;
+    @SanitizePlain() @IsString() @MinLength(3) @MaxLength(64) code!: string;
     @IsEnum(CouponKind) kind!: CouponKind;
     @IsEnum(DiscountType) type!: DiscountType;
     @IsNumberString() discountValue!: string;

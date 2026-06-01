@@ -1,0 +1,21 @@
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: 'default-email'
+    receivers:
+      - uid: default-email
+        type: email
+        settings:
+          addresses: 'oncall@flash-sale.local'
+        disableResolveMessage: false
+  - orgId: 1
+    name: 'slack-oncall'
+    receivers:
+      - uid: slack-oncall
+        type: slack
+        settings:
+          url: 'https://hooks.slack.com/services/PLACEHOLDER/REPLACE/ME'
+          recipient: '#flash-sale-alerts'
+          title: '🚨 [{{ .Status }}] {{ .GroupLabels.alertname }}'
+          text: '*Severity:* {{ .CommonLabels.severity }}\n*Summary:* {{ .CommonAnnotations.summary }}'
+        disableResolveMessage: false

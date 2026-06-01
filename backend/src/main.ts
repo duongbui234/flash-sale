@@ -10,7 +10,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import cookieParser from 'cookie-parser';
-import helmet from 'helmet';
+import { apiHelmet, swaggerHelmet } from './common/middleware/security-headers';
 import { winstonConfig } from './core/logger/winston.config';
 import { WinstonModule } from 'nest-winston';
 import { RedisIoAdapter } from './core/realtime/redis-io-adapter';
@@ -51,8 +51,11 @@ async function bootstrap() {
     // H-15: trust proxy — req.ip trả về IP thật của client đằng sau Nginx/ALB
     app.set('trust proxy', 1);
 
-    // H-14: Helmet — thêm security headers (X-Frame-Options, HSTS, CSP, ...)
-    app.use(helmet());
+    // Phase 16 — Route-specific Helmet:
+    //   - apiHelmet: strict CSP for /api/v1/* (JSON-only)
+    //   - swaggerHelmet: relaxed for /api/docs (Swagger UI requires inline scripts)
+    app.use('/api/docs', swaggerHelmet);
+    app.use(apiHelmet);
     app.use(cookieParser());
 
     // HttpExceptionFilter được đăng ký qua APP_FILTER trong AppModule để có DI (Winston logger)

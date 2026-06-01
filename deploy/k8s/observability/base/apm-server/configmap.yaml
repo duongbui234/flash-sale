@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: apm-server-config
+  namespace: observability
+data:
+  apm-server.yml: |
+    apm-server:
+      host: '0.0.0.0:8200'
+      auth:
+        anonymous:
+          enabled: true
+          allow_agent: ['*']
+    output.elasticsearch:
+      hosts: ['es-monitoring:9200']
+    apm-server.otlp.enabled: true
+    logging.level: info

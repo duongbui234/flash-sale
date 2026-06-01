@@ -1,0 +1,17 @@
+apm-server:
+  host: '0.0.0.0:8200'
+  auth:
+    anonymous:
+      enabled: true
+      allow_agent: ['*']
+      rate_limit:
+        ip_limit: 1000
+        event_limit: 10000
+
+output.elasticsearch:
+  hosts: ['elasticsearch:9200']
+
+# OTLP intake — enables OTel SDKs to send traces directly
+apm-server.otlp.enabled: true
+
+logging.level: info

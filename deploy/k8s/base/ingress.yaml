@@ -1,0 +1,33 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: flash-sale-api
+  namespace: flash-sale
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "30"
+    # Edge rate limit — defense-in-depth with Phase 13 throttler (per-route inside app).
+    nginx.ingress.kubernetes.io/limit-rps: "100"
+    # Phase 16 — Edge-layer security headers (defense-in-depth with app-level Helmet).
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "Permissions-Policy: geolocation=(), camera=(), microphone=(), payment=(self), interest-cohort=()";
+      more_set_headers "X-Content-Type-Options: nosniff";
+      more_set_headers "Referrer-Policy: strict-origin-when-cross-origin";
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - api.flashsale.vn
+      secretName: flash-sale-tls
+  rules:
+    - host: api.flashsale.vn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: flash-sale-api
+                port:
+                  number: 3000

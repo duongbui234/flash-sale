@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { RequestContext } from 'src/common/middleware/request-context';
 import { Prisma } from 'src/generated/prisma/client';
+import { maskPiiDeep } from 'src/common/pii/pii.masker';
 
 export interface AuditEntry {
     userId?: string;
@@ -21,6 +22,9 @@ export class AuditService {
     /**
      * Ghi audit log — fire-and-forget, không block response.
      * Tự động lấy correlationId, IP, userAgent từ RequestContext.
+     *
+     * Phase 16 — PII trong oldValue/newValue masked qua maskPiiDeep trước khi store.
+     * ipAddress KEEP raw (audit forensic needs real IP).
      */
     log(entry: AuditEntry): void {
         // Capture ĐỒNG BỘ ngay khi được gọi — tránh mất AsyncLocalStorage context
@@ -29,6 +33,10 @@ export class AuditService {
         const ipAddress = RequestContext.getIp();
         const userAgent = RequestContext.getUserAgent();
 
+        // Phase 16 — Mask PII trong JSONB fields. ipAddress giữ raw cho forensic.
+        const cleanedOld = entry.oldValue !== undefined ? maskPiiDeep(entry.oldValue) : undefined;
+        const cleanedNew = entry.newValue !== undefined ? maskPiiDeep(entry.newValue) : undefined;
+
         this.prisma.auditLog
             .create({
                 data: {
@@ -36,8 +44,8 @@ export class AuditService {
                     action: entry.action,
                     entityType: entry.entityType,
                     entityId: entry.entityId,
-                    oldValue: entry.oldValue ?? undefined,
-                    newValue: entry.newValue ?? undefined,
+                    oldValue: cleanedOld ?? undefined,
+                    newValue: cleanedNew ?? undefined,
                     correlationId,
                     ipAddress,
                     userAgent,

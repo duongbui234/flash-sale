@@ -61,6 +61,15 @@ import { LifecycleModule } from './lifecycle/lifecycle.module';
 import { DrainTrackerMiddleware } from './lifecycle/drain-tracker.middleware';
 // Throttler — Phase 13 Spec 1
 import { ThrottlerModule } from './throttler/throttler.module';
+// Feature Flags — Phase 14
+import { FeatureFlagsModule } from './core/feature-flags/feature-flags.module';
+import { AdminModule } from './modules/admin/admin.module';
+import { FeatureFlagsPublicModule } from './modules/feature-flags/feature-flags-public.module';
+// Observability — Phase 15
+import { ObservabilityModule } from './observability/observability.module';
+import { HttpMetricsMiddleware } from './observability/http-metrics.middleware';
+// CSRF — Phase 16
+import { CsrfModule } from './common/csrf/csrf.module';
 
 @Module({
     imports: [
@@ -108,6 +117,11 @@ import { ThrottlerModule } from './throttler/throttler.module';
         ResilienceModule,
         LifecycleModule,
         ThrottlerModule,
+        FeatureFlagsModule,
+        AdminModule,
+        FeatureFlagsPublicModule,
+        ObservabilityModule,
+        CsrfModule,
     ],
     controllers: [],
     providers: [
@@ -122,6 +136,6 @@ import { ThrottlerModule } from './throttler/throttler.module';
 })
 export class AppModule implements NestModule {
     configure(consumer: MiddlewareConsumer) {
-        consumer.apply(CorrelationIdMiddleware, DrainTrackerMiddleware).forRoutes('*');
+        consumer.apply(CorrelationIdMiddleware, DrainTrackerMiddleware, HttpMetricsMiddleware).forRoutes('*');
     }
 }

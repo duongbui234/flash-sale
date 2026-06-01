@@ -180,6 +180,20 @@ export const PERMISSION_DEFS = {
             description: 'Voucher usage audit (admin only)',
         },
     },
+    // Phase 14 — Feature Flag admin operations (ADMIN role only via __ALL__).
+    FEATURE_FLAG: {
+        MANAGE: {
+            key: 'feature_flag:manage',
+            description: 'CRUD feature flags (list/create/update/delete + audit history)',
+        },
+    },
+    // Phase 16 — User PII anonymization (ADMIN-only).
+    USER: {
+        ANONYMIZE: {
+            key: 'user:anonymize',
+            description: 'Anonymize PII fields of a user (soft delete + scrub email/name/phone)',
+        },
+    },
 } as const;
 
 // ── Frontend-friendly constants (just the key strings) ─────

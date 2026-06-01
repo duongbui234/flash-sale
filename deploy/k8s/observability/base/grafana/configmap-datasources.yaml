@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasources
+  namespace: observability
+data:
+  prometheus.yml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus:9090
+        isDefault: true
+        editable: false
+  elasticsearch.yml: |
+    apiVersion: 1
+    datasources:
+      - name: Elasticsearch-Logs
+        type: elasticsearch
+        access: proxy
+        url: http://es-monitoring:9200
+        database: 'logs-flash-sale-*'
+        jsonData:
+          esVersion: '8.0.0'
+          timeField: '@timestamp'
+          logMessageField: 'message'
+          logLevelField: 'level'
+        editable: false
+  alertmanager.yml: |
+    apiVersion: 1
+    datasources:
+      - name: Alertmanager
+        type: alertmanager
+        access: proxy
+        url: http://alertmanager:9093
+        jsonData:
+          implementation: prometheus
+        editable: false
+  default.yml: |
+    apiVersion: 1
+    providers:
+      - name: 'default'
+        orgId: 1
+        folder: ''
+        type: file
+        disableDeletion: false
+        updateIntervalSeconds: 30
+        allowUiUpdates: true
+        options:
+          path: /var/lib/grafana/dashboards

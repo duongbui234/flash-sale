@@ -139,3 +139,12 @@ backend/prisma/**/*.js.map
 .superpowers/
 .claude/skills/claude/mcp.json
 .claude/skills/claude/mcp.jsonc
+
+# Phase 14 — K8s real secrets (use Sealed Secrets / External Secrets in prod)
+deploy/k8s/**/secret.yaml
+!deploy/k8s/**/secret.example.yaml
+
+# Phase 15/16 — Test screenshots from Playwright sessions (not for repo)
+alertmanager-ui.png
+grafana-dashboards.png
+kibana-data-streams.png

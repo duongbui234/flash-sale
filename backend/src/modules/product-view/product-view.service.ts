@@ -19,6 +19,7 @@ export class ProductViewService {
     async rebuild(productId: string, tx?: Prisma.TransactionClient): Promise<void> {
         const selectSQL = buildProductViewSelectSQL(true);
         const executor = tx ?? this.prisma;
+        // @safe-sql: SQL string built by buildProductViewSelectSQL helper (no user-supplied identifiers); productId passed as parameter
         await executor.$executeRawUnsafe(
             `INSERT INTO catalog.product_view (
                 id, name, status, deleted, shop_id, shop_name, category_id,

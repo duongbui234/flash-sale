@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flash-sale-api
+  namespace: flash-sale
+  labels:
+    app: flash-sale-api
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: flash-sale-api
+  template:
+    metadata:
+      labels:
+        app: flash-sale-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3000"
+        prometheus.io/path: "/api/v1/metrics"
+    spec:
+      serviceAccountName: flash-sale-api
+      # 45s = 15s preStop sleep + 27s Phase 13 ShutdownService budget + 3s buffer.
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: api
+          image: registry.example.com/flash-sale-api:placeholder
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+              name: http
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: flash-sale-api-config
+            - secretRef:
+                name: flash-sale-api-secret
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: 2000m
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+            initialDelaySeconds: 20
+            timeoutSeconds: 3
+          lifecycle:
+            preStop:
+              # Wait for kube-proxy iptables propagation + LB rotation drain
+              # BEFORE SIGTERM hits the process. K8s sends SIGTERM after preStop.
+              exec:
+                command: ["/bin/sh", "-c", "sleep 15"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
