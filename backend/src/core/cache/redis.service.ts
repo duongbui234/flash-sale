@@ -16,6 +16,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
             host: this.configService.getOrThrow('redis.host', { infer: true }),
             port: this.configService.getOrThrow('redis.port', { infer: true }),
             password: this.configService.get('redis.password', { infer: true }),
+            db: this.configService.get('redis.db', { infer: true }) ?? 0,
         });
 
         // Test kết nối

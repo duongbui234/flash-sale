@@ -387,5 +387,35 @@ describe('MoMoProvider', () => {
             const result = await provider.getPaymentStatus('pay-uuid-123');
             expect(result.status).toBe('PENDING');
         });
+
+        it('HTTP error in getPaymentStatus → returns PENDING (no throw)', async () => {
+            httpService.post.mockReturnValue(throwError(() => new Error('Network down')));
+
+            const result = await provider.getPaymentStatus('pay-uuid-123');
+            expect(result.status).toBe('PENDING');
+            expect(result.rawResponse['error']).toContain('Network down');
+        });
+    });
+
+    describe('createPayment — resultCode=0 but missing payUrl', () => {
+        it('throws BadGatewayException when payUrl is missing from response', async () => {
+            httpService.post.mockReturnValue(
+                of({
+                    data: {
+                        partnerCode: FAKE_CONFIG.partnerCode,
+                        requestId: 'r-test',
+                        orderId: 'pay-uuid-123',
+                        amount: 50000,
+                        responseTime: 1700000000000,
+                        message: 'Success',
+                        resultCode: 0,
+                        // payUrl intentionally missing
+                    },
+                }) as never,
+            );
+
+            await expect(provider.createPayment(makeCreateRequest())).rejects.toThrow(BadGatewayException);
+            await expect(provider.createPayment(makeCreateRequest())).rejects.toThrow(/missing payUrl/);
+        });
     });
 });

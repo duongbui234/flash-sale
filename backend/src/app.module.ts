@@ -77,7 +77,7 @@ import { CsrfModule } from './common/csrf/csrf.module';
         ConfigModule.forRoot({
             isGlobal: true,
             validationSchema: envValidationSchema,
-            envFilePath: '.env',
+            envFilePath: [`.env.${process.env.NODE_ENV ?? 'development'}`, '.env'],
             load: [appConfig],
         }),
         EventEmitterModule.forRoot(),

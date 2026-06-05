@@ -1,9 +1,22 @@
 {
   "moduleFileExtensions": ["js", "json", "ts"],
-  "rootDir": ".",
+  "rootDir": "..",
+  "testRegex": "test/e2e/.*\\.e2e-spec\\.ts$",
+  "transform": { "^.+\\.(t|j)s$": ["ts-jest", { "tsconfig": "tsconfig.e2e.json", "diagnostics": { "ignoreCodes": [5101] } }] },
+  "moduleNameMapper": {
+    "^uuid$": "<rootDir>/src/__mocks__/uuid.ts",
+    "^slug$": "<rootDir>/src/__mocks__/slug.ts",
+    "^src/(.*)$": "<rootDir>/src/$1",
+    "^@modules/(.*)$": "<rootDir>/src/modules/$1",
+    "^@common/(.*)$": "<rootDir>/src/common/$1",
+    "^@config/(.*)$": "<rootDir>/src/config/$1",
+    "^@core/(.*)$": "<rootDir>/src/core/$1",
+    "^(\\.{1,2}/.*)\\.js$": "$1"
+  },
+  "transformIgnorePatterns": [
+    "node_modules/(?!uuid|slug)"
+  ],
   "testEnvironment": "node",
-  "testRegex": ".e2e-spec.ts$",
-  "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
-  }
+  "testTimeout": 60000,
+  "globalSetup": "<rootDir>/test/e2e/global-setup.ts"
 }

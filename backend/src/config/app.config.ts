@@ -3,7 +3,7 @@ export interface AppConfig {
     port: number;
     frontendUrl: string;
     database: { url: string };
-    redis: { host: string; port: number; password?: string };
+    redis: { host: string; port: number; password?: string; db?: number };
     rabbitmq: { host: string; port: number; user: string; pass: string };
     minio: { endpoint: string; port: number; useSsl: boolean; accessKey: string; secretKey: string; bucket: string };
     jwt: { secret: string; accessExp: string };
@@ -19,6 +19,7 @@ export default (): AppConfig => ({
         host: process.env.REDIS_HOST || 'localhost',
         port: parseInt(process.env.REDIS_PORT || '6379', 10),
         password: process.env.REDIS_PASSWORD || '',
+        db: parseInt(process.env.REDIS_DB || '0', 10),
     },
     rabbitmq: {
         host: process.env.RABBITMQ_HOST || 'localhost',

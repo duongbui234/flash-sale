@@ -1,0 +1,22 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": "../..",
+  "testRegex": ".*\\.int-spec\\.ts$",
+  "transform": { "^.+\\.(t|j)s$": ["ts-jest", { "diagnostics": { "ignoreCodes": [5101] } }] },
+  "moduleNameMapper": {
+    "^uuid$": "<rootDir>/src/__mocks__/uuid.ts",
+    "^slug$": "<rootDir>/src/__mocks__/slug.ts",
+    "^src/(.*)$": "<rootDir>/src/$1",
+    "^@modules/(.*)$": "<rootDir>/src/modules/$1",
+    "^@common/(.*)$": "<rootDir>/src/common/$1",
+    "^@config/(.*)$": "<rootDir>/src/config/$1",
+    "^@core/(.*)$": "<rootDir>/src/core/$1",
+    "^(\\.{1,2}/.*)\\.js$": "$1"
+  },
+  "transformIgnorePatterns": [
+    "node_modules/(?!uuid|slug)"
+  ],
+  "testEnvironment": "node",
+  "testTimeout": 60000,
+  "globalSetup": "<rootDir>/test/integration/global-setup.ts"
+}

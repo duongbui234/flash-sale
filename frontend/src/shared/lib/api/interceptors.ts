@@ -5,6 +5,21 @@ import { ROUTES } from '@/config/routes';
 // auth.store import apiClient → apiClient import auth.store = circular!
 const getAuthStore = () => require('@/modules/auth/stores/auth.store').useAuthStore;
 
+// Phase 16 — CSRF double-submit cookie pattern.
+// Backend issues `XSRF-TOKEN` cookie (non-HttpOnly) on login/register/refresh.
+// Mutations (POST/PUT/PATCH/DELETE) must echo the cookie value via `X-XSRF-TOKEN`
+// header. CsrfGuard rejects mismatch/missing with 403.
+const CSRF_COOKIE = 'XSRF-TOKEN';
+const CSRF_HEADER = 'X-XSRF-TOKEN';
+const MUTATION_METHODS = new Set(['post', 'put', 'patch', 'delete']);
+const CSRF_COOKIE_REGEX = new RegExp(`(?:^|;\\s*)${CSRF_COOKIE}=([^;]+)`);
+
+function readCsrfToken(): string | undefined {
+    if (typeof document === 'undefined') return undefined; // SSR safety
+    const match = document.cookie.match(CSRF_COOKIE_REGEX);
+    return match?.[1];
+}
+
 // ─── Request Interceptor ────────────────────────────────────────────
 apiClient.interceptors.request.use(
     (config) => {
@@ -12,6 +27,15 @@ apiClient.interceptors.request.use(
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
         }
+
+        const method = (config.method ?? 'get').toLowerCase();
+        if (MUTATION_METHODS.has(method)) {
+            const xsrf = readCsrfToken();
+            if (xsrf) {
+                config.headers[CSRF_HEADER] = xsrf;
+            }
+        }
+
         return config;
     },
     (error) => Promise.reject(error),

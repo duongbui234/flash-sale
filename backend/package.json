@@ -19,7 +19,11 @@
         "test:watch": "jest --watch",
         "test:cov": "jest --coverage",
         "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-        "test:e2e": "jest --config ./test/jest-e2e.json",
+        "test:unit": "jest",
+        "test:unit:cov": "jest --coverage",
+        "test:int": "NODE_OPTIONS=--experimental-vm-modules jest --config ./test/integration/jest-integration.json --runInBand",
+        "test:e2e": "NODE_OPTIONS=--experimental-vm-modules jest --config ./test/jest-e2e.json --runInBand",
+        "test:ci": "jest --coverage --ci --reporters=default --reporters=jest-junit",
         "smoke:phase11:01": "tsx scripts/phase11-smoke/01-index-bootstrap.ts",
         "smoke:phase11:02": "tsx scripts/phase11-smoke/02-bulk-backfill.ts",
         "smoke:phase11:03": "tsx scripts/phase11-smoke/03-sync-event.ts",
@@ -126,6 +130,8 @@
         "eslint-plugin-prettier": "^5.2.2",
         "globals": "^16.0.0",
         "jest": "^30.0.0",
+        "jest-junit": "^17.0.0",
+        "jest-mock-extended": "^4.0.1",
         "prettier": "^3.4.2",
         "prisma": "^7.5.0",
         "source-map-support": "^0.5.21",
@@ -158,7 +164,12 @@
                 }
             ]
         },
+        "transformIgnorePatterns": [
+            "node_modules/(?!uuid|slug)"
+        ],
         "moduleNameMapper": {
+            "^uuid$": "<rootDir>/__mocks__/uuid.ts",
+            "^slug$": "<rootDir>/__mocks__/slug.ts",
             "^src/(.*)$": "<rootDir>/$1",
             "^@modules/(.*)$": "<rootDir>/modules/$1",
             "^@common/(.*)$": "<rootDir>/common/$1",
@@ -167,8 +178,61 @@
             "^(\\.{1,2}/.*)\\.js$": "$1"
         },
         "collectCoverageFrom": [
-            "**/*.(t|j)s"
+            "modules/payment/**/*.(t|j)s",
+            "modules/order/**/*.(t|j)s",
+            "modules/auth/**/*.(t|j)s",
+            "modules/cart/**/*.(t|j)s",
+            "modules/voucher/**/*.(t|j)s",
+            "modules/product/**/*.(t|j)s",
+            "modules/flash-sale/**/*.(t|j)s",
+            "common/guards/**/*.(t|j)s",
+            "modules/authz/guards/**/*.(t|j)s",
+            "shared/value-objects/**/*.(t|j)s",
+            "!**/*.module.ts",
+            "!**/*.controller.ts",
+            "!**/*.gateway.ts",
+            "!**/*.dto.ts",
+            "!**/*.entity.ts",
+            "!**/main.ts",
+            "!**/*.spec.ts",
+            "!**/*.int-spec.ts",
+            "!**/index.ts",
+            "!**/generated/**",
+            "!**/prisma/**",
+            "!**/node_modules/**"
         ],
+        "coverageThreshold": {
+            "global": {
+                "branches": 70,
+                "functions": 65,
+                "lines": 75,
+                "statements": 75
+            },
+            "./src/modules/payment/": {
+                "branches": 80,
+                "functions": 100,
+                "lines": 99,
+                "statements": 99
+            },
+            "./src/modules/order/": {
+                "branches": 80,
+                "functions": 100,
+                "lines": 100,
+                "statements": 100
+            },
+            "./src/common/guards/": {
+                "branches": 80,
+                "functions": 100,
+                "lines": 100,
+                "statements": 100
+            },
+            "./src/modules/authz/guards/": {
+                "branches": 80,
+                "functions": 100,
+                "lines": 100,
+                "statements": 100
+            }
+        },
         "coverageDirectory": "../coverage",
         "testEnvironment": "node"
     },
