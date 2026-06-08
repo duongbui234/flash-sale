@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { productService } from '../services/product.service';
 import type { Product } from '../types/product.types';
 import type { CursorPaginatedData } from '@flash-sale/shared-types';
+import { useAuthStore } from '@/modules/auth';
 
 export interface UseProductsQueryOptions {
     limit?: number;
@@ -35,8 +36,12 @@ export function useProductsQuery(arg: number | UseProductsQueryOptions = 20) {
         maxPrice,
     } = opts;
 
+    const isInitializing = useAuthStore((s) => s.isInitializing);
+    const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+
     return useInfiniteQuery<CursorPaginatedData<Product>>({
         queryKey: productKeys.list({ limit, categoryId, shopId, isFlashSale, sort, minPrice, maxPrice }),
+        enabled: !isInitializing && isAuthenticated,
         initialPageParam: undefined as string | undefined,
         queryFn: ({ pageParam }) =>
             productService.getAll({
@@ -54,8 +59,12 @@ export function useProductsQuery(arg: number | UseProductsQueryOptions = 20) {
 }
 
 export function useProductDetailQuery(id: string) {
+    const isInitializing = useAuthStore((s) => s.isInitializing);
+    const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+
     return useQuery({
         queryKey: productKeys.detail(id),
+        enabled: !isInitializing && isAuthenticated,
         queryFn: () => productService.getById(id),
     });
 }

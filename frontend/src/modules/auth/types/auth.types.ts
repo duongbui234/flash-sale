@@ -14,6 +14,7 @@ export interface AuthState {
     setAuth: (user: User, accessToken: string) => void;
     setAccessToken: (token: string) => void;
     setInitialized: () => void;
+    clearAuth: () => void;
     logout: () => void;
     can: (permission: AppPermission) => boolean;
 }

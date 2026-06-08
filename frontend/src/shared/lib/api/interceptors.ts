@@ -85,7 +85,7 @@ apiClient.interceptors.response.use(
                 return apiClient(originalRequest);
             } catch (refreshError) {
                 processQueue(refreshError, null);
-                getAuthStore().getState().logout();
+                getAuthStore().getState().clearAuth();
                 window.location.href = ROUTES.AUTH.LOGIN;
                 return Promise.reject(refreshError);
             } finally {

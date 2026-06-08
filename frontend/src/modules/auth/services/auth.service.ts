@@ -10,4 +10,7 @@ export const authService = {
 
     refresh: () =>
         apiClient.post<AuthResponse>('/auth/refresh'),
+    
+    logout: () =>
+        apiClient.post('/auth/logout'),
 };
