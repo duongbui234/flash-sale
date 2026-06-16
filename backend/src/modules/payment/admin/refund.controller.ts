@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RequireRecentAuthGuard } from 'src/common/guards/require-recent-auth.guard';
 import { PoliciesGuard } from '@modules/authz/guards/policies.guard';
 import { RequirePermissions } from '@modules/authz/decorators/check-policies.decorator';
 import { RateLimit } from 'src/common/decorators/rate-limit.decorator';
@@ -28,6 +29,7 @@ export class RefundController {
     ) {}
 
     @Post(':id/refund')
+    @UseGuards(RequireRecentAuthGuard)
     @RequirePermissions('payment:refund')
     @RateLimit({ max: 5, windowMs: 60_000 })
     @ApiOperation({ summary: 'Full refund payment — Phase 8 không support partial' })

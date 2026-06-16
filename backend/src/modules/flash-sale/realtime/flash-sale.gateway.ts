@@ -37,6 +37,7 @@ interface JwtPayload {
     sub?: string;
     id?: string;
     userId?: string;
+    tokenType?: string;
     [k: string]: unknown;
 }
 
@@ -96,6 +97,10 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection, OnG
             const payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
                 secret: this.configService.getOrThrow<string>('JWT_SECRET'),
             });
+            if (payload.tokenType !== 'access') {
+                client.disconnect();
+                return;
+            }
 
             const userId = payload.sub ?? payload.userId ?? payload.id;
             if (!userId) {

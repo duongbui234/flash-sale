@@ -18,7 +18,7 @@ export class VNPaySigner {
 
     // Build signed redirect URL — used in createPayment
     buildPaymentUrl(baseUrl: string, params: VNPayPaymentParams): string {
-        const filtered = this.filterEmpty(params as Record<string, string | undefined>);
+        const filtered = this.filterEmpty(params);
         const sortedEntries = this.sortAlphabetical(filtered);
         const queryString = this.buildQueryString(sortedEntries);
         const hash = crypto.createHmac('sha512', this.hashSecret).update(queryString, 'utf-8').digest('hex');

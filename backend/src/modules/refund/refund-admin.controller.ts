@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query, Req, UseGuar
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RequireRecentAuthGuard } from 'src/common/guards/require-recent-auth.guard';
 import { PoliciesGuard } from '@modules/authz/guards/policies.guard';
 import { RequirePermissions } from '@modules/authz/decorators/check-policies.decorator';
 import { RateLimit } from 'src/common/decorators/rate-limit.decorator';
@@ -38,6 +39,7 @@ export class RefundAdminController {
     }
 
     @Patch(':id/approve')
+    @UseGuards(RequireRecentAuthGuard)
     @RequirePermissions('refund:manage')
     @RateLimit({ max: 5, windowMs: 60_000 })
     @UseIdempotency()
@@ -53,6 +55,7 @@ export class RefundAdminController {
     }
 
     @Patch(':id/reject')
+    @UseGuards(RequireRecentAuthGuard)
     @RequirePermissions('refund:manage')
     @ApiOperation({ summary: 'Reject refund request với admin note' })
     reject(

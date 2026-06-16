@@ -10,6 +10,7 @@ interface JwtPayload {
     role: string;
     sid: string;
     exp: number;
+    tokenType: 'access' | 'refresh';
 }
 
 @Injectable()
@@ -42,15 +43,25 @@ export class JwtAuthGuard implements CanActivate {
         }
         try {
             const payload = await this.jwtServ.verifyAsync<JwtPayload>(token);
+            if (payload.tokenType !== 'access') {
+                throw new UnauthorizedException('Token không hợp lệ');
+            }
 
-            // 1. Kiểm tra Token Blocklist (Revocation theo Session)
-            if (payload.sid) {
-                const redisClient = this.redisServ.getClient();
-                // Block theo SID nghĩa là xoá sổ 1 phát sạch mọi Access Token thuộc phiên đăng nhập đó
-                const isBlocked = await redisClient.get(`blocklist:sid:${payload.sid}`);
-                if (isBlocked) {
-                    throw new UnauthorizedException('Token / Phiên đăng nhập đã bị thu hồi');
-                }
+            if (!payload.sid) {
+                throw new UnauthorizedException('Token không hợp lệ');
+            }
+
+            const redisClient = this.redisServ.getClient();
+            // Allowlist phiên active: logout/reuse detection chỉ cần DEL session:{sid}.
+            const session = await redisClient.get(`session:${payload.sid}`);
+            if (!session) {
+                throw new UnauthorizedException('Phiên đăng nhập đã bị thu hồi');
+            }
+
+            // Giữ blocklist ngắn hạn để tương thích access token cũ đang trong 15 phút cuối.
+            const isBlocked = await redisClient.get(`blocklist:sid:${payload.sid}`);
+            if (isBlocked) {
+                throw new UnauthorizedException('Token / Phiên đăng nhập đã bị thu hồi');
             }
 
             // 2. Map payload info to Request

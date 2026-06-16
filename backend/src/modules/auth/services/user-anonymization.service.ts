@@ -13,7 +13,7 @@ import { RedisService } from '@core/cache/redis.service';
  * Does NOT hard-delete — would cascade-break FK on Order/Review/AuditLog.
  * Instead scrubs personal fields + marks deleted=1.
  *
- * Active JWT sessions invalidated best-effort via Redis blocklist:sid:*.
+ * Active JWT sessions invalidated best-effort via Redis session allowlist.
  */
 @Injectable()
 export class UserAnonymizationService {
@@ -60,18 +60,15 @@ export class UserAnonymizationService {
         });
 
         // Best-effort invalidate active JWT sessions.
-        // Pattern guess: refresh:user:<userId>:<sid>. Adjust if AuthService uses different key.
         try {
             const client = this.redis.getClient();
-            const keys = await client.keys(`refresh:user:${userId}:*`);
-            for (const key of keys) {
-                const sid = key.split(':').pop();
-                if (sid) {
-                    // Block SID for 15min (worst-case access token lifetime)
-                    await client.setex(`blocklist:sid:${sid}`, 15 * 60, 'anonymized');
-                }
-                await client.del(key);
+            const sessionSetKey = `user_sessions:${userId}`;
+            const sids = await client.zrange(sessionSetKey, 0, -1);
+            for (const sid of sids) {
+                await client.del(`session:${sid}`, `refresh_token:${sid}`);
+                await client.setex(`blocklist:sid:${sid}`, 15 * 60, 'anonymized');
             }
+            await client.del(sessionSetKey);
         } catch (err) {
             this.logger.warn(`Failed to invalidate sessions for ${userId}: ${String(err)}`);
         }

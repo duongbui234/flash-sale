@@ -8,6 +8,7 @@ import { FeatureFlagsService } from '../../core/feature-flags/feature-flags.serv
 interface JwtPayload {
     sub: string;
     role: string;
+    tokenType?: string;
 }
 
 /**
@@ -49,6 +50,7 @@ export class FeatureFlagsPublicController {
         if (type !== 'Bearer' || !token) return {};
         try {
             const payload = this.jwtService.verify<JwtPayload>(token);
+            if (payload.tokenType !== 'access') return {};
             return { userId: payload.sub, role: payload.role };
         } catch {
             return {};

@@ -4,6 +4,7 @@ import { mockDeep, DeepMockProxy } from 'jest-mock-extended';
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { createHash } from 'crypto';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from 'src/core/cache/redis.service';
 import { AuthzService } from 'src/modules/authz/authz.service';
@@ -13,6 +14,7 @@ import { AuthService } from './auth.service';
 // Helper: typed jest.fn that avoids 'never' inference with @jest/globals
 const fn = <T = any>() => jest.fn<(...args: any[]) => Promise<T>>();
 type MockRedis = Record<string, ReturnType<typeof jest.fn<(...args: any[]) => any>>>;
+const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
 // ── bcrypt mock ───────────────────────────────────────────────────────────────
 jest.mock('bcrypt', () => ({
@@ -78,10 +80,11 @@ describe('AuthService', () => {
 
         // Default: config returns undefined (use default 12)
         configService.get.mockReturnValue(undefined);
+        configService.getOrThrow.mockReturnValue('refresh-secret');
 
         // Default JWT mocks
         jwtServ.sign.mockReturnValue('mock-token');
-        jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1' });
+        jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1', tokenType: 'refresh' });
 
         // Default authz: return empty permissions
         authzServ.getPermissionsForRole.mockResolvedValue([]);
@@ -194,7 +197,21 @@ describe('AuthService', () => {
 
             expect(redisClient.set).toHaveBeenCalledWith(
                 expect.stringContaining('refresh_token:'),
-                expect.any(String),
+                hashToken('mock-token'),
+                'EX',
+                7 * 24 * 60 * 60,
+            );
+        });
+
+        it('stores active session allowlist in redis with 7d TTL', async () => {
+            prisma.user.findUnique.mockResolvedValue(null);
+            prisma.user.create.mockResolvedValue(makeUser() as never);
+
+            await service.register({ email: 'test@example.com', password: 'Pass123!', name: 'Test' });
+
+            expect(redisClient.set).toHaveBeenCalledWith(
+                expect.stringContaining('session:'),
+                expect.stringContaining('"userId":"user-1"'),
                 'EX',
                 7 * 24 * 60 * 60,
             );
@@ -392,7 +409,7 @@ describe('AuthService', () => {
 
             await service.logout('user-1', 'sid-1', exp);
 
-            expect(redisClient.del).toHaveBeenCalledWith('refresh_token:sid-1');
+            expect(redisClient.del).toHaveBeenCalledWith('session:sid-1', 'refresh_token:sid-1');
             expect(redisClient.zrem).toHaveBeenCalledWith('user_sessions:user-1', 'sid-1');
         });
 
@@ -428,8 +445,9 @@ describe('AuthService', () => {
     describe('refreshTokens', () => {
         it('returns new tokens when refresh token is valid', async () => {
             const user = makeUser();
-            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1' });
-            redisClient.getdel = fn<string | null>().mockResolvedValue('mock-token');
+            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1', tokenType: 'refresh' });
+            redisClient.get = fn<string | null>().mockResolvedValue('session');
+            redisClient.getdel = fn<string | null>().mockResolvedValue(hashToken('mock-token'));
             prisma.user.findUnique.mockResolvedValue(user as never);
 
             const result = await service.refreshTokens('mock-token');
@@ -440,8 +458,9 @@ describe('AuthService', () => {
 
         it('rotates session — reuses same sid when generating new tokens', async () => {
             const user = makeUser();
-            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-xyz' });
-            redisClient.getdel = fn<string | null>().mockResolvedValue('mock-token');
+            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-xyz', tokenType: 'refresh' });
+            redisClient.get = fn<string | null>().mockResolvedValue('session');
+            redisClient.getdel = fn<string | null>().mockResolvedValue(hashToken('mock-token'));
             prisma.user.findUnique.mockResolvedValue(user as never);
 
             await service.refreshTokens('mock-token');
@@ -451,31 +470,57 @@ describe('AuthService', () => {
         });
 
         it('throws UnauthorizedException when stored token is null (already consumed)', async () => {
-            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1' });
+            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1', tokenType: 'refresh' });
+            redisClient.get = fn<string | null>().mockResolvedValue('session');
             redisClient.getdel = fn<string | null>().mockResolvedValue(null);
 
             await expect(service.refreshTokens('mock-token')).rejects.toThrow(UnauthorizedException);
         });
 
         it('throws UnauthorizedException when stored token does not match (replay attack)', async () => {
-            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1' });
-            redisClient.getdel = fn<string | null>().mockResolvedValue('different-token');
+            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1', tokenType: 'refresh' });
+            redisClient.get = fn<string | null>().mockResolvedValue('session');
+            redisClient.getdel = fn<string | null>().mockResolvedValue(hashToken('different-token'));
 
             await expect(service.refreshTokens('mock-token')).rejects.toThrow(UnauthorizedException);
         });
 
-        it('removes session from sorted set when refresh token is invalid', async () => {
-            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1' });
+        it('revokes session when refresh token is invalid', async () => {
+            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1', tokenType: 'refresh' });
+            redisClient.get = fn<string | null>().mockResolvedValue('session');
             redisClient.getdel = fn<string | null>().mockResolvedValue(null);
 
             await expect(service.refreshTokens('mock-token')).rejects.toThrow();
 
             expect(redisClient.zrem).toHaveBeenCalledWith('user_sessions:user-1', 'sid-1');
+            expect(redisClient.del).toHaveBeenCalledWith('session:sid-1', 'refresh_token:sid-1');
+            expect(redisClient.set).toHaveBeenCalledWith('blocklist:sid:sid-1', '1', 'EX', 15 * 60);
+            expect(auditServ.log).toHaveBeenCalledWith(
+                expect.objectContaining({ action: 'user.refresh_token.reuse_detected' }),
+            );
+        });
+
+        it('rejects non-refresh token type on refresh endpoint', async () => {
+            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1', tokenType: 'access' });
+
+            await expect(service.refreshTokens('mock-token')).rejects.toThrow(UnauthorizedException);
+            expect(redisClient.getdel).not.toHaveBeenCalled();
+        });
+
+        it('revokes session when session allowlist is missing', async () => {
+            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1', tokenType: 'refresh' });
+            redisClient.get = fn<string | null>().mockResolvedValue(null);
+
+            await expect(service.refreshTokens('mock-token')).rejects.toThrow(UnauthorizedException);
+
+            expect(redisClient.del).toHaveBeenCalledWith('session:sid-1', 'refresh_token:sid-1');
+            expect(redisClient.getdel).not.toHaveBeenCalled();
         });
 
         it('throws UnauthorizedException when user does not exist anymore', async () => {
-            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1' });
-            redisClient.getdel = fn<string | null>().mockResolvedValue('mock-token');
+            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1', tokenType: 'refresh' });
+            redisClient.get = fn<string | null>().mockResolvedValue('session');
+            redisClient.getdel = fn<string | null>().mockResolvedValue(hashToken('mock-token'));
             prisma.user.findUnique.mockResolvedValue(null);
 
             await expect(service.refreshTokens('mock-token')).rejects.toThrow(UnauthorizedException);
@@ -483,8 +528,9 @@ describe('AuthService', () => {
 
         it('fires audit log on successful refresh', async () => {
             const user = makeUser();
-            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1' });
-            redisClient.getdel = fn<string | null>().mockResolvedValue('mock-token');
+            jwtServ.verifyAsync.mockResolvedValue({ sub: 'user-1', sid: 'sid-1', tokenType: 'refresh' });
+            redisClient.get = fn<string | null>().mockResolvedValue('session');
+            redisClient.getdel = fn<string | null>().mockResolvedValue(hashToken('mock-token'));
             prisma.user.findUnique.mockResolvedValue(user as never);
 
             await service.refreshTokens('mock-token');
@@ -516,7 +562,7 @@ describe('AuthService', () => {
 
             // old session should be removed and blocklisted
             expect(redisClient.zrem).toHaveBeenCalledWith(expect.stringContaining('user_sessions:'), 'old-sid');
-            expect(redisClient.del).toHaveBeenCalledWith('refresh_token:old-sid');
+            expect(redisClient.del).toHaveBeenCalledWith('session:old-sid', 'refresh_token:old-sid');
             expect(redisClient.set).toHaveBeenCalledWith('blocklist:sid:old-sid', '1', 'EX', 15 * 60);
         });
 
@@ -553,13 +599,18 @@ describe('AuthService', () => {
         it('signs access token with expiresIn 15m', async () => {
             await service.register({ email: 'test@example.com', password: 'Pass123!', name: 'Test' });
 
-            expect(jwtServ.sign).toHaveBeenCalledWith(expect.any(Object), { expiresIn: '15m' });
+            expect(jwtServ.sign).toHaveBeenCalledWith(expect.objectContaining({ tokenType: 'access' }), {
+                expiresIn: '15m',
+            });
         });
 
         it('signs refresh token with expiresIn 7d', async () => {
             await service.register({ email: 'test@example.com', password: 'Pass123!', name: 'Test' });
 
-            expect(jwtServ.sign).toHaveBeenCalledWith(expect.any(Object), { expiresIn: '7d' });
+            expect(jwtServ.sign).toHaveBeenCalledWith(expect.objectContaining({ tokenType: 'refresh' }), {
+                secret: 'refresh-secret',
+                expiresIn: '7d',
+            });
         });
     });
 });

@@ -1,6 +1,6 @@
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'crypto';
 import { RegisterDto } from './dto/register.dto';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { JwtService } from '@nestjs/jwt';
@@ -13,6 +13,26 @@ import { LoginDto } from './dto/login.dto';
 // Hash giả để bcrypt.compare() luôn chạy kể cả khi user không tồn tại
 // Mục đích: normalize response time → chống timing attack
 const DUMMY_HASH = '$2b$12$invalidhashfortimingprotectionXXXXXXXXXXXXXXXXXX';
+const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
+const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
+const TOKEN_TYPE = {
+    ACCESS: 'access',
+    REFRESH: 'refresh',
+} as const;
+
+interface RefreshTokenPayload {
+    sub: string;
+    sid: string;
+    tokenType: typeof TOKEN_TYPE.REFRESH;
+}
+
+interface SessionMetadata {
+    userId: string;
+    role: string;
+    createdAt: number;
+    lastAuthAt?: number;
+    lastSeenAt: number;
+}
 
 @Injectable()
 export class AuthService {
@@ -116,7 +136,7 @@ export class AuthService {
     async logout(userId: string, sid: string, exp: number) {
         const redisClient = this.redisServ.getClient();
 
-        await redisClient.del(`refresh_token:${sid}`);
+        await redisClient.del(`session:${sid}`, `refresh_token:${sid}`);
         await redisClient.zrem(`user_sessions:${userId}`, sid);
 
         const currentTimestamp = Math.floor(Date.now() / 1000);
@@ -138,14 +158,26 @@ export class AuthService {
     async refreshTokens(refresh_token: string) {
         const redisClient = this.redisServ.getClient();
 
-        const payload = await this.jwtServ.verifyAsync<{ sub: string; sid: string }>(refresh_token);
+        const payload = await this.jwtServ.verifyAsync<RefreshTokenPayload>(refresh_token, {
+            secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
+        });
+        if (payload.tokenType !== TOKEN_TYPE.REFRESH) {
+            throw new UnauthorizedException('Refresh token không hợp lệ');
+        }
+
         const user_id = payload.sub;
         const sid = payload.sid;
 
+        const session = await redisClient.get(`session:${sid}`);
+        if (!session) {
+            await this.revokeSession(user_id, sid, 'missing_session');
+            throw new UnauthorizedException('Phiên đăng nhập đã bị thu hồi');
+        }
+
         // GETDEL atomic — tránh race condition refresh token rotation
         const storedToken = await redisClient.getdel(`refresh_token:${sid}`);
-        if (!storedToken || storedToken !== refresh_token) {
-            await redisClient.zrem(`user_sessions:${user_id}`, sid);
+        if (!storedToken || !this.isRefreshTokenMatch(storedToken, refresh_token)) {
+            await this.revokeSession(user_id, sid, 'refresh_token_reuse_detected');
             throw new UnauthorizedException('Refresh token không hợp lệ');
         }
 
@@ -167,16 +199,37 @@ export class AuthService {
     private async generateTokens(user_id: string, role: string, existingSid?: string) {
         const sid = existingSid ?? randomUUID();
 
-        const payload = { sub: user_id, role, sid };
-        const accessToken = this.jwtServ.sign(payload, { expiresIn: '15m' });
-        const refreshToken = this.jwtServ.sign(payload, { expiresIn: '7d' });
+        const accessPayload = { sub: user_id, role, sid, tokenType: TOKEN_TYPE.ACCESS };
+        const refreshPayload = { sub: user_id, sid, tokenType: TOKEN_TYPE.REFRESH };
+        const accessToken = this.jwtServ.sign(accessPayload, { expiresIn: '15m' });
+        const refreshToken = this.jwtServ.sign(refreshPayload, {
+            secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
+            expiresIn: '7d',
+        });
 
         const redisClient = this.redisServ.getClient();
         const currentTimestamp = Date.now();
         const sessionKey = `user_sessions:${user_id}`;
+        const existingSession = existingSid
+            ? this.parseSessionMetadata(await redisClient.get(`session:${sid}`))
+            : undefined;
+        const sessionMetadata: SessionMetadata = {
+            userId: user_id,
+            role,
+            createdAt: existingSession?.createdAt ?? currentTimestamp,
+            lastAuthAt: existingSession?.lastAuthAt ?? existingSession?.createdAt ?? currentTimestamp,
+            lastSeenAt: currentTimestamp,
+        };
 
+        // Allowlist phiên active: guard phải thấy key này thì access token mới được dùng.
+        await redisClient.set(`session:${sid}`, JSON.stringify(sessionMetadata), 'EX', REFRESH_TOKEN_TTL_SECONDS);
         await redisClient.zadd(sessionKey, currentTimestamp, sid);
-        await redisClient.set(`refresh_token:${sid}`, refreshToken, 'EX', 7 * 24 * 60 * 60);
+        await redisClient.set(
+            `refresh_token:${sid}`,
+            this.hashRefreshToken(refreshToken),
+            'EX',
+            REFRESH_TOKEN_TTL_SECONDS,
+        );
 
         // Giới hạn 5 thiết bị / user — kick thiết bị cũ nhất
         const maxSessions = 5;
@@ -186,12 +239,47 @@ export class AuthService {
             const oldSids = await redisClient.zrange(sessionKey, 0, elementsToRemove - 1);
             for (const oldSid of oldSids) {
                 await redisClient.zrem(sessionKey, oldSid);
-                await redisClient.del(`refresh_token:${oldSid}`);
-                await redisClient.set(`blocklist:sid:${oldSid}`, '1', 'EX', 15 * 60);
+                await redisClient.del(`session:${oldSid}`, `refresh_token:${oldSid}`);
+                await redisClient.set(`blocklist:sid:${oldSid}`, '1', 'EX', ACCESS_TOKEN_TTL_SECONDS);
             }
         }
 
         const permissions = await this.authzServ.getPermissionsForRole(role);
         return { accessToken, refreshToken, permissions };
+    }
+
+    private hashRefreshToken(refreshToken: string): string {
+        return createHash('sha256').update(refreshToken).digest('hex');
+    }
+
+    private isRefreshTokenMatch(storedHash: string, refreshToken: string): boolean {
+        const incomingHash = this.hashRefreshToken(refreshToken);
+        const stored = Buffer.from(storedHash, 'hex');
+        const incoming = Buffer.from(incomingHash, 'hex');
+        return stored.length === incoming.length && timingSafeEqual(stored, incoming);
+    }
+
+    private parseSessionMetadata(value: string | null): SessionMetadata | undefined {
+        if (!value) return undefined;
+        try {
+            return JSON.parse(value) as SessionMetadata;
+        } catch {
+            return undefined;
+        }
+    }
+
+    private async revokeSession(userId: string, sid: string, reason: string) {
+        const redisClient = this.redisServ.getClient();
+        await redisClient.del(`session:${sid}`, `refresh_token:${sid}`);
+        await redisClient.zrem(`user_sessions:${userId}`, sid);
+        await redisClient.set(`blocklist:sid:${sid}`, '1', 'EX', ACCESS_TOKEN_TTL_SECONDS);
+
+        this.auditServ.log({
+            userId,
+            action: 'user.refresh_token.reuse_detected',
+            entityType: 'User',
+            entityId: userId,
+            newValue: { sid, reason },
+        });
     }
 }

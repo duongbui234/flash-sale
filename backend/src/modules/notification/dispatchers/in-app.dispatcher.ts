@@ -37,7 +37,7 @@ export class InAppDispatcher {
                 type: ctx.type,
                 title: ctx.title,
                 body: ctx.body,
-                metadata: ctx.metadata as object,
+                metadata: ctx.metadata,
             },
             update: {},
         });

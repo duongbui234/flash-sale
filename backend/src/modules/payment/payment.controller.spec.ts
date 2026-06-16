@@ -4,6 +4,7 @@ import { BadRequestException, CanActivate, NestInterceptor } from '@nestjs/commo
 import { mockDeep, DeepMockProxy } from 'jest-mock-extended';
 import { Prisma } from 'src/generated/prisma/client';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RequireRecentAuthGuard } from 'src/common/guards/require-recent-auth.guard';
 import { PoliciesGuard } from '@modules/authz/guards/policies.guard';
 import { IdempotencyInterceptor } from '@modules/idempotency/idempotency.interceptor';
 import { PaymentController } from './payment.controller';
@@ -36,6 +37,8 @@ describe('PaymentController', () => {
             .overrideGuard(JwtAuthGuard)
             .useValue(allowAllGuard)
             .overrideGuard(PoliciesGuard)
+            .useValue(allowAllGuard)
+            .overrideGuard(RequireRecentAuthGuard)
             .useValue(allowAllGuard)
             .overrideInterceptor(IdempotencyInterceptor)
             .useValue(passthroughInterceptor)

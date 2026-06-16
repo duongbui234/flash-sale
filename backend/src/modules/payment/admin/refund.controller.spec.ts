@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { CanActivate } from '@nestjs/common';
 import { mockDeep, DeepMockProxy } from 'jest-mock-extended';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RequireRecentAuthGuard } from 'src/common/guards/require-recent-auth.guard';
 import { PoliciesGuard } from '@modules/authz/guards/policies.guard';
 import { RefundController } from './refund.controller';
 import { PaymentService } from '../payment.service';
@@ -38,6 +39,8 @@ describe('RefundController', () => {
             .overrideGuard(JwtAuthGuard)
             .useValue(allowAllGuard)
             .overrideGuard(PoliciesGuard)
+            .useValue(allowAllGuard)
+            .overrideGuard(RequireRecentAuthGuard)
             .useValue(allowAllGuard)
             .compile();
 

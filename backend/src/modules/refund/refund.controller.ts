@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, U
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RequireRecentAuthGuard } from 'src/common/guards/require-recent-auth.guard';
 import { PoliciesGuard } from '@modules/authz/guards/policies.guard';
 import { RequirePermissions } from '@modules/authz/decorators/check-policies.decorator';
 import { RefundService } from './refund.service';
@@ -22,6 +23,7 @@ export class RefundController {
     constructor(private readonly service: RefundService) {}
 
     @Post('orders/:id/refund-request')
+    @UseGuards(RequireRecentAuthGuard)
     @RequirePermissions('order:update')
     @ApiOperation({ summary: 'Buyer tạo yêu cầu hoàn tiền cho đơn DELIVERED/COMPLETED' })
     create(
@@ -51,6 +53,7 @@ export class RefundController {
     }
 
     @Patch('refund-requests/:id/cancel')
+    @UseGuards(RequireRecentAuthGuard)
     @RequirePermissions('order:update')
     @ApiOperation({ summary: 'Buyer hủy yêu cầu hoàn tiền khi còn PENDING' })
     cancel(@Param('id', new ParseUUIDPipe({ version: undefined })) id: string, @Req() req: Request) {

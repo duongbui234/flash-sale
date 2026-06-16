@@ -97,7 +97,7 @@ export class FlashSaleLuaLoader implements OnModuleInit {
                 String(maxUserPerSku),
             )) as number;
 
-            return result as FlashPurchaseResult;
+            return result;
         } catch (err) {
             const message = (err as Error).message ?? '';
             if (message.includes('NOSCRIPT')) {

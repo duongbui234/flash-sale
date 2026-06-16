@@ -22,7 +22,11 @@ export class NotificationGateway implements OnGatewayConnection, OnGatewayDiscon
             return;
         }
         try {
-            const payload = this.jwt.verify<{ sub?: string; userId?: string; id?: string }>(token);
+            const payload = this.jwt.verify<{ sub?: string; userId?: string; id?: string; tokenType?: string }>(token);
+            if (payload.tokenType !== 'access') {
+                socket.disconnect(true);
+                return;
+            }
             const userId = payload.sub ?? payload.userId ?? payload.id;
             if (!userId) {
                 socket.disconnect(true);

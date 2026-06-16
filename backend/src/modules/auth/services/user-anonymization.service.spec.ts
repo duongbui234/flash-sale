@@ -29,7 +29,7 @@ function makeUser(overrides: Record<string, unknown> = {}) {
 
 function makeRedisClient(): MockRedis {
     return {
-        keys: fn<string[]>().mockResolvedValue([]),
+        zrange: fn<string[]>().mockResolvedValue([]),
         setex: fn<string>().mockResolvedValue('OK'),
         del: fn<number>().mockResolvedValue(1),
     };
@@ -251,59 +251,57 @@ describe('UserAnonymizationService', () => {
     // ── Redis session invalidation ────────────────────────────────────────────
 
     describe('Redis session invalidation', () => {
-        it('scans for session keys matching the user pattern', async () => {
+        it('reads active session ids from user session sorted set', async () => {
             prisma.user.findUnique.mockResolvedValue(makeUser() as never);
             prisma.user.update.mockResolvedValue(makeUser() as never);
             prisma.auditLog.create.mockResolvedValue({} as never);
-            redisClient.keys = fn<string[]>().mockResolvedValue([]);
+            redisClient.zrange = fn<string[]>().mockResolvedValue([]);
 
             await service.anonymize('user-1', 'GDPR');
 
-            expect(redisClient.keys).toHaveBeenCalledWith('refresh:user:user-1:*');
+            expect(redisClient.zrange).toHaveBeenCalledWith('user_sessions:user-1', 0, -1);
         });
 
         it('blocklists each active session sid found in redis', async () => {
-            const sessionKey = 'refresh:user:user-1:sid-abc';
             prisma.user.findUnique.mockResolvedValue(makeUser() as never);
             prisma.user.update.mockResolvedValue(makeUser() as never);
             prisma.auditLog.create.mockResolvedValue({} as never);
-            redisClient.keys = fn<string[]>().mockResolvedValue([sessionKey]);
+            redisClient.zrange = fn<string[]>().mockResolvedValue(['sid-abc']);
 
             await service.anonymize('user-1', 'GDPR');
 
             expect(redisClient.setex).toHaveBeenCalledWith('blocklist:sid:sid-abc', 15 * 60, 'anonymized');
         });
 
-        it('deletes the session key after blocklisting', async () => {
-            const sessionKey = 'refresh:user:user-1:sid-abc';
+        it('deletes session and refresh token keys after blocklisting', async () => {
             prisma.user.findUnique.mockResolvedValue(makeUser() as never);
             prisma.user.update.mockResolvedValue(makeUser() as never);
             prisma.auditLog.create.mockResolvedValue({} as never);
-            redisClient.keys = fn<string[]>().mockResolvedValue([sessionKey]);
+            redisClient.zrange = fn<string[]>().mockResolvedValue(['sid-abc']);
 
             await service.anonymize('user-1', 'GDPR');
 
-            expect(redisClient.del).toHaveBeenCalledWith(sessionKey);
+            expect(redisClient.del).toHaveBeenCalledWith('session:sid-abc', 'refresh_token:sid-abc');
+            expect(redisClient.del).toHaveBeenCalledWith('user_sessions:user-1');
         });
 
         it('handles multiple active sessions — blocklists all', async () => {
-            const sessionKeys = ['refresh:user:user-1:sid-1', 'refresh:user:user-1:sid-2', 'refresh:user:user-1:sid-3'];
             prisma.user.findUnique.mockResolvedValue(makeUser() as never);
             prisma.user.update.mockResolvedValue(makeUser() as never);
             prisma.auditLog.create.mockResolvedValue({} as never);
-            redisClient.keys = fn<string[]>().mockResolvedValue(sessionKeys);
+            redisClient.zrange = fn<string[]>().mockResolvedValue(['sid-1', 'sid-2', 'sid-3']);
 
             await service.anonymize('user-1', 'GDPR');
 
             expect(redisClient.setex).toHaveBeenCalledTimes(3);
-            expect(redisClient.del).toHaveBeenCalledTimes(3);
+            expect(redisClient.del).toHaveBeenCalledTimes(4);
         });
 
         it('does NOT throw when Redis fails — best-effort invalidation', async () => {
             prisma.user.findUnique.mockResolvedValue(makeUser() as never);
             prisma.user.update.mockResolvedValue(makeUser() as never);
             prisma.auditLog.create.mockResolvedValue({} as never);
-            redisClient.keys = fn<string[]>().mockRejectedValue(new Error('Redis connection refused'));
+            redisClient.zrange = fn<string[]>().mockRejectedValue(new Error('Redis connection refused'));
 
             // Should not throw — Redis failure is best-effort
             await expect(service.anonymize('user-1', 'GDPR')).resolves.toBeUndefined();
@@ -313,26 +311,11 @@ describe('UserAnonymizationService', () => {
             prisma.user.findUnique.mockResolvedValue(makeUser() as never);
             prisma.user.update.mockResolvedValue(makeUser() as never);
             prisma.auditLog.create.mockResolvedValue({} as never);
-            redisClient.keys = fn<string[]>().mockResolvedValue([]);
+            redisClient.zrange = fn<string[]>().mockResolvedValue([]);
 
             await expect(service.anonymize('user-1', 'GDPR')).resolves.toBeUndefined();
 
             expect(redisClient.setex).not.toHaveBeenCalled();
-        });
-
-        it('still deletes key but skips setex when sid extracted is falsy (key ends with colon)', async () => {
-            // key.split(':').pop() === '' for a key like 'refresh:user:user-1:'
-            const badKey = 'refresh:user:user-1:';
-            prisma.user.findUnique.mockResolvedValue(makeUser() as never);
-            prisma.user.update.mockResolvedValue(makeUser() as never);
-            prisma.auditLog.create.mockResolvedValue({} as never);
-            redisClient.keys = fn<string[]>().mockResolvedValue([badKey]);
-
-            await expect(service.anonymize('user-1', 'GDPR')).resolves.toBeUndefined();
-
-            // setex NOT called (no valid sid), but del IS called (we still clean up the key)
-            expect(redisClient.setex).not.toHaveBeenCalled();
-            expect(redisClient.del).toHaveBeenCalledWith(badKey);
         });
     });
 });

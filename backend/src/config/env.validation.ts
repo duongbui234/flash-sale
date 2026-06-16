@@ -32,6 +32,7 @@ export const envValidationSchema = Joi.object({
 
     // JWT
     JWT_SECRET: Joi.string().required(),
+    JWT_REFRESH_SECRET: Joi.string().required(),
     JWT_ACCESS_EXP: Joi.string().default('15m'),
 
     // Rate Limit

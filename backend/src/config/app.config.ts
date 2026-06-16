@@ -6,7 +6,7 @@ export interface AppConfig {
     redis: { host: string; port: number; password?: string; db?: number };
     rabbitmq: { host: string; port: number; user: string; pass: string };
     minio: { endpoint: string; port: number; useSsl: boolean; accessKey: string; secretKey: string; bucket: string };
-    jwt: { secret: string; accessExp: string };
+    jwt: { secret: string; refreshSecret: string; accessExp: string };
     rateLimit: { max: number; windowMs: number };
 }
 
@@ -37,6 +37,7 @@ export default (): AppConfig => ({
     },
     jwt: {
         secret: process.env.JWT_SECRET!,
+        refreshSecret: process.env.JWT_REFRESH_SECRET!,
         accessExp: process.env.JWT_ACCESS_EXP || '15m',
     },
     rateLimit: {

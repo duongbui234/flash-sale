@@ -65,10 +65,10 @@ describe('JwtAuthGuard', () => {
 
     it('maps payload to request.user and returns true for valid token', async () => {
         jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
-        const payload = { sub: 'user-1', role: 'BUYER', sid: 'sid-1', exp: 9999999999 };
+        const payload = { sub: 'user-1', role: 'BUYER', sid: 'sid-1', exp: 9999999999, tokenType: 'access' };
 
         (jwtService.verifyAsync as jest.MockedFunction<any>).mockResolvedValue(payload);
-        redisGetMock.mockResolvedValue(null); // not blocked
+        redisGetMock.mockResolvedValueOnce('session').mockResolvedValueOnce(null);
 
         const ctx = makeCtx({ authorization: 'Bearer valid.token.here' });
         const result = await guard.canActivate(ctx);
@@ -80,12 +80,34 @@ describe('JwtAuthGuard', () => {
 
     it('throws Unauthorized when SID is in Redis blocklist', async () => {
         jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
-        const payload = { sub: 'user-1', role: 'BUYER', sid: 'blocked-sid', exp: 9999999999 };
+        const payload = { sub: 'user-1', role: 'BUYER', sid: 'blocked-sid', exp: 9999999999, tokenType: 'access' };
 
         (jwtService.verifyAsync as jest.MockedFunction<any>).mockResolvedValue(payload);
-        redisGetMock.mockResolvedValue('1'); // blocked
+        redisGetMock.mockResolvedValueOnce('session').mockResolvedValueOnce('1');
 
         const ctx = makeCtx({ authorization: 'Bearer blocked.token' });
+        await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('throws Unauthorized when token type is refresh', async () => {
+        jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
+        const payload = { sub: 'user-1', role: 'BUYER', sid: 'sid-1', exp: 9999999999, tokenType: 'refresh' };
+
+        (jwtService.verifyAsync as jest.MockedFunction<any>).mockResolvedValue(payload);
+
+        const ctx = makeCtx({ authorization: 'Bearer refresh.token' });
+        await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
+        expect(redisGetMock).not.toHaveBeenCalled();
+    });
+
+    it('throws Unauthorized when session allowlist is missing', async () => {
+        jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
+        const payload = { sub: 'user-1', role: 'BUYER', sid: 'sid-1', exp: 9999999999, tokenType: 'access' };
+
+        (jwtService.verifyAsync as jest.MockedFunction<any>).mockResolvedValue(payload);
+        redisGetMock.mockResolvedValueOnce(null);
+
+        const ctx = makeCtx({ authorization: 'Bearer valid.but.revoked' });
         await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
     });
 
@@ -100,7 +122,7 @@ describe('JwtAuthGuard', () => {
 
     it('re-throws UnauthorizedException from inside the try block (blocklist check throws)', async () => {
         jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
-        const payload = { sub: 'user-1', role: 'BUYER', sid: 'sid-1', exp: 9999999999 };
+        const payload = { sub: 'user-1', role: 'BUYER', sid: 'sid-1', exp: 9999999999, tokenType: 'access' };
 
         (jwtService.verifyAsync as jest.MockedFunction<any>).mockResolvedValue(payload);
         redisGetMock.mockRejectedValue(new UnauthorizedException('direct throw'));
@@ -109,15 +131,14 @@ describe('JwtAuthGuard', () => {
         await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
     });
 
-    it('skips blocklist check when payload has no sid', async () => {
+    it('throws Unauthorized when payload has no sid', async () => {
         jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
-        const payload = { sub: 'user-1', role: 'BUYER', sid: '', exp: 9999999999 };
+        const payload = { sub: 'user-1', role: 'BUYER', sid: '', exp: 9999999999, tokenType: 'access' };
 
         (jwtService.verifyAsync as jest.MockedFunction<any>).mockResolvedValue(payload);
 
         const ctx = makeCtx({ authorization: 'Bearer no.sid.token' });
-        const result = await guard.canActivate(ctx);
-        expect(result).toBe(true);
+        await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
         expect(redisGetMock).not.toHaveBeenCalled();
     });
 });

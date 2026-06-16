@@ -18,6 +18,7 @@ import { UpdateProductDto } from './dto/update-product.dto';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ResponseMessage } from 'src/common/decorators/response-message.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RequireRecentAuthGuard } from 'src/common/guards/require-recent-auth.guard';
 import { ListProductsDto } from './dto/list-products.dto';
 import { UpdateSkuDto } from './dto/update-sku.dto';
 import type { Request } from 'express';
@@ -42,7 +43,7 @@ export class ProductController {
     ) {}
 
     @Post()
-    @UseGuards(JwtAuthGuard, PoliciesGuard)
+    @UseGuards(JwtAuthGuard, RequireRecentAuthGuard, PoliciesGuard)
     @RequirePermissions('product:create')
     @ApiOperation({ summary: 'Tạo sản phẩm mới' })
     @ResponseMessage('Tạo sản phẩm mới thành công')
@@ -113,7 +114,7 @@ export class ProductController {
     }
 
     @Patch(':id')
-    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
+    @UseGuards(JwtAuthGuard, RequireRecentAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:update')
     @CheckOwnership('product')
     @ApiOperation({ summary: 'Cập nhật thông tin sản phẩm' })
@@ -127,7 +128,7 @@ export class ProductController {
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
+    @UseGuards(JwtAuthGuard, RequireRecentAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:delete')
     @CheckOwnership('product')
     @ApiOperation({ summary: 'Xóa sản phẩm' })
@@ -141,7 +142,7 @@ export class ProductController {
     }
 
     @Patch(':id/restore')
-    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
+    @UseGuards(JwtAuthGuard, RequireRecentAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:update')
     @CheckOwnership('product')
     @ApiOperation({ summary: 'Khôi phục sản phẩm' })
@@ -155,7 +156,7 @@ export class ProductController {
     }
 
     @Patch(':id/skus/:skuId')
-    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
+    @UseGuards(JwtAuthGuard, RequireRecentAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:update')
     @CheckOwnership('product')
     @ApiOperation({ summary: 'Cập nhật SKU' })
@@ -164,7 +165,7 @@ export class ProductController {
     }
 
     @Post(':id/attributes')
-    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
+    @UseGuards(JwtAuthGuard, RequireRecentAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:manage-sub')
     @CheckOwnership('product')
     @ApiOperation({ summary: 'Thêm thuộc tính cho sản phẩm' })
@@ -174,7 +175,7 @@ export class ProductController {
     }
 
     @Post(':id/skus')
-    @UseGuards(JwtAuthGuard, PoliciesGuard, OwnershipGuard)
+    @UseGuards(JwtAuthGuard, RequireRecentAuthGuard, PoliciesGuard, OwnershipGuard)
     @RequirePermissions('product:manage-sub')
     @CheckOwnership('product')
     @ApiOperation({ summary: 'Thêm SKU mới cho sản phẩm' })
