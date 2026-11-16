@@ -8,6 +8,7 @@ import { Container } from '@/shared/components/layout';
 import { Button } from '@/components/ui/button';
 import { ROUTES } from '@/config/routes';
 import { cn } from '@/lib/utils';
+import { useCurrentTime } from '@/shared/hooks/useCurrentTime';
 import {
     useOrderDetailQuery,
     useOrderTimelineQuery,
@@ -63,6 +64,7 @@ function Block({
 
 export default function BuyerOrderDetailPage({ params }: PageProps) {
     const { id } = use(params);
+    const now = useCurrentTime();
     const { data: order, isLoading, error } = useOrderDetailQuery(id);
     const { data: timeline } = useOrderTimelineQuery(id);
     const confirmDeliveredMutation = useConfirmDeliveredMutation(id);
@@ -110,7 +112,7 @@ export default function BuyerOrderDetailPage({ params }: PageProps) {
         !orderRefund &&
         (order.status === 'DELIVERED' || order.status === 'COMPLETED') &&
         !!order.deliveredAt &&
-        Date.now() - new Date(order.deliveredAt).getTime() <= 7 * 86_400_000;
+        now !== null && now - new Date(order.deliveredAt).getTime() <= 7 * 86_400_000;
     const isReviewable =
         order.status === 'COMPLETED' &&
         (!orderRefund || orderRefund.status !== 'APPROVED');

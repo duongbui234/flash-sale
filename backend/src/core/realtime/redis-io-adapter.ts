@@ -24,7 +24,7 @@ import type { Server, ServerOptions } from 'socket.io';
 type AdapterFn = ReturnType<typeof createAdapter>;
 
 export class RedisIoAdapter extends IoAdapter {
-    private readonly logger = new Logger(RedisIoAdapter.name);
+    protected readonly logger = new Logger(RedisIoAdapter.name);
     private adapterConstructor?: AdapterFn;
 
     constructor(app: INestApplicationContext) {
@@ -75,7 +75,7 @@ export class RedisIoAdapter extends IoAdapter {
      * @param options - Optional Socket.IO ServerOptions từ `@WebSocketGateway` decorator
      * @returns Socket.IO Server với adapter cluster-aware
      */
-    createIOServer(port: number, options?: ServerOptions): Server {
+    createIOServer(port: number | undefined, options?: ServerOptions): Server {
         // Tự cấu hình CORS qua FRONTEND_URL — đồng bộ với main.ts express CORS.
         const config = this.app.get(ConfigService);
         const frontendUrl = config.getOrThrow<string>('FRONTEND_URL');

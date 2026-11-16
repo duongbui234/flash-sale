@@ -10,7 +10,7 @@
         "--access-mode=restricted"
       ],
       "environment": {
-        "DATABASE_URI": "postgresql://claude_ro:password@localhost:5432/flashsale"
+        "DATABASE_URI": "{env:MCP_DATABASE_URI}"
       }
     },
     "redis-mcp-server": {
@@ -21,7 +21,7 @@
         "redis-mcp-server@latest",
         "redis-mcp-server",
         "--url",
-        "redis://claude_ro:password@localhost:6379/0"
+        "{env:MCP_REDIS_URI}"
       ]
     },
     "codegraph": {

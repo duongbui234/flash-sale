@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useFlashSaleSocket } from '../context/SocketProvider';
 import type {
     CampaignEndedPayload,
@@ -42,8 +42,10 @@ export function useFlashSaleSubscription(campaignId: string | null, handlers: Su
     const { socket } = useFlashSaleSocket();
     const handlersRef = useRef<SubscriptionHandlers>(handlers);
 
-    // Update ref every render — listener đọc current handlers, không bị stale.
-    handlersRef.current = handlers;
+    // Cập nhật trước khi browser nhận event, chỉ dùng handlers từ render đã commit.
+    useLayoutEffect(() => {
+        handlersRef.current = handlers;
+    }, [handlers]);
 
     useEffect(() => {
         if (!socket || !campaignId) return;

@@ -15,15 +15,18 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 11.1.2
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Build shared types
+        run: pnpm build:shared
 
       - name: Backend lint
         # Guard against OOM on CI runners (locally 8 GB default can also OOM on large TS graphs)
@@ -75,18 +78,21 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 11.1.2
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build shared types
+        run: pnpm build:shared
+
       - name: Run Prisma migrations (test DB)
-        run: pnpm --filter backend prisma migrate deploy
+        run: pnpm --filter backend exec prisma migrate deploy
 
       - name: Backend unit tests + coverage gate
         run: pnpm --filter backend test:ci
@@ -107,15 +113,18 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 11.1.2
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Build shared types
+        run: pnpm build:shared
 
       - name: Frontend build
         run: pnpm --filter frontend build
@@ -132,7 +141,15 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build backend Docker image
-        run: docker build -t flash-sale-backend ./backend
+        run: docker build -f backend/Dockerfile -t flash-sale-backend .
+
+      - name: Verify runtime dependencies and log directory
+        run: >-
+          docker run --rm --network none --entrypoint node flash-sale-backend -e
+          "require('@flash-sale/shared-types');
+          require('./dist/generated/prisma/client.js');
+          require('fs').accessSync('/app/logs', require('fs').constants.W_OK)"
+
 
       # TODO(phase17 Section F): enable when frontend/Dockerfile lands
       # - name: Build frontend Docker image

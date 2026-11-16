@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, Min, Max, IsString } from 'class-validator';
+import { IsInt, IsOptional, Min, Max } from 'class-validator';
 
 export class PaginationDto {
     @ApiPropertyOptional({ default: 1, minimum: 1, description: 'Trang hiện tại' })

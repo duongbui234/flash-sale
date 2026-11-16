@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { Minus, Plus, ShoppingBag, Zap, Heart, Share2, Truck, ShieldCheck, RotateCcw } from 'lucide-react';
@@ -27,18 +27,14 @@ export default function ProductDetailPage() {
 
     const { data: product, isPending, error } = useProductDetailQuery(id);
 
-    const [selectedSku, setSelectedSku] = useState<ProductSku | null>(null);
+    const [chosenSku, setSelectedSku] = useState<ProductSku | null>(null);
+    const selectedSku = product?.attributes.length === 0
+        ? product.skus.find((s: ProductSku) => s.status === 1) ?? null
+        : product?.skus.find((s: ProductSku) => s.id === chosenSku?.id) ?? null;
     const [quantity, setQuantity] = useState(1);
     const [activeImageIdx, setActiveImageIdx] = useState(0);
 
     const addToCart = useAddCartItemMutation();
-
-    useEffect(() => {
-        if (product && product.attributes.length === 0) {
-            const activeSku = product.skus.find((s: ProductSku) => s.status === 1);
-            if (activeSku) setSelectedSku(activeSku);
-        }
-    }, [product]);
 
     if (isPending) {
         return (

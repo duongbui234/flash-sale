@@ -139,7 +139,7 @@ export default function CheckoutPage() {
             if (paymentMethod === 'MOCK') {
                 router.push(ROUTES.PAYMENT.MOCK_PENDING(paymentResult.paymentId));
             } else {
-                window.location.href = paymentResult.paymentUrl;
+                window.location.assign(paymentResult.paymentUrl);
             }
         } catch (err) {
             handleSubmitError(err);
