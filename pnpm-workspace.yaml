@@ -25,6 +25,7 @@ overrides:
   'protobufjs@8': '^8.4.1'
   'fast-uri@3': '^3.1.7'
   'source-map-js@1': '^1.2.2'
+  'winston-elasticsearch@0.19.0>elastic-apm-node': '-'
 
 patchedDependencies:
   query-string@7.1.3: patches/query-string@7.1.3.patch

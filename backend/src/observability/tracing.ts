@@ -21,6 +21,20 @@ import { Logger } from '@nestjs/common';
 
 const logger = new Logger('OpenTelemetry');
 
+// Giữ các query mặc định và che thêm chữ ký/token của ứng dụng ở cả hai chiều HTTP.
+const redactedQueryParams = [
+    'sig',
+    'Signature',
+    'AWSAccessKeyId',
+    'X-Goog-Signature',
+    'X-Amz-Signature',
+    'X-Amz-Credential',
+    'X-Amz-Security-Token',
+    'vnp_SecureHash',
+    'token',
+    'access_token',
+];
+
 // W3C Trace Context standard — default propagator. Header "traceparent" + "tracestate".
 // Set explicitly để chắc chắn (auto-instrumentations-node mặc định cũng dùng W3C).
 propagation.setGlobalPropagator(new W3CTraceContextPropagator());
@@ -51,6 +65,8 @@ const sdkConfig: ConstructorParameters<typeof NodeSDK>[0] = {
             // http: bật để bridge incoming request → active context.
             '@opentelemetry/instrumentation-http': {
                 enabled: true,
+                redactedQueryParams,
+                redactedQueryParamsServer: redactedQueryParams,
                 // Bỏ qua healthcheck endpoint khỏi trace — giảm noise.
                 ignoreIncomingRequestHook: (req) => req.url === '/health' || req.url === '/metrics',
             },
