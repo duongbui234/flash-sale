@@ -87,6 +87,7 @@ services:
     restart: unless-stopped
 
   elasticsearch:
+    restart: unless-stopped
     build:
       context: ./docker/elasticsearch
       dockerfile: Dockerfile
