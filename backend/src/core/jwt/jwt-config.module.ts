@@ -1,6 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JwtModule } from '@nestjs/jwt';
+import { JwtModule, type JwtSignOptions } from '@nestjs/jwt';
 
 @Global() // ← Đăng ký 1 lần, dùng mọi nơi
 @Module({
@@ -9,7 +9,7 @@ import { JwtModule } from '@nestjs/jwt';
             inject: [ConfigService],
             useFactory: (configService: ConfigService) => ({
                 secret: configService.getOrThrow<string>('JWT_SECRET'),
-                signOptions: { expiresIn: configService.get<string>('JWT_ACCESS_EXP') as any },
+                signOptions: { expiresIn: configService.get<JwtSignOptions['expiresIn']>('JWT_ACCESS_EXP') },
             }),
         }),
     ],

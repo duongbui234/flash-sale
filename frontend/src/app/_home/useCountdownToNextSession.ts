@@ -1,19 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCurrentTime } from '@/shared/hooks/useCurrentTime';
 
 /**
  * Local countdown — picks the next session boundary (20:00 or 22:00).
  * Pure client clock, no backend dependency. Refreshes every second.
  */
 export function useCountdownToNextSession() {
-    const [now, setNow] = useState<Date | null>(null);
-
-    useEffect(() => {
-        setNow(new Date());
-        const id = setInterval(() => setNow(new Date()), 1000);
-        return () => clearInterval(id);
-    }, []);
+    const timestamp = useCurrentTime();
+    const now = timestamp === null ? null : new Date(timestamp);
 
     const target = (() => {
         if (!now) return null;

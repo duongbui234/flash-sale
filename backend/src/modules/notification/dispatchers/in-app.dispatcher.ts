@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/core/database/prisma.service';
-import { NotificationType } from 'src/generated/prisma/client';
+import { NotificationType, Prisma } from 'src/generated/prisma/client';
 import { SocketDispatcher } from './socket.dispatcher';
 import { NotificationPreferenceService } from '../services/notification-preference.service';
 
@@ -37,7 +37,7 @@ export class InAppDispatcher {
                 type: ctx.type,
                 title: ctx.title,
                 body: ctx.body,
-                metadata: ctx.metadata,
+                metadata: ctx.metadata as Prisma.InputJsonObject,
             },
             update: {},
         });

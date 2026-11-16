@@ -51,17 +51,15 @@ export default function SellerApplicationsTable() {
     const [rejectTarget, setRejectTarget] = useState<SellerApplication | null>(null);
     const [rejectReason, setRejectReason] = useState('');
 
-    const fetchApplications = async () => {
-        try {
-            const res = await sellerApplicationApi.getPending();
+    const fetchApplications = () => sellerApplicationApi.getPending()
+        .then((res) => {
             const items = res.data.applications || res.data || [];
             setApplications(Array.isArray(items) ? items : []);
-        } catch (error) {
+        })
+        .catch((error: unknown) => {
             console.error('Failed to fetch applications', error);
-        } finally {
-            setIsLoading(false);
-        }
-    };
+        })
+        .finally(() => setIsLoading(false));
 
     useEffect(() => {
         fetchApplications();

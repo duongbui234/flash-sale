@@ -1,9 +1,8 @@
 import { apiClient, rawClient } from './client';
 import { ROUTES } from '@/config/routes';
 
-// Lazy import để tránh circular dependency
-// auth.store import apiClient → apiClient import auth.store = circular!
-const getAuthStore = () => require('@/modules/auth/stores/auth.store').useAuthStore;
+import type { AppPermission } from '@flash-sale/shared-types';
+import { useAuthStore } from '@/modules/auth/stores/auth.store';
 
 // Phase 16 — CSRF double-submit cookie pattern.
 // Backend issues `XSRF-TOKEN` cookie (non-HttpOnly) on login/register/refresh.
@@ -23,7 +22,7 @@ function readCsrfToken(): string | undefined {
 // ─── Request Interceptor ────────────────────────────────────────────
 apiClient.interceptors.request.use(
     (config) => {
-        const token = getAuthStore().getState().accessToken;
+        const token = useAuthStore.getState().accessToken;
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
         }
@@ -43,11 +42,12 @@ apiClient.interceptors.request.use(
 
 // ─── Response Interceptor ───────────────────────────────────────────
 let isRefreshing = false;
-let failedQueue: Array<{ resolve: Function; reject: Function }> = [];
+let failedQueue: Array<{ resolve: (token: string | null) => void; reject: (error: unknown) => void }> = [];
 
-const processQueue = (error: any, token: string | null) => {
+const processQueue = (error: unknown, token: string | null) => {
     failedQueue.forEach((promise) => {
-        error ? promise.reject(error) : promise.resolve(token);
+        if (error) promise.reject(error);
+        else promise.resolve(token);
     });
     failedQueue = [];
 };
@@ -59,7 +59,7 @@ apiClient.interceptors.response.use(
 
         if (error.response?.status === 401 && !originalRequest._retry) {
             if (isRefreshing) {
-                return new Promise((resolve, reject) => {
+                return new Promise<string | null>((resolve, reject) => {
                     failedQueue.push({ resolve, reject });
                 }).then((token) => {
                     originalRequest.headers.Authorization = `Bearer ${token}`;
@@ -71,11 +71,11 @@ apiClient.interceptors.response.use(
             isRefreshing = true;
 
             try {
-                const res = await rawClient.post<{ data: { accessToken: string; permissions: string[] } }>('/auth/refresh');
+                const res = await rawClient.post<{ data: { accessToken: string; permissions: AppPermission[] } }>('/auth/refresh');
                 const { accessToken, permissions } = res.data.data;
                 const payload = JSON.parse(atob(accessToken.split('.')[1]));
 
-                getAuthStore().getState().setAuth(
+                useAuthStore.getState().setAuth(
                     { id: payload.sub, role: payload.role, permissions },
                     accessToken,
                 );
@@ -85,7 +85,7 @@ apiClient.interceptors.response.use(
                 return apiClient(originalRequest);
             } catch (refreshError) {
                 processQueue(refreshError, null);
-                getAuthStore().getState().clearAuth();
+                useAuthStore.getState().clearAuth();
                 window.location.href = ROUTES.AUTH.LOGIN;
                 return Promise.reject(refreshError);
             } finally {

@@ -26,5 +26,5 @@ export const productService = {
 
     getById: (id: string): Promise<Product> => unwrap(apiClient.get(`/products/${id}`)),
 
-    create: (data: any) => apiClient.post('/products', data),
+    create: (data: unknown) => apiClient.post('/products', data),
 };
