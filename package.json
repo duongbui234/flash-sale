@@ -33,6 +33,6 @@
             "backend/node_modules/.bin/eslint --fix --config backend/eslint.config.mjs"
         ],
         "!backend/src/generated/**": []
-    }
+    },
+    "packageManager": "pnpm@11.1.2"
 }
-

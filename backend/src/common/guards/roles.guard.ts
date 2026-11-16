@@ -4,7 +4,6 @@ import { Observable } from 'rxjs';
 import { RoleType } from 'src/shared/constants/role.constant';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 import { Request } from 'express';
-import { Role } from 'src/generated/prisma/enums';
 
 @Injectable()
 export class RoleGuard implements CanActivate {

@@ -1,3 +1,4 @@
+import { configureTestDatabase } from '../../src/shared/testing/test-database-url';
 import { execSync } from 'child_process';
 import * as path from 'path';
 import { Client } from 'pg';
@@ -5,19 +6,15 @@ import Redis from 'ioredis';
 
 export default async function globalSetup(): Promise<void> {
     const backendDir = path.resolve(__dirname, '../../');
-    const dbUrl = 'postgresql://root:password@localhost:5432/flash_sale_test';
-    const env = {
-        ...process.env,
-        NODE_ENV: 'test',
-        DATABASE_URL: `${dbUrl}?schema=public`,
-        DIRECT_URL: `${dbUrl}?schema=public`,
-    };
+    // Jest workers và migrate/seed phải dùng cùng DB đã được kiểm tra.
+    const dbUrl = configureTestDatabase(process.env);
+    const env = { ...process.env };
 
     // Apply any pending migrations idempotently
     execSync('npx prisma migrate deploy', {
         cwd: backendDir,
         stdio: 'inherit',
-        env: { ...env, DIRECT_URL: `${dbUrl}?schema=public` },
+        env,
     });
 
     // Truncate all test data in dependency order

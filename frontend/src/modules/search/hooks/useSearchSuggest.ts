@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { searchService } from '../services/searchService';
 import type { SearchSuggestResponse } from '../types/search.types';
 
@@ -8,39 +8,36 @@ import type { SearchSuggestResponse } from '../types/search.types';
  * tránh race conditions khi user gõ nhanh hơn network.
  */
 export function useSearchSuggest(query: string, debounceMs = 250) {
-    const [data, setData] = useState<SearchSuggestResponse | null>(null);
-    const [isLoading, setLoading] = useState(false);
-    const abortRef = useRef<AbortController | null>(null);
-    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [result, setResult] = useState<{
+        query: string;
+        data: SearchSuggestResponse | null;
+        isLoading: boolean;
+    }>({ query, data: null, isLoading: false });
+
+    if (result.query !== query) {
+        setResult({ query, data: null, isLoading: false });
+    }
 
     useEffect(() => {
-        if (query.trim().length < 2) {
-            setData(null);
-            setLoading(false);
-            return;
-        }
-        if (timerRef.current) clearTimeout(timerRef.current);
-        if (abortRef.current) abortRef.current.abort();
-
-        timerRef.current = setTimeout(async () => {
-            const ac = new AbortController();
-            abortRef.current = ac;
-            setLoading(true);
+        if (query.trim().length < 2) return;
+        const ac = new AbortController();
+        const timer = setTimeout(async () => {
+            setResult({ query, data: null, isLoading: true });
             try {
-                const res = await searchService.suggest(query, ac.signal);
-                if (!ac.signal.aborted) setData(res);
+                const data = await searchService.suggest(query, ac.signal);
+                if (!ac.signal.aborted) setResult({ query, data, isLoading: false });
             } catch {
                 // Abort hoặc network — ignore.
-            } finally {
-                if (!ac.signal.aborted) setLoading(false);
+                if (!ac.signal.aborted) setResult({ query, data: null, isLoading: false });
             }
         }, debounceMs);
 
         return () => {
-            if (timerRef.current) clearTimeout(timerRef.current);
-            if (abortRef.current) abortRef.current.abort();
+            clearTimeout(timer);
+            ac.abort();
         };
     }, [query, debounceMs]);
 
-    return { data, isLoading };
+    const isCurrent = query.trim().length >= 2 && result.query === query;
+    return { data: isCurrent ? result.data : null, isLoading: isCurrent && result.isLoading };
 }
