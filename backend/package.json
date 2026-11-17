@@ -22,6 +22,7 @@
         "test:unit": "jest",
         "test:unit:cov": "jest --coverage",
         "test:int": "NODE_OPTIONS=--experimental-vm-modules jest --config ./test/integration/jest-integration.json --runInBand",
+        "test:int:realtime": "node --test test/realtime/runner.test.cjs && bash test/realtime/run.sh",
         "test:e2e": "NODE_OPTIONS=--experimental-vm-modules jest --config ./test/jest-e2e.json --runInBand",
         "test:ci": "jest --coverage --ci --reporters=default --reporters=jest-junit",
         "smoke:phase11:01": "tsx scripts/phase11-smoke/01-index-bootstrap.ts",

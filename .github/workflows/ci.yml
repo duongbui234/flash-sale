@@ -105,6 +105,42 @@ jobs:
       # - name: Backend E2E tests
       #   run: pnpm --filter backend test:e2e
 
+  realtime-integration:
+    name: Socket.IO integration with isolated Redis
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.1.2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare dedicated test Redis image
+        timeout-minutes: 2
+        run: docker pull redis:7-alpine
+
+      - name: Socket.IO integration gates (no retry)
+        timeout-minutes: 4
+        run: pnpm --filter backend test:int:realtime
+
+      - name: Upload realtime integration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: realtime-integration-evidence
+          path: .superpowers/evidence/socketio-redis-ci.*
+          include-hidden-files: true
+          retention-days: 7
+
   frontend-build:
     name: Frontend build
     runs-on: ubuntu-latest
@@ -135,7 +171,7 @@ jobs:
 
   build:
     name: Docker build check
-    needs: [lint, backend-test, frontend-build]
+    needs: [lint, backend-test, realtime-integration, frontend-build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
