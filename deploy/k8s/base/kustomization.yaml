@@ -10,6 +10,7 @@ resources:
   - pdb.yaml
   - hpa.yaml
   - ingress.yaml
+  - ingress-docs.yaml
 labels:
   - pairs:
       app: flash-sale-api

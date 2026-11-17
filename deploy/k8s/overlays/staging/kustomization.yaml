@@ -13,6 +13,16 @@ patches:
         value: 2
   - target:
       kind: Ingress
+      name: flash-sale-api-docs
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: api.staging.flashsale.vn
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: api.staging.flashsale.vn
+  - target:
+      kind: Ingress
       name: flash-sale-api
     patch: |-
       - op: replace
