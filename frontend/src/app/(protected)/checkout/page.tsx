@@ -149,10 +149,13 @@ export default function CheckoutPage() {
     function handleSubmitError(err: unknown) {
         if (axios.isAxiosError(err)) {
             const status = err.response?.status;
-            const code = (err.response?.data as { error?: { code?: string } })?.error?.code;
-            const msg = (err.response?.data as { msg?: string })?.msg;
+            // Body lỗi của BE: { msg, message, code, details, correlationId }
+            const data = err.response?.data as { code?: string; msg?: string } | undefined;
+            const code = data?.code;
+            const msg = data?.msg;
 
-            if (status === 422 || code === 'OUT_OF_STOCK') {
+            // 422 CART_VALIDATION_FAILED: SKU/shop ngừng bán; 409 OUT_OF_STOCK_AT_RESERVE: hết hàng lúc giữ kho
+            if (status === 422 || code === 'OUT_OF_STOCK_AT_RESERVE') {
                 toast.error(msg || 'Có sản phẩm hết hàng. Vui lòng kiểm tra giỏ hàng.', {
                     action: {
                         label: 'Xem giỏ hàng',

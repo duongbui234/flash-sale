@@ -1,11 +1,80 @@
 import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus, Inject } from '@nestjs/common';
-import { ResponseDto } from 'src/shared/dto/response.dto';
 import { Request, Response } from 'express';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
 import { Logger } from 'winston';
+import { RequestContext } from '../middleware/request-context';
 
-interface HttpExceptionBody {
-    message?: string | string[];
+/**
+ * Body lỗi trả về client. Giữ `success/data/msg` cho code FE cũ đang đọc `msg`,
+ * đồng thời thêm field ổn định để FE xử lý theo mã lỗi thay vì theo câu chữ:
+ *   - `message`: trùng `msg` (FE đọc `data.message` vẫn ra câu lỗi)
+ *   - `code`: mã lỗi nghiệp vụ (vd FLASH_SALE_OUT_OF_STOCK) hoặc tên HTTP status
+ *   - `errors`: toàn bộ lỗi validation (trước đây chỉ giữ phần tử đầu)
+ *   - `details`: field bổ sung của exception (skuId, maxUserPerSku, validation…)
+ *   - `correlationId`: để tra log của đúng request này
+ */
+export interface ErrorResponseBody {
+    success: false;
+    data: null;
+    msg: string;
+    message: string;
+    code: string;
+    statusCode: number;
+    errors?: string[];
+    details?: Record<string, unknown>;
+    correlationId: string;
+}
+
+const RESERVED_KEYS = new Set(['code', 'message', 'error', 'statusCode']);
+
+/** Tên enum HttpStatus cho status code, vd 404 → "NOT_FOUND". */
+function statusName(status: number): string {
+    const name = (HttpStatus as unknown as Record<number, string | undefined>)[status];
+    return name ?? 'ERROR';
+}
+
+export function buildErrorBody(exception: unknown, correlationId: string): ErrorResponseBody {
+    if (!(exception instanceof HttpException)) {
+        return {
+            success: false,
+            data: null,
+            msg: 'Internal server error',
+            message: 'Internal server error',
+            code: 'INTERNAL_SERVER_ERROR',
+            statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+            correlationId,
+        };
+    }
+
+    const status = exception.getStatus();
+    const res = exception.getResponse();
+    const body: Record<string, unknown> = typeof res === 'string' ? { message: res } : (res as Record<string, unknown>);
+
+    const rawMessage = body.message;
+    const errors = Array.isArray(rawMessage) ? rawMessage.map(String) : undefined;
+    const message =
+        errors?.[0] ?? (typeof rawMessage === 'string' && rawMessage.length > 0 ? rawMessage : exception.message);
+
+    const code =
+        typeof body.code === 'string' && body.code.length > 0
+            ? body.code
+            : errors && status === 400
+              ? 'VALIDATION_FAILED'
+              : statusName(status);
+
+    const extra = Object.fromEntries(Object.entries(body).filter(([k]) => !RESERVED_KEYS.has(k)));
+
+    return {
+        success: false,
+        data: null,
+        msg: message,
+        message,
+        code,
+        statusCode: status,
+        ...(errors ? { errors } : {}),
+        ...(Object.keys(extra).length > 0 ? { details: extra } : {}),
+        correlationId,
+    };
 }
 
 // Để trống @Catch() nghĩa là bắt TẤT CẢ mọi loại lỗi trên đời (Kể cả sập Database)
@@ -18,20 +87,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
         const response = ctx.getResponse<Response>();
         const request = ctx.getRequest<Request>();
 
-        let status = HttpStatus.INTERNAL_SERVER_ERROR;
-        let message = 'Internal server error';
-
-        if (exception instanceof HttpException) {
-            const res = exception.getResponse();
-            status = exception.getStatus();
-            if (typeof res === 'string') {
-                message = res;
-            } else {
-                const body = res as HttpExceptionBody;
-                const msg = body.message;
-                message = Array.isArray(msg) ? msg[0] : (msg ?? exception.message);
-            }
-        } else {
+        if (!(exception instanceof HttpException)) {
             // Log lỗi 500 qua Winston để có correlationId + structured JSON → ship lên log aggregator
             this.logger.error('Unhandled exception', {
                 error: exception instanceof Error ? exception.message : String(exception),
@@ -41,6 +97,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
             });
         }
 
-        response.status(status).json(ResponseDto.error(null, message));
+        const body = buildErrorBody(exception, RequestContext.getCorrelationId());
+        response.status(body.statusCode).json(body);
     }
 }
