@@ -100,7 +100,6 @@ export class CategoryService {
     }
 
     // Trả về danh sách descendant IDs (không kèm chính node, không load full Category objects).
-    // Dùng cho cross-module filter (ví dụ ProductService.findAllCursor).
     async getDescendantIds(rootId: string): Promise<string[]> {
         const rows = await this.prisma.categoryClosure.findMany({
             where: { ancestorId: rootId, depth: { gt: 0 } },

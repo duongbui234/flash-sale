@@ -26,7 +26,12 @@ export class ProductViewRepository {
         const where: Prisma.ProductViewWhereInput = {
             deleted: 0,
             ...(opts.includeHidden ? {} : { status: 1 }),
-            ...(opts.categoryId ? { categoryId: opts.categoryId } : {}),
+            // Chọn 1 danh mục = lấy cả danh mục con. category_path chứa mọi ancestor kể cả
+            // chính nó (closure self-row, GIN idx_pv_category_path). Giữ thêm nhánh
+            // categoryId cho row chưa rebuild từ trước khi có category_path.
+            ...(opts.categoryId
+                ? { OR: [{ categoryId: opts.categoryId }, { categoryPath: { has: opts.categoryId } }] }
+                : {}),
             ...(opts.shopId ? { shopId: opts.shopId } : {}),
             ...(opts.isFlashSale !== undefined ? { isFlashSale: opts.isFlashSale } : {}),
             ...(opts.minPrice !== undefined || opts.maxPrice !== undefined

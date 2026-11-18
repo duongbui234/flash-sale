@@ -6,15 +6,12 @@ import { Prisma } from 'src/generated/prisma/client';
 import { ProductService } from './product.service';
 import { ProductRepository } from './product.repository';
 import { ShopRepository } from '../shop/shop.repository';
-import { CategoryService } from '../category/category.service';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { UpdateSkuDto } from './dto/update-sku.dto';
-import { ListProductsDto } from './dto/list-products.dto';
 import { Role } from 'src/shared/constants/role.constant';
-import { encodeCursor } from 'src/shared/utils/cursor';
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -60,14 +57,12 @@ describe('ProductService', () => {
     let service: ProductService;
     let productRepo: DeepMockProxy<ProductRepository>;
     let shopRepo: DeepMockProxy<ShopRepository>;
-    let categoryService: DeepMockProxy<CategoryService>;
     let prisma: DeepMockProxy<PrismaService>;
     let outbox: DeepMockProxy<OutboxWriterService>;
 
     beforeEach(async () => {
         productRepo = mockDeep<ProductRepository>();
         shopRepo = mockDeep<ShopRepository>();
-        categoryService = mockDeep<CategoryService>();
         prisma = mockDeep<PrismaService>();
         outbox = mockDeep<OutboxWriterService>();
 
@@ -76,7 +71,6 @@ describe('ProductService', () => {
                 ProductService,
                 { provide: ProductRepository, useValue: productRepo },
                 { provide: ShopRepository, useValue: shopRepo },
-                { provide: CategoryService, useValue: categoryService },
                 { provide: PrismaService, useValue: prisma },
                 { provide: OutboxWriterService, useValue: outbox },
             ],
@@ -235,100 +229,6 @@ describe('ProductService', () => {
 
             expect(productRepo.findAll).toHaveBeenCalledWith(2, 10);
             expect(res).toBe(result);
-        });
-    });
-
-    // =========================================================================
-    // findAllCursor
-    // =========================================================================
-    describe('findAllCursor', () => {
-        it('returns first page when no cursor is given', async () => {
-            const products = [makeProduct(), makeProduct({ id: 'prod-2', createdAt: new Date('2026-01-02') })];
-            productRepo.findAllCursor.mockResolvedValue(products as never);
-            categoryService.getDescendantIds.mockResolvedValue([]);
-
-            const query: ListProductsDto = { limit: 20 };
-            const result = await service.findAllCursor(query);
-
-            expect(productRepo.findAllCursor).toHaveBeenCalledWith(null, 20, { categoryIds: undefined });
-            expect(result.items).toHaveLength(2);
-            expect(result.hasMore).toBe(false);
-            expect(result.nextCursor).toBeNull();
-        });
-
-        it('returns nextCursor when hasMore (limit+1 rows returned)', async () => {
-            const limit = 2;
-            // 3 rows returned → hasMore=true
-            const rows = [
-                makeProduct({ id: 'p1', createdAt: new Date('2026-01-03') }),
-                makeProduct({ id: 'p2', createdAt: new Date('2026-01-02') }),
-                makeProduct({ id: 'p3', createdAt: new Date('2026-01-01') }),
-            ];
-            productRepo.findAllCursor.mockResolvedValue(rows as never);
-
-            const query: ListProductsDto = { limit };
-            const result = await service.findAllCursor(query);
-
-            expect(result.hasMore).toBe(true);
-            expect(result.items).toHaveLength(2);
-            expect(result.nextCursor).not.toBeNull();
-        });
-
-        it('throws BadRequest on invalid cursor string', async () => {
-            const query: ListProductsDto = { cursor: 'not-valid-base64' };
-
-            await expect(service.findAllCursor(query)).rejects.toThrow(BadRequestException);
-        });
-
-        it('decodes valid cursor and passes to repository', async () => {
-            const cursorPayload = { id: 'prod-uuid-1', createdAt: new Date('2026-01-01T00:00:00Z') };
-            const encoded = encodeCursor(cursorPayload);
-            productRepo.findAllCursor.mockResolvedValue([] as never);
-
-            const query: ListProductsDto = { cursor: encoded, limit: 10 };
-            await service.findAllCursor(query);
-
-            expect(productRepo.findAllCursor).toHaveBeenCalledWith(
-                expect.objectContaining({ id: 'prod-uuid-1' }),
-                10,
-                expect.anything(),
-            );
-        });
-
-        it('clamps limit to 100 max', async () => {
-            productRepo.findAllCursor.mockResolvedValue([] as never);
-
-            await service.findAllCursor({ limit: 999 });
-
-            expect(productRepo.findAllCursor).toHaveBeenCalledWith(null, 100, expect.anything());
-        });
-
-        it('clamps limit to 1 min', async () => {
-            productRepo.findAllCursor.mockResolvedValue([] as never);
-
-            await service.findAllCursor({ limit: 0 });
-
-            expect(productRepo.findAllCursor).toHaveBeenCalledWith(null, 1, expect.anything());
-        });
-
-        it('expands category filter to descendants', async () => {
-            categoryService.getDescendantIds.mockResolvedValue(['child-1', 'child-2']);
-            productRepo.findAllCursor.mockResolvedValue([] as never);
-
-            await service.findAllCursor({ categoryId: 'root-cat' });
-
-            expect(categoryService.getDescendantIds).toHaveBeenCalledWith('root-cat');
-            expect(productRepo.findAllCursor).toHaveBeenCalledWith(null, 20, {
-                categoryIds: ['root-cat', 'child-1', 'child-2'],
-            });
-        });
-
-        it('uses default limit of 20 when not specified', async () => {
-            productRepo.findAllCursor.mockResolvedValue([] as never);
-
-            await service.findAllCursor({});
-
-            expect(productRepo.findAllCursor).toHaveBeenCalledWith(null, 20, { categoryIds: undefined });
         });
     });
 

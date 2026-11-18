@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
-import { CursorPayload } from 'src/shared/utils/cursor';
 import { CreateAttributeDto, CreateProductDto, CreateSkuDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 
@@ -82,35 +81,6 @@ export class ProductRepository {
             this.prisma.product.count({ where }),
         ]);
         return { data, total };
-    }
-
-    async findAllCursor(cursor: CursorPayload | null, limit: number, filters?: { categoryIds?: string[] }) {
-        // Keyset pagination: (createdAt DESC, id DESC). Composite key để stable khi trùng createdAt.
-        const baseWhere: Prisma.ProductWhereInput = { deleted: 0, shop: { status: 1 } };
-        if (filters?.categoryIds?.length) {
-            baseWhere.categoryId = { in: filters.categoryIds };
-        }
-
-        const where: Prisma.ProductWhereInput = cursor
-            ? {
-                  AND: [
-                      baseWhere,
-                      {
-                          OR: [
-                              { createdAt: { lt: cursor.createdAt } },
-                              { createdAt: cursor.createdAt, id: { lt: cursor.id } },
-                          ],
-                      },
-                  ],
-              }
-            : baseWhere;
-
-        return this.prisma.product.findMany({
-            where,
-            include: { skus: { where: { status: 1 } } },
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-            take: limit + 1,
-        });
     }
 
     async searchSkus(q: string | undefined, limit: number) {
