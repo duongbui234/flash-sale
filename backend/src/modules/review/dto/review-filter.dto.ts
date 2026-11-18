@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { ToBoolean } from 'src/common/decorators/to-boolean.decorator';
 
 export enum ReviewSort {
     RECENT = 'recent',
@@ -20,13 +21,13 @@ export class ReviewFilterDto {
 
     @ApiPropertyOptional()
     @IsOptional()
-    @Type(() => Boolean)
+    @ToBoolean()
     @IsBoolean()
     hasMedia?: boolean;
 
     @ApiPropertyOptional()
     @IsOptional()
-    @Type(() => Boolean)
+    @ToBoolean()
     @IsBoolean()
     hasReply?: boolean;
 

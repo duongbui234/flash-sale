@@ -2,6 +2,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsEnum, IsOptional, IsPositive, IsUUID } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { CursorPaginationDto } from 'src/shared/dto/cursor-pagination.dto';
+import { ToBoolean } from 'src/common/decorators/to-boolean.decorator';
 
 export enum ProductListSort {
     RECENT = 'recent',
@@ -26,7 +27,7 @@ export class ListProductsDto extends CursorPaginationDto {
 
     @ApiPropertyOptional({ description: 'Chỉ lấy product đang trong flash sale' })
     @IsOptional()
-    @Type(() => Boolean)
+    @ToBoolean()
     @IsBoolean()
     isFlashSale?: boolean;
 

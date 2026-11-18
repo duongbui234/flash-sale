@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Matches, MaxLength, Min } from 'class-validator';
+import { ToBoolean } from 'src/common/decorators/to-boolean.decorator';
 
 export enum SearchSortOption {
     RELEVANCE = 'relevance',
@@ -47,7 +48,7 @@ export class SearchQueryDto {
     shopId?: string;
 
     @IsOptional()
-    @Type(() => Boolean)
+    @ToBoolean()
     @IsBoolean()
     isFlashSale?: boolean;
 
