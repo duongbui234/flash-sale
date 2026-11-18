@@ -5,7 +5,6 @@ import {
     ConnectedSocket,
     MessageBody,
     OnGatewayConnection,
-    OnGatewayDisconnect,
     OnGatewayInit,
     SubscribeMessage,
     WebSocketGateway,
@@ -17,8 +16,8 @@ import type { Server, Socket } from 'socket.io';
 // FlashSaleGateway — Socket.IO namespace `/flash-sale`.
 //
 // Trách nhiệm:
-//   - Auth qua JWT trong handshake.auth.token (verify → set client.userId)
-//   - Track userSockets cho multi-tab fanout
+//   - Auth qua JWT trong handshake.auth.token (verify → join user room)
+//   - User room cho multi-tab fanout xuyên pod
 //   - Subscribe campaign room cho buyer
 //   - Server-side push: checkout_ready, stock_update, queue_position, campaign_ended,
 //     order_result
@@ -26,10 +25,6 @@ import type { Server, Socket } from 'socket.io';
 // Multi-instance scaling: RedisIoAdapter đã wire ở main.ts → mọi emit() tự
 // động propagate qua Redis Pub/Sub tới các pod khác.
 // ============================================================================
-
-interface AuthenticatedSocket extends Socket {
-    userId?: string;
-}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -45,14 +40,11 @@ interface JwtPayload {
     namespace: '/flash-sale',
     // CORS được cấu hình trong RedisIoAdapter.createIOServer
 })
-export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
+export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection {
     @WebSocketServer()
     server!: Server;
 
     private readonly logger = new Logger(FlashSaleGateway.name);
-
-    /** Map<userId, Set<socketId>> — fanout xuống tất cả tab user đang mở. */
-    private readonly userSockets = new Map<string, Set<string>>();
 
     constructor(
         private readonly jwtService: JwtService,
@@ -74,14 +66,13 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection, OnG
      *   1. Đọc JWT từ `client.handshake.auth.token` (FE truyền lúc `io(url, { auth: { token }})`).
      *      Fallback `Authorization: Bearer <token>` header nếu auth field không có.
      *   2. `jwtService.verifyAsync()` decode + validate signature.
-     *   3. Set `client.userId` để server-side push targeted về sau dùng được.
-     *   4. Track `userSockets` Map (1 user có thể mở nhiều tab → nhiều socketId).
+     *   3. Join `user:{userId}` để push tới mọi tab của user qua Redis adapter.
      *
      * Fail bất kỳ bước nào → `client.disconnect()` ngay.
      *
-     * @param client - Socket instance, augmented với optional `userId` field
+     * @param client - Socket instance
      */
-    async handleConnection(client: AuthenticatedSocket): Promise<void> {
+    async handleConnection(client: Socket): Promise<void> {
         try {
             const headerAuth = client.handshake.headers?.authorization;
             const token =
@@ -108,31 +99,13 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection, OnG
                 return;
             }
 
-            client.userId = userId;
-            const set = this.userSockets.get(userId) ?? new Set<string>();
-            set.add(client.id);
-            this.userSockets.set(userId, set);
+            await client.join(`user:${userId}`);
 
             this.logger.debug(`Socket connected: ${client.id} (user ${userId})`);
         } catch (err) {
             this.logger.debug(`Reject socket ${client.id}: ${(err as Error).message}`);
             client.disconnect();
         }
-    }
-
-    /**
-     * Hook chạy khi client disconnect (đóng tab, mất mạng, server kick...).
-     *
-     * Cleanup `userSockets` Map — tránh memory leak. Nếu user đó hết socket nào → xoá entry.
-     *
-     * @param client - Socket vừa disconnect
-     */
-    handleDisconnect(client: AuthenticatedSocket): void {
-        if (!client.userId) return;
-        const sockets = this.userSockets.get(client.userId);
-        if (!sockets) return;
-        sockets.delete(client.id);
-        if (sockets.size === 0) this.userSockets.delete(client.userId);
     }
 
     // ── Client → Server events ────────────────────────────────────────
@@ -148,10 +121,7 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection, OnG
      * @returns Ack `{ event: 'subscribed', data: { campaignId } }` — Socket.IO callback pattern
      */
     @SubscribeMessage('subscribe_campaign')
-    async onSubscribeCampaign(
-        @ConnectedSocket() client: AuthenticatedSocket,
-        @MessageBody() body: { campaignId: string },
-    ) {
+    async onSubscribeCampaign(@ConnectedSocket() client: Socket, @MessageBody() body: { campaignId: string }) {
         const cid = body?.campaignId;
         if (typeof cid !== 'string' || !UUID_RE.test(cid)) {
             return { event: 'error', data: { reason: 'INVALID_CAMPAIGN_ID' } };
@@ -167,10 +137,7 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection, OnG
      * @param body - `{ campaignId }`
      */
     @SubscribeMessage('unsubscribe_campaign')
-    async onUnsubscribeCampaign(
-        @ConnectedSocket() client: AuthenticatedSocket,
-        @MessageBody() body: { campaignId: string },
-    ) {
+    async onUnsubscribeCampaign(@ConnectedSocket() client: Socket, @MessageBody() body: { campaignId: string }) {
         const cid = body?.campaignId;
         if (typeof cid !== 'string' || !UUID_RE.test(cid)) {
             return { event: 'error', data: { reason: 'INVALID_CAMPAIGN_ID' } };
@@ -256,20 +223,13 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection, OnG
     }
 
     /**
-     * Helper internal — fanout 1 event tới tất cả socketId của 1 userId.
-     *
-     * Tại sao không dùng room `user:{userId}`? Vì cần emit đến socket cụ thể (không broadcast),
-     * Map lookup O(1) nhanh hơn Redis adapter pubsub round-trip.
+     * Fanout tới mọi tab của user, kể cả socket ở pod khác qua Redis adapter.
      *
      * @param userId - Target user
      * @param event - Tên event Socket.IO
      * @param payload - Bất kỳ JSON-serializable payload nào
      */
     private emitToUser(userId: string, event: string, payload: unknown): void {
-        const sockets = this.userSockets.get(userId);
-        if (!sockets || sockets.size === 0) return;
-        for (const socketId of sockets) {
-            this.server.to(socketId).emit(event, payload);
-        }
+        this.server.to(`user:${userId}`).emit(event, payload);
     }
 }

@@ -141,9 +141,9 @@ export class NotificationDispatchConsumer extends BaseConsumer {
                 const result = await this.inApp.send({ eventId, userId, type: spec.type, title, body, metadata });
                 notificationId = result.notificationId;
             }
-            // SOCKET-only spec — không có IN_APP, vẫn cần emit socket trực tiếp (ephemeral)
+            // Không lưu IN_APP (do spec hoặc preference) thì vẫn gửi SOCKET nếu bật.
             if (
-                !spec.channels.includes('IN_APP') &&
+                notificationId === null &&
                 spec.channels.includes('SOCKET') &&
                 (await this.prefs.isEnabled(userId, spec.type, 'SOCKET'))
             ) {
