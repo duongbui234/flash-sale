@@ -1,5 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/core/database/prisma.service';
+import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
+import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
+import { SEARCH_ROUTING_KEYS, type CategoryMovedPayload } from '@modules/search/constants/search-events';
 import { CreateCategoryDto } from './dto/create-category.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { MoveCategoryDto } from './dto/move-category.dto';
@@ -21,7 +24,10 @@ export interface CategoryTreeNode extends CategoryRow {
 
 @Injectable()
 export class CategoryService {
-    constructor(private readonly prisma: PrismaService) {}
+    constructor(
+        private readonly prisma: PrismaService,
+        private readonly outbox: OutboxWriterService,
+    ) {}
 
     async create(dto: CreateCategoryDto) {
         const existing = await this.prisma.category.findUnique({ where: { slug: dto.slug } });
@@ -97,15 +103,6 @@ export class CategoryService {
             orderBy: [{ depth: 'asc' }],
         });
         return closures.map((c) => ({ ...c.descendant, depth: c.depth }));
-    }
-
-    // Trả về danh sách descendant IDs (không kèm chính node, không load full Category objects).
-    async getDescendantIds(rootId: string): Promise<string[]> {
-        const rows = await this.prisma.categoryClosure.findMany({
-            where: { ancestorId: rootId, depth: { gt: 0 } },
-            select: { descendantId: true },
-        });
-        return rows.map((r) => r.descendantId);
     }
 
     async getBreadcrumb(id: string) {
@@ -194,6 +191,32 @@ export class CategoryService {
             await tx.category.update({
                 where: { id },
                 data: { parentId: dto.newParentId ?? null },
+            });
+
+            // product_view.category_path là bản denormalize của closure (ancestors,
+            // root → chính nó). Listing và search lọc theo cột này, nên phải sửa cho
+            // mọi sản phẩm trong cây con ngay trong tx: cùng commit với closure mới.
+            // Một UPDATE theo tập, cùng biểu thức với buildProductViewSelectSQL.
+            await tx.$executeRaw`
+                UPDATE "catalog"."product_view" pv
+                SET "category_path" = COALESCE((
+                        SELECT array_agg(cc.ancestor_id ORDER BY cc.depth DESC)
+                        FROM "catalog"."category_closures" cc
+                        WHERE cc.descendant_id = pv.category_id
+                    ), ARRAY[]::uuid[]),
+                    "updated_at" = NOW()
+                WHERE pv.category_id IN (
+                    SELECT descendant_id FROM "catalog"."category_closures" WHERE ancestor_id = ${id}
+                )
+            `;
+
+            // Document ES lấy categoryPath từ product_view → báo search reindex cây con.
+            // Một event cho cả cây thay vì một event mỗi sản phẩm (cây lớn có hàng chục nghìn).
+            await this.outbox.writeEvent(tx, {
+                aggregateType: OUTBOX_AGGREGATE_TYPES.SEARCH_SYNC,
+                aggregateId: id,
+                eventType: SEARCH_ROUTING_KEYS.CATEGORY_MOVED,
+                payload: { categoryId: id, cursor: null } satisfies CategoryMovedPayload,
             });
 
             return tx.category.findUnique({ where: { id } });

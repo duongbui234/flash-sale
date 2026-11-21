@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { OutboxModule } from '@modules/outbox/outbox.module';
 import { ProductViewModule } from '@modules/product-view/product-view.module';
 import { elasticsearchClientProvider } from './infrastructure/elasticsearch-client.provider';
 import { ElasticsearchHealthIndicator } from './infrastructure/elasticsearch.health';
@@ -19,6 +20,7 @@ import { SearchCacheService } from './services/search-cache.service';
 import { SearchLogService } from './services/search-log.service';
 import { SearchLogPartitionService } from './services/search-log-partition.service';
 import { SearchSyncConsumer } from './consumers/search-sync.consumer';
+import { SearchCategoryMovedConsumer } from './consumers/search-category-moved.consumer';
 
 // MessagingModule là @Global() → AmqpConnection + ProcessedEventService inject sẵn,
 // không cần import. RedisModule + PrismaModule cũng @Global() — SuggestService /
@@ -29,7 +31,7 @@ import { SearchSyncConsumer } from './consumers/search-sync.consumer';
 //   - Slice 4: Read-path (SearchService + SuggestService + PopularService + SearchController).
 //   - Slice 7: Analytics (SearchLogService fire-and-forget + SearchLogPartitionService monthly cron).
 @Module({
-    imports: [ProductViewModule],
+    imports: [ProductViewModule, OutboxModule],
     controllers: [SearchAdminController, SearchController],
     providers: [
         elasticsearchClientProvider,
@@ -41,6 +43,7 @@ import { SearchSyncConsumer } from './consumers/search-sync.consumer';
         SearchBackfillService,
         SearchDlqService,
         SearchSyncConsumer,
+        SearchCategoryMovedConsumer,
         SearchService,
         SearchSuggestService,
         SearchPopularService,
