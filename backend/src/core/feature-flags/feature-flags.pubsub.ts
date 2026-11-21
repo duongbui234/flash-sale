@@ -13,6 +13,7 @@ export class FeatureFlagsPubSub implements OnModuleInit, OnModuleDestroy {
     private subscriber!: Redis;
     private readonly channel: string;
     private readonly handlers: Set<InvalidationHandler> = new Set();
+    private readonly reconnectHandlers: Set<() => void> = new Set();
 
     constructor(
         private readonly redisService: RedisService,
@@ -30,6 +31,9 @@ export class FeatureFlagsPubSub implements OnModuleInit, OnModuleDestroy {
         });
 
         await this.subscriber.subscribe(this.channel);
+        // 'ready' sau lần subscribe đầu = kết nối đã đứt rồi nối lại (ioredis tự subscribe lại).
+        // Pub/Sub không lưu tin, nên mọi tin báo hủy trong lúc đứt đã mất → báo cho cache tự dọn.
+        this.subscriber.on('ready', () => this.notifyReconnect());
         this.subscriber.on('message', (ch, raw) => {
             if (ch !== this.channel) return;
             try {
@@ -57,6 +61,21 @@ export class FeatureFlagsPubSub implements OnModuleInit, OnModuleDestroy {
     /** Register a handler called when an invalidation message arrives. */
     onInvalidation(handler: InvalidationHandler): void {
         this.handlers.add(handler);
+    }
+
+    /** Register a handler called after the subscriber reconnects (messages may have been missed). */
+    onReconnect(handler: () => void): void {
+        this.reconnectHandlers.add(handler);
+    }
+
+    private notifyReconnect(): void {
+        for (const h of this.reconnectHandlers) {
+            try {
+                h();
+            } catch (err) {
+                this.logger.error(`Reconnect handler error: ${String(err)}`);
+            }
+        }
     }
 
     /** Publish invalidation to all instances. */

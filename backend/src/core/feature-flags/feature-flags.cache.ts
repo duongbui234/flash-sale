@@ -10,11 +10,13 @@ import type { FeatureFlag } from './types';
 @Injectable()
 export class FeatureFlagsCache implements OnModuleInit {
     private readonly logger = new Logger(FeatureFlagsCache.name);
-    private readonly l1: Map<string, FeatureFlag> = new Map();
-    /** Negative cache — names confirmed not to exist (avoid repeated PG hits). */
-    private readonly l1Negative: Set<string> = new Set();
+    /** L1 có hạn dùng: tin báo hủy qua Pub/Sub bị lỡ thì sai tối đa l1TtlMs, không phải tới lúc restart. */
+    private readonly l1: Map<string, { flag: FeatureFlag; expiresAt: number }> = new Map();
+    /** Negative cache — names confirmed not to exist (avoid repeated PG hits). Value = expiresAt. */
+    private readonly l1Negative: Map<string, number> = new Map();
     private readonly l2Key: string;
     private readonly l2TtlSeconds: number;
+    private readonly l1TtlMs: number;
 
     constructor(
         private readonly repository: FeatureFlagsRepository,
@@ -25,6 +27,11 @@ export class FeatureFlagsCache implements OnModuleInit {
     ) {
         this.l2Key = FEATURE_FLAG_L2_KEY;
         this.l2TtlSeconds = Number(this.configService.get('featureFlags.l2TtlSeconds') ?? 60);
+        this.l1TtlMs =
+            1000 *
+            Number(
+                this.configService.get('featureFlags.l1TtlSeconds') ?? process.env.FEATURE_FLAGS_L1_TTL_SECONDS ?? 30,
+            );
     }
 
     async onModuleInit() {
@@ -35,28 +42,37 @@ export class FeatureFlagsCache implements OnModuleInit {
             this.l1.delete(msg.flagName);
             this.l1Negative.delete(msg.flagName);
         });
+        // 3) Mất kết nối subscribe = có thể đã lỡ tin báo hủy → bỏ toàn bộ L1, đọc lại từ L2/PG
+        this.pubsub.onReconnect(() => {
+            this.clearL1();
+            this.metrics.invalidations.inc({ flag: '*', reason: 'resubscribe' });
+            this.logger.warn('Pub/Sub reconnected — L1 cleared (invalidations may have been missed)');
+        });
         this.logger.log(`L1 warmed with ${this.l1.size} flags`);
     }
 
     private async warmL1(): Promise<void> {
         const flags = await this.repository.findAll();
-        this.l1.clear();
-        this.l1Negative.clear();
-        for (const f of flags) this.l1.set(f.name, f);
+        this.clearL1();
+        for (const f of flags) this.setL1(f.name, f);
     }
 
     /** Get flag — try L1, then L2, then PG. Returns null if not found anywhere. */
     async get(name: string): Promise<FeatureFlag | null> {
         // L1 — in-memory Map
+        const now = Date.now();
         const l1Hit = this.l1.get(name);
-        if (l1Hit) {
+        if (l1Hit && l1Hit.expiresAt > now) {
             this.metrics.cacheHits.inc({ layer: 'l1' });
-            return l1Hit;
+            return l1Hit.flag;
         }
-        if (this.l1Negative.has(name)) {
+        if (l1Hit) this.l1.delete(name);
+        const negativeUntil = this.l1Negative.get(name);
+        if (negativeUntil !== undefined && negativeUntil > now) {
             this.metrics.cacheHits.inc({ layer: 'l1' });
             return null;
         }
+        if (negativeUntil !== undefined) this.l1Negative.delete(name);
 
         // L2 — Redis hash
         try {
@@ -65,7 +81,7 @@ export class FeatureFlagsCache implements OnModuleInit {
             if (raw) {
                 this.metrics.cacheHits.inc({ layer: 'l2' });
                 const flag = JSON.parse(raw) as FeatureFlag;
-                this.l1.set(name, flag);
+                this.setL1(name, flag);
                 return flag;
             }
         } catch (err) {
@@ -79,11 +95,11 @@ export class FeatureFlagsCache implements OnModuleInit {
             const flag = await this.repository.findByName(name);
             this.metrics.cacheHits.inc({ layer: 'pg' });
             if (flag) {
-                this.l1.set(name, flag);
+                this.setL1(name, flag);
                 await this.writeL2Safe(name, flag);
                 return flag;
             }
-            this.l1Negative.add(name);
+            this.l1Negative.set(name, Date.now() + this.l1TtlMs);
             return null;
         } catch (err) {
             this.metrics.evalErrors.inc({ source: 'pg' });
@@ -102,6 +118,15 @@ export class FeatureFlagsCache implements OnModuleInit {
         // 3) Broadcast Pub/Sub
         await this.pubsub.publish({ flagName: name, version, action });
         this.metrics.invalidations.inc({ flag: name, reason: action });
+    }
+
+    private setL1(name: string, flag: FeatureFlag): void {
+        this.l1.set(name, { flag, expiresAt: Date.now() + this.l1TtlMs });
+    }
+
+    private clearL1(): void {
+        this.l1.clear();
+        this.l1Negative.clear();
     }
 
     private async writeL2Safe(name: string, flag: FeatureFlag): Promise<void> {

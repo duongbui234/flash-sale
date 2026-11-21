@@ -46,10 +46,40 @@ services:
     image: redis:7-alpine
     container_name: flashsale_redis
     restart: always
+    # Redis này giữ cả dữ liệu KHÔNG được mất (tồn kho flash sale, session/refresh_token,
+    # hàng đợi BullMQ, khóa cron) lẫn cache. Các key đó phần lớn có TTL, nên volatile-*
+    # vẫn đẩy được chúng ra; BullMQ cũng yêu cầu noeviction. Vì vậy:
+    #   - maxmemory: có trần rõ ràng, không để Redis ăn hết RAM của máy rồi bị OOM-kill.
+    #     Đo 2026-11-22 (dev, rảnh): used_memory 3.3MB, peak 3.9MB, 24 key. Ước tính lúc
+    #     load test ~10k người: session + refresh_token + vé hàng chờ ~1-2KB/người ≈ 20MB,
+    #     cộng cache search/product-view vài chục MB → 512mb còn dư >5 lần mà vẫn nhỏ so với RAM máy.
+    #     Môi trường thật: đặt REDIS_MAXMEMORY theo peak đo được × 2-3.
+    #   - noeviction: hết chỗ thì lệnh ghi báo lỗi (OOM command not allowed), không âm thầm
+    #     xóa tồn kho hay session. Theo dõi used_memory / maxmemory, báo động ở ~80%.
+    # Khi cache lớn dần, tách cache sang redis-cache bên dưới (allkeys-lru, không persist).
+    command: >
+      redis-server
+      --maxmemory ${REDIS_MAXMEMORY:-512mb}
+      --maxmemory-policy noeviction
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
+
+  # Đề xuất (chưa bật, cần thêm cấu hình REDIS_CACHE_HOST trong backend): Redis riêng cho
+  # cache (search, perms, product-view, feature-flags L2). Mất là đọc lại từ nguồn, nên
+  # được phép đẩy key cũ ra và không cần persist.
+  # redis-cache:
+  #   image: redis:7-alpine
+  #   container_name: flashsale_redis_cache
+  #   restart: always
+  #   command: >
+  #     redis-server
+  #     --maxmemory ${REDIS_CACHE_MAXMEMORY:-256mb}
+  #     --maxmemory-policy allkeys-lru
+  #     --save "" --appendonly no
+  #   ports:
+  #     - "6380:6379"
 
   rabbitmq:
     image: rabbitmq:3-management-alpine

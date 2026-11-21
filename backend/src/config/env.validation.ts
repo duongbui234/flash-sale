@@ -106,6 +106,7 @@ export const envValidationSchema = Joi.object({
     THROTTLER_CHECKOUT_RATE: Joi.number().min(0.001).default(0.166),
 
     // Phase 14 — Feature Flags
+    FEATURE_FLAGS_L1_TTL_SECONDS: Joi.number().integer().min(1).max(3600).default(30),
     FEATURE_FLAGS_L2_TTL_SECONDS: Joi.number().integer().min(10).max(3600).default(60),
     FEATURE_FLAGS_PUBSUB_CHANNEL: Joi.string().default('feature-flags:invalidate'),
 

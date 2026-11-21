@@ -38,6 +38,8 @@ end
 // Poll cap = 750ms cover ES P95 ~300-500ms. Sau cap → fetch own (CB sẽ bảo vệ ES).
 const POLL_INTERVAL_MS = 250;
 const MAX_POLL_RETRIES = 3;
+// Số key gợi ý mỗi lần SCAN khi invalidate theo pattern.
+const INVALIDATE_SCAN_COUNT = 500;
 
 @Injectable()
 export class SearchCacheService {
@@ -108,11 +110,26 @@ export class SearchCacheService {
         }
     }
 
-    async invalidate(pattern: string): Promise<number> {
+    /**
+     * Xóa mọi key khớp pattern. Dùng SCAN theo từng mẻ (không chặn Redis như KEYS,
+     * vốn duyệt toàn bộ keyspace trong một lệnh) và UNLINK (giải phóng bộ nhớ ở
+     * thread nền, không chặn như DEL với value lớn). SCAN có thể trả trùng key giữa
+     * các mẻ nên gom vào Set; key tạo ra trong lúc quét có thể lọt, chấp nhận được
+     * vì TTL vẫn dọn nó.
+     */
+    async invalidate(pattern: string, batchSize = INVALIDATE_SCAN_COUNT): Promise<number> {
         const client = this.redis.getClient();
-        const keys = await client.keys(pattern);
-        if (keys.length === 0) return 0;
-        return client.del(...keys);
+        const seen = new Set<string>();
+        let removed = 0;
+        let cursor = '0';
+        do {
+            const [next, keys] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', batchSize);
+            cursor = next;
+            const fresh = keys.filter((k) => !seen.has(k));
+            fresh.forEach((k) => seen.add(k));
+            if (fresh.length > 0) removed += await client.unlink(...fresh);
+        } while (cursor !== '0');
+        return removed;
     }
 
     /** Safe JSON parse — corrupt cache value → warn + treat as miss. */

@@ -62,15 +62,11 @@ export class AuthzService implements OnModuleInit {
      */
     async invalidateCache(role: string): Promise<void> {
         const redis = this.redis.getClient();
-        await redis.del(`${CACHE_PREFIX}:${role}`);
-
-        // Also invalidate parent roles (hierarchy)
-        for (const [parent, child] of ROLE_HIERARCHY) {
-            if (child === role) {
-                await redis.del(`${CACHE_PREFIX}:${parent}`);
-            }
-        }
-        this.logger.log(`Cache invalidated for role: ${role}`);
+        // Role này + mọi role kế thừa nó theo cả chuỗi (sửa USER → xóa cả SELLER và ADMIN),
+        // vì cache của role cha chứa cả quyền của các role con.
+        const roles = [role, ...this.getInheritingRoles(role)];
+        await redis.del(...roles.map((r) => `${CACHE_PREFIX}:${r}`));
+        this.logger.log(`Cache invalidated for role(s): ${roles.join(', ')}`);
     }
 
     // ── Sync (onModuleInit) ───────────────────────────────
@@ -233,6 +229,27 @@ export class AuthzService implements OnModuleInit {
         }
 
         return inherited;
+    }
+
+    /**
+     * Get all roles that inherit this role via ROLE_HIERARCHY (ngược chiều getInheritedRoles)
+     * USER → [SELLER, ADMIN], SELLER → [ADMIN], ADMIN → []
+     */
+    private getInheritingRoles(role: string): string[] {
+        const inheriting: string[] = [];
+        const queue = [role];
+
+        while (queue.length > 0) {
+            const current = queue.shift()!;
+            for (const [parent, child] of ROLE_HIERARCHY) {
+                if (child === current && parent !== role && !inheriting.includes(parent)) {
+                    inheriting.push(parent);
+                    queue.push(parent);
+                }
+            }
+        }
+
+        return inheriting;
     }
 
     /**
