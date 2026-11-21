@@ -8,6 +8,7 @@ import { FlashSaleCampaignService } from './campaign/flash-sale-campaign.service
 import { FlashSaleQueueController } from './queue/flash-sale-queue.controller';
 import { FlashSaleQueueService } from './queue/flash-sale-queue.service';
 import { FlashSaleOrderController } from './order/flash-sale-order.controller';
+import { FlashSaleInventorySyncService } from './order/flash-sale-inventory-sync.service';
 import { FlashSaleOrderService } from './order/flash-sale-order.service';
 import { FlashSaleReconcileService } from './workers/flash-sale-reconcile.service';
 import { FlashSaleProcessor } from './workers/flash-sale.processor';
@@ -51,6 +52,7 @@ import { FlashSaleMetricsScheduler } from './flash-sale-metrics.scheduler';
         FlashSaleCampaignService,
         FlashSaleQueueService,
         FlashSaleOrderService,
+        FlashSaleInventorySyncService,
         FlashSaleReconcileService,
         FlashSaleProcessor,
         FlashSaleGateway,
@@ -58,6 +60,6 @@ import { FlashSaleMetricsScheduler } from './flash-sale-metrics.scheduler';
         FlashSaleMetrics,
         FlashSaleMetricsScheduler,
     ],
-    exports: [FlashSaleCampaignService, FlashSaleQueueService],
+    exports: [FlashSaleCampaignService, FlashSaleQueueService, FlashSaleInventorySyncService],
 })
 export class FlashSaleModule {}

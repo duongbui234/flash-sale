@@ -4,6 +4,7 @@ import { PrismaService } from 'src/core/database/prisma.service';
 import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { StockService } from '@modules/stock/stock.service';
+import { flashSaleCampaignIdOf } from '@modules/flash-sale/helpers/flash-sale-order-source';
 import { OrderStatus, type Prisma } from 'src/generated/prisma/client';
 import { assertTransition } from './order-state-machine';
 import { OrderRepository } from './order.repository';
@@ -112,7 +113,11 @@ export class OrderService {
             // Lý do sync inline: COMPLETED rare (~1 lần/order, sau 7 ngày), tx ngắn OK.
             // Phase 14 có thể tách async qua consumer "order.completed" nếu volume tăng.
             if (toStatus === OrderStatus.COMPLETED) {
-                const sortedItems = [...order.items].sort((a, b) => a.skuId.localeCompare(b.skuId));
+                // Item flash sale đã được tính vào kệ flash sale (flashSaleSold) ngay lúc mua,
+                // không giữ chỗ ở kệ thường → bỏ qua, không trừ total/reserved của kệ thường.
+                const sortedItems = order.items
+                    .filter((item) => flashSaleCampaignIdOf(item.skuInfo) === null)
+                    .sort((a, b) => a.skuId.localeCompare(b.skuId));
                 for (const item of sortedItems) {
                     await this.stockService.confirmSold(tx, {
                         skuId: item.skuId,

@@ -150,7 +150,7 @@ describe('OrderRepository', () => {
                     version: true,
                     userId: true,
                     shopId: true,
-                    items: { select: { skuId: true, quantity: true } },
+                    items: { select: { skuId: true, quantity: true, skuInfo: true } },
                 },
             });
             expect(result).toEqual(expected);
