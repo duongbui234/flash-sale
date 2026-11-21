@@ -151,7 +151,7 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection {
     /**
      * Push event `checkout_ready` tới 1 user cụ thể (mọi tab user đó đang mở).
      *
-     * Gọi từ {@link FlashSaleQueueService.processBatch} sau khi pop user khỏi queue
+     * Gọi từ FlashSaleQueueService.processBatch sau khi pop user khỏi queue
      * và cấp checkout token. FE nhận event → mở CheckoutReadyDialog.
      *
      * @param userId - User ID nhận event

@@ -121,11 +121,180 @@ try {
 | **Code maintainability** | ⚠️ Lua syntax khác | ⚠️ Lua syntax khác | ✅ Native language |
 
 ### Câu hỏi phỏng vấn
-**Q1.1:** Tại sao dùng EVALSHA thay vì EVAL? Trong production, làm thế nào xử lý khi Redis bị restart xóa script cache?
 
-**Q1.2:** Redis Lua script chạy atomic. Nhưng nếu trong Lua bạn gọi `redis.call('TIME')` thì sao trong môi trường Redis Cluster?
+<details>
+<summary><b>Q1.1: Tại sao dùng EVALSHA thay vì EVAL? Trong production, làm thế nào xử lý khi Redis bị restart xóa script cache?</b></summary>
 
-**Q1.3:** So sánh EVALSHA + Lua vs Redlock (distributed lock) cho bài toán oversell. Khi nào nên dùng cái nào?
+### WHY — EVALSHA tồn tại
+
+**Bản chất vấn đề:** Mỗi lần gọi `EVAL`, client phải gửi **toàn bộ text** Lua script qua network. Script `flash_purchase.lua` của mình ~500 bytes, nhân với 100k RPS = **50MB/s bandwidth chỉ cho script text**, chưa tính keys + args. Đây là waste thuần túy vì script **không đổi** giữa các lần gọi.
+
+**Cách EVALSHA giải quyết:**
+```text
+Lần đầu:  SCRIPT LOAD <lua_text>  → Redis trả SHA1 (40 hex chars)
+Lần sau:  EVALSHA <sha1> 3 key1 key2 key3 arg1 arg2
+          → Chỉ gửi 40 bytes thay vì ~500 bytes
+```
+
+**So sánh bandwidth:**
+| | EVAL | EVALSHA |
+|---|---|---|
+| Payload mỗi request | ~500 bytes (script) + keys + args | 40 bytes (SHA) + keys + args |
+| 100k RPS | ~50 MB/s wasted | ~4 MB/s |
+| Network amplification | ~12x | 1x |
+
+Redis parse script text mỗi lần EVAL, tuy nhiên cả EVAL và EVALSHA đều chạy từ compiled bytecode cache nội bộ (Redis sẽ cache compiled bytecode dựa trên SHA). Điểm khác biệt chính là **bandwidth**, không phải execution speed.
+
+### Xử lý Redis restart (NOSCRIPT Recovery)
+
+**Vấn đề:** Redis chỉ giữ script cache **in-memory**. Khi Redis restart (planned hoặc crash), toàn bộ script cache bị xóa. Lần gọi `EVALSHA` tiếp theo sẽ nhận error:
+`NOSCRIPT No matching script. Please use EVAL.`
+
+**Pattern trong project:** (xem `flash-sale-lua-loader.ts`)
+Áp dụng chiến lược **Lazy recovery**:
+1. Catch `NOSCRIPT` error.
+2. Thực hiện `SCRIPT LOAD` lại script text để lấy SHA mới (giống SHA cũ vì cùng script text).
+3. Retry lệnh `EVALSHA` vừa thất bại.
+
+**Regret tiềm tàng:** Nếu Redis restart **đúng giữa flash sale peak**, request đầu tiên sau restart sẽ bị thêm ~1ms latency. Với 100k RPS, chỉ **1 request** chịu penalty này, các request sau đó EVALSHA bình thường. Acceptable.
+</details>
+
+<details>
+<summary><b>Q1.2: <code>redis.call('TIME')</code> trong Redis Cluster — vấn đề gì?</b></summary>
+
+### WHY đây là vấn đề
+Redis Lua script có 1 ràng buộc thiết kế quan trọng: **scripts phải deterministic** — cùng input phải cho cùng output. Lý do: Redis replication.
+
+```text
+Master: chạy Lua → kết quả X
+        → replicate script đến Replica
+Replica: chạy Lua → phải ra cùng kết quả X
+```
+
+**`redis.call('TIME')` là non-deterministic command** vì:
+- Master chạy lúc `T1`, trả `[1700000001, 234567]`
+- Replica chạy lúc `T2` (chậm vài ms do replication lag), trả `[1700000001, 235890]`
+- → **Kết quả khác nhau** giữa master và replica → **data divergence**
+
+### Redis xử lý thế nào?
+
+**Trước Redis 7.0:**
+- Redis **cấm hoàn toàn** gọi non-deterministic commands (`TIME`, `RANDOMKEY`, `SRANDMEMBER`) **sau bất kỳ write command nào** trong Lua script
+- Nếu gọi sẽ nhận error: `Write commands not allowed after non deterministic commands`
+- Thứ tự quan trọng: `TIME` → `SET` = **error**. `SET` → `TIME` cũng **error** (từ Redis 3.2+)
+- Thực tế: **bất kỳ lúc nào** gọi `TIME` trong script có writes đều bị chặn
+
+**Từ Redis 7.0+ (Script Effects Replication):**
+- Redis thay đổi cách replicate: thay vì gửi **script text** đến replica, Redis gửi **effects** (các lệnh write thực tế đã chạy)
+- `TIME` **được phép** gọi vì replica không cần re-execute script
+- Tuy nhiên, vẫn cần cẩn thận vì behavior phụ thuộc vào cấu hình `redis.replicate_commands()`
+
+### Trong Redis Cluster cụ thể
+
+Thêm một layer vấn đề nữa: **cross-slot restriction**. Trong Cluster mode:
+- Mỗi Lua script chỉ được truy cập keys thuộc **cùng 1 hash slot**
+- `TIME` không access key nào → bản thân nó không vi phạm cross-slot
+- Nhưng nếu bạn dùng `TIME` để generate key name rồi truy cập → có thể trúng slot khác → **CROSSSLOT error**
+
+### Decision cho flash sale project
+
+Script `flash_purchase.lua` **không dùng `TIME`**. Thay vào đó, timestamp được truyền từ **application layer** qua `ARGV`:
+
+```lua
+-- ĐÚNG: timestamp từ app, deterministic trong Lua
+local timestamp = tonumber(ARGV[3])
+
+-- SAI: non-deterministic, sẽ gây vấn đề replication
+-- local time = redis.call('TIME')
+```
+
+**Tại sao truyền từ app tốt hơn:**
+1. **Deterministic** — script luôn cho cùng kết quả với cùng input
+2. **Testable** — unit test có thể inject timestamp giả
+3. **Consistent** — tất cả logic dùng cùng 1 timestamp (app server clock)
+4. **Cluster-safe** — không vi phạm bất kỳ restriction nào
+
+**Regret:** App server clocks có thể lệch nhau (clock skew). Nhưng trong project, timestamp chỉ dùng cho ZSET score (thứ tự queue), vài millisecond sai lệch không ảnh hưởng correctness.
+</details>
+
+<details>
+<summary><b>Q1.3: So sánh EVALSHA + Lua vs Redlock (distributed lock) cho bài toán oversell. Khi nào nên dùng cái nào?</b></summary>
+
+### Bản chất khác nhau hoàn toàn
+
+| Aspect | EVALSHA + Lua | Redlock (Distributed Lock) |
+|---|---|---|
+| **Mô hình** | **Atomic script** — logic chạy bên trong Redis, single-threaded, không ai chen được | **Mutual exclusion** — acquire lock → chạy logic ở app → release lock |
+| **Nơi logic chạy** | **Trong Redis** (Lua VM) | **Trong Application** (Node.js) |
+| **Atomicity** | **Guaranteed** bởi Redis single-thread | **Best-effort** — clock drift, GC pause, network partition đều có thể phá vỡ |
+| **Latency** | **1 RTT** (gửi script + nhận kết quả) | **3-5 RTT** (acquire N/2+1 nodes → logic → release) |
+| **Throughput** | **100k+ ops/s** (bottleneck = Redis CPU) | **~1k-5k ops/s** (bottleneck = lock acquire/release overhead) |
+| **Complexity** | Phải viết Lua, debug khó | Native language, debug dễ |
+
+### Phân tích cho bài toán Oversell
+
+**Scenario:** 100k users cùng mua 1 SKU có 100 sản phẩm.
+
+**Với Lua (đang dùng):**
+```text
+User request → EVALSHA flash_purchase.lua
+             → Lua: GET meta → check status
+             → Lua: GET user_limit → check limit
+             → Lua: DECRBY stock → if < 0 → INCRBY rollback
+             → return result code
+Tổng: 1 RTT, ~0.1ms
+```
+
+Tất cả logic chạy **bên trong Redis**, single-threaded → **không thể có race condition**. 100k requests xếp hàng, mỗi request ~0.1ms → xử lý hết trong ~10 giây.
+
+**Với Redlock:**
+```text
+User request → Acquire lock (SET NX trên 3/5 Redis nodes)
+             → ~3 RTT = ~3ms
+             → App: GET stock từ Redis → check
+             → App: DECRBY stock
+             → Release lock (DEL trên 3/5 nodes)
+             → ~2 RTT = ~2ms
+Tổng: ~5 RTT, ~5ms per request
+```
+
+100k requests, mỗi request hold lock ~5ms → **serialized throughput ~200 req/s** → xử lý hết trong ~500 giây = **8 phút**. Hoàn toàn không chấp nhận được cho flash sale.
+
+### Khi nào dùng Redlock?
+
+Redlock phù hợp khi logic **không thể đưa vào Lua**:
+
+| Scenario | Dùng Lua | Dùng Redlock |
+|---|---|---|
+| **Check + decrement stock** (chỉ Redis) | ✅ Perfect fit | ❌ Overkill |
+| **Logic cần gọi HTTP/gRPC** (VD: verify payment) | ❌ Lua không gọi được external | ✅ Lock → call API → release |
+| **Logic cần DB transaction** (VD: create order + update inventory) | ❌ Lua không access DB | ✅ Lock → DB tx → release |
+| **Cron job distributed** (chỉ 1 pod chạy) | ❌ Không phải real-time | ✅ SETNX simple lock đủ |
+| **Long-running workflow** (checkout 5 phút) | ❌ Lua block Redis thread | ✅ Lock với long TTL |
+
+### Decision trong project
+
+Project dùng **hybrid approach**:
+
+1. **Lua cho hot path** (stock decrement) — `flash_purchase.lua`: 100k+ RPS, zero race condition
+2. **SETNX simple lock cho cron** — Kỹ thuật #24: chỉ 1 pod chạy reconciliation job
+3. **Không dùng Redlock** — vì không có scenario cần multi-node lock consensus
+
+### Trade-off & Regret
+
+**Lua limitations cần nhận thức:**
+- **Không thể gọi external service** từ Lua (không HTTP, không gRPC)
+- **Block Redis thread** trong khi chạy — script phải nhanh (< 5ms)
+- **Debug khó** — không có breakpoint, chỉ có `redis.log()` và return codes
+- **Memory limit** — Lua trong Redis không cho allocate nhiều memory
+
+**Redlock limitations (Martin Kleppmann's critique):**
+- **GC pause problem:** Process A acquire lock → GC pause 10s → lock TTL expire → Process B acquire → A resume → **cả 2 nghĩ mình hold lock**
+- **Clock drift:** Node 1 clock fast → lock expire sớm hơn expected
+- **Giải pháp:** Fencing token (sequence number) — nhưng nếu đã có fencing token thì **không cần Redlock** nữa!
+
+> **Kết luận:** Cho bài toán oversell cụ thể (check + decrement atomic), Lua là **superior choice** vì atomicity guaranteed by design, không phải best-effort. Redlock chỉ cần khi logic **bắt buộc** chạy ở application layer.
+</details>
 
 ---
 
@@ -172,11 +341,52 @@ return 1
 | **Optimistic: không rollback** | Code đơn giản nhất | Stock lệch DB, cần reconcile job |
 
 ### Câu hỏi phỏng vấn
-**Q2.1:** Tại sao compensation phải atomic? Nếu chỉ `INCRBY stock` mà quên `DECRBY user_limit` thì sao?
 
-**Q2.2:** Nếu Lua compensation cũng fail (Redis down), hệ thống sẽ lâm vào trạng thái gì? Làm sao recover?
+<details>
+<summary><b>Q2.1: Tại sao compensation phải atomic? Nếu chỉ `INCRBY stock` mà quên `DECRBY user_limit` thì sao?</b></summary>
 
-**Q2.3:** So sánh Compensation (rollback) vs Saga (forward recovery) vs 2PC. Khi nào nên dùng cái nào?
+**Tầm quan trọng của Atomicity trong Rollback**
+Quá trình mua hàng cập nhật 2 giá trị: (1) giảm kho (`DECRBY stock`), và (2) tăng giới hạn mua của user (`INCRBY user_limit`).
+Khi rollback, bắt buộc phải trả lại cả 2 giá trị này. Nếu chúng ta dùng 2 lệnh riêng biệt `INCRBY` và `DECRBY`, sẽ có **race window** — lệnh 1 thành công nhưng lệnh 2 thất bại (do Redis crash, timeout mạng).
+
+**Hậu quả nếu chỉ `INCRBY stock` mà quên `DECRBY user_limit`:**
+- Kho (`stock`) đã được trả lại, người khác có thể mua.
+- Nhưng `user_limit` không giảm -> user bị hệ thống hiểu lầm là **đã mua hết lượt** (mặc dù transaction tạo đơn hàng thực tế đã thất bại). User này sẽ **bị khóa vĩnh viễn** khỏi việc mua sản phẩm đó.
+- Đó là lý do script `flash_compensate.lua` được dùng để gom cả 2 thao tác thành một block atomic.
+</details>
+
+<details>
+<summary><b>Q2.2: Nếu Lua compensation cũng fail (Redis down), hệ thống sẽ lâm vào trạng thái gì? Làm sao recover?</b></summary>
+
+**Trạng thái hệ thống khi Lua compensation fail**
+Nếu bản thân lệnh rollback fail (ví dụ: mất kết nối đến Redis, hoặc Redis crash), hệ thống sẽ rơi vào trạng thái **Inconsistent**:
+- DB transaction (tạo order) đã fail/rollback.
+- Redis vẫn giữ trạng thái đã trừ kho và đã tăng limit của user.
+-> **Kết quả:** Kho bị "treo" (báo hết nhưng thực ra còn), user bị block oan.
+
+**Làm sao recover?**
+Có hai hướng xử lý trong kiến trúc:
+1. **Reconciliation Job (đang dùng):** Chấp nhận lỗi tạm thời. Một cron job chạy vào cuối đợt flash sale sẽ so sánh tổng số `soldCount` thực tế trong DB với `stock` ban đầu để tính ra số lượng hàng bị treo, sau đó nhả lại kho (unlock).
+2. **Outbox/DLQ (Mở rộng):** Thay vì gọi thẳng Redis từ worker, app lưu message "cần rollback" vào DB (Outbox pattern). Một worker khác sẽ liên tục thử lại việc gọi script Lua compensation cho đến khi thành công.
+</details>
+
+<details>
+<summary><b>Q2.3: So sánh Compensation (rollback) vs Saga (forward recovery) vs 2PC. Khi nào nên dùng cái nào?</b></summary>
+
+**So sánh 3 pattern xử lý Distributed Transaction**
+
+| Aspect | Compensation (Đang dùng) | Saga Pattern | 2PC (Two-Phase Commit) |
+|---|---|---|---|
+| **Bản chất** | Lùi lại (Rollback) các step đã xong khi gặp lỗi | Tiến hoặc lùi bằng cách gửi chuỗi Event/Message | Khóa toàn bộ các node, commit đồng thời |
+| **Atomicity** | Best-effort, có thể fail khi rollback | Eventual Consistency (cuối cùng sẽ đồng bộ) | Strict Consistency (ACID tuyệt đối) |
+| **Latency** | Cực thấp (gọi trực tiếp) | Cao (qua Message Broker) | Rất cao (chờ consensus mạng) |
+| **Độ phức tạp** | Thấp | Cao (cần quản lý State Machine / Choreography) | Cực cao |
+
+**Khi nào dùng cái nào?**
+- **Compensation:** Khi latency là tối quan trọng (như Flash Sale), số lượng service tham gia ít (chỉ Redis và DB). Chấp nhận việc rollback có thể fail và phải nhờ đến Reconciliation dọn dẹp.
+- **Saga:** Phù hợp cho quy trình dài, nhiều microservices (ví dụ: Thanh toán -> Giao hàng -> Tích điểm). Không yêu cầu real-time phản hồi tức thì.
+- **2PC:** Dành cho hệ thống tài chính/ngân hàng lõi, nơi mà Strict Consistency quan trọng hơn Availability và Latency.
+</details>
 
 ---
 
@@ -235,11 +445,51 @@ await client.eval(LOCK_RELEASE_LUA, 1, lockKey, token);
 | **Probabilistic early refresh (XFetch)** | Không cần lock | Cần tune kỹ |
 
 ### Câu hỏi phỏng vấn
-**Q3.1:** Tại sao lock value phải là UUID chứ không phải literal `'1'`? Phân tích race condition cụ thể.
 
-**Q3.2:** Tại sao polling 250ms × 3 lần mà không phải 1 lần sleep 750ms? Polling có ý nghĩa gì về correctness vs performance?
+<details>
+<summary><b>Q3.1: Tại sao lock value phải là UUID chứ không phải literal <code>'1'</code>? Phân tích race condition cụ thể.</b></summary>
 
-**Q3.3:** Nếu lock holder bị GC pause 10 giây (> TTL 5s), các request đang poll sẽ làm gì? Làm sao tránh deadlock?
+**Phân tích Race Condition (ABA Problem trong Lock)**
+Nếu dùng giá trị tĩnh như `'1'`, ta sẽ gặp tình huống sau (kết hợp với việc Redis xóa lock bằng lệnh `DEL` thông thường):
+1. **Request A** lấy lock thành công (`SET lock 1 EX 5 NX`).
+2. Quá trình lấy data từ DB của **A** bị chậm (ví dụ 6s).
+3. Do quá 5s, Redis **tự động xóa lock** của A (expire).
+4. **Request B** đến và lấy lock thành công (`SET lock 1 EX 5 NX`).
+5. Lúc này, **A** xử lý xong, gọi lệnh `DEL lock` (bởi vì giá trị là `'1'`, nó không biết lock hiện tại có phải của mình không).
+6. **A đã vô tình xóa lock của B**.
+7. **Request C** đến và lại lấy được lock, dẫn đến việc cả B và C cùng đập vào DB -> mất tác dụng Fenced Lock.
+
+**Giải pháp với UUID (Fenced Token):**
+Khi dùng `UUID`, mỗi request giữ một chữ ký riêng. Khi release lock, dùng Lua script để **chỉ xóa khi UUID khớp**:
+```lua
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) ...
+```
+Điều này đảm bảo A không bao giờ xóa nhầm lock của B.
+</details>
+
+<details>
+<summary><b>Q3.2: Tại sao polling 250ms × 3 lần mà không phải 1 lần sleep 750ms? Polling có ý nghĩa gì về correctness vs performance?</b></summary>
+
+**Correctness vs Performance**
+Mục tiêu là các request đến sau (không có lock) phải đợi request đầu tiên (có lock) ghi kết quả vào cache, sau đó lấy từ cache ra trả về cho user, thay vì cùng chọc vào DB.
+- **Tại sao không sleep 750ms 1 lần?** Nếu DB trả kết quả rất nhanh (ví dụ 100ms), việc bắt user đợi hẳn 750ms là trải nghiệm tồi (latency penalty).
+- **Tại sao lại poll 250ms × 3 lần?** Polling theo chu kỳ ngắn giúp request sớm phát hiện khi cache đã có (fast-exit). Ví dụ: lần poll đầu tiên ở 250ms thấy cache đã có -> trả về luôn -> tiết kiệm được 500ms so với việc sleep tĩnh. Khoảng 250ms được tune dựa trên thời gian truy vấn DB trung bình (P95) của project.
+</details>
+
+<details>
+<summary><b>Q3.3: Nếu lock holder bị GC pause 10 giây (> TTL 5s), các request đang poll sẽ làm gì? Làm sao tránh deadlock?</b></summary>
+
+**Hành vi của các request đang poll**
+Khi Lock Holder bị GC pause 10s:
+1. Lock trong Redis sẽ bị expire (sau 5s).
+2. Các request đang poll sẽ hết 3 vòng lặp (3 x 250 = 750ms) mà vẫn không thấy cache.
+3. Code sẽ thực thi phần `Fall through`: các request này sẽ tự động bỏ cuộc việc chờ đợi và **tự tiến hành query DB**.
+Đây là cơ chế Fallback an toàn. Sẽ có hiện tượng DB nhận một lượng tải nhỏ (Dogpile chớp nhoáng), nhưng vẫn tốt hơn là deadlock hoặc bắt user chờ vô tận.
+
+**Làm sao tránh deadlock?**
+- Không có deadlock vì TTL trên Redis đảm bảo lock luôn được giải phóng sau 5s.
+- DB cũng được bảo vệ thêm một lớp bằng **Circuit Breaker**. Nếu lượng Fall through query DB làm DB quá tải -> Circuit Breaker sẽ ngắt mạch (Open) và fail-fast các request, bảo vệ DB khỏi sập hoàn toàn.
+</details>
 
 ---
 
@@ -283,11 +533,41 @@ await pipeline.exec();  // 102 lệnh trong 1 RTT ~0.5ms
 | **MSET + MGET** | 1 RTT | Cùng TTL cho tất cả key (không linh hoạt) |
 
 ### Câu hỏi phỏng vấn
-**Q4.1:** Pipeline khác MULTI/EXEC ở điểm nào? Tại sao pre-warm dùng pipeline mà flash_purchase dùng Lua?
 
-**Q4.2:** Nếu pipeline.exec() trả về lỗi ở lệnh thứ 50/100, các lệnh trước đó đã được thực thi chưa? Làm sao đảm bảo consistency?
+<details>
+<summary><b>Q4.1: Pipeline khác MULTI/EXEC ở điểm nào? Tại sao pre-warm dùng pipeline mà flash_purchase dùng Lua?</b></summary>
 
-**Q4.3:** Tại sao TTL = (endTime - now) + buffer 3 giờ? Buffer này phòng trường hợp gì?
+**Sự khác biệt cốt lõi**
+- **Pipeline:** Là kỹ thuật thuần về mặt **Networking**. Client gom N lệnh lại, gửi lên Redis trong 1 packet TCP, và Redis trả về mảng N kết quả. Mục đích duy nhất là giảm **RTT (Round-Trip Time)**. Các lệnh trong Pipeline **không hề atomic** -> Redis có thể xen kẽ xử lý lệnh của client khác ở giữa.
+- **MULTI/EXEC (Transactions):** Yêu cầu Redis phải thực thi khối lệnh một cách nguyên tử (Atomic). Các lệnh được queue lại, khi gọi `EXEC`, Redis chặn tất cả các client khác để xử lý trọn vẹn khối lệnh này.
+
+**Tại sao chọn Pipeline cho Pre-warm, Lua cho Flash Purchase?**
+- **Pre-warm (Load data T-5min):** Cần nạp 1000 keys vào Redis. Việc này chỉ do 1 Admin/Worker làm trước khi bán. Không có ai tranh giành ghi, nên không cần Atomic (MULTI/EXEC). Dùng Pipeline để load cực nhanh trong 1 RTT.
+- **Flash Purchase:** 100.000 user giành giật mua. Cần đọc `stock` -> kiểm tra -> giảm `stock`. Logic phụ thuộc lẫn nhau, nếu không Atomic sẽ dẫn đến Oversell. Do đó bắt buộc phải dùng Lua.
+</details>
+
+<details>
+<summary><b>Q4.2: Nếu pipeline.exec() trả về lỗi ở lệnh thứ 50/100, các lệnh trước đó đã được thực thi chưa? Làm sao đảm bảo consistency?</b></summary>
+
+**Pipeline không có rollback**
+Vì Pipeline không phải là Transaction (không Atomic), nếu lệnh thứ 50 bị lỗi (ví dụ sai cú pháp), **49 lệnh trước đó vẫn được thực thi và lưu vào Redis**, và 50 lệnh sau đó cũng sẽ tiếp tục được thực thi. Hệ thống sẽ rơi vào trạng thái Partial State.
+
+**Đảm bảo Consistency trong Pre-warm**
+Trong project, thao tác pre-warm được coi là **Idempotent** (có thể chạy lại bao nhiêu lần cũng ra cùng kết quả). 
+Nếu Pipeline fail giữa chừng (network timeout, v.v.), Worker sẽ báo lỗi và cơ chế retry của Queue (BullMQ/RabbitMQ) sẽ chạy lại toàn bộ Job Pre-warm đè lên data cũ. Do chúng ta dùng lệnh `SET` đè, việc chạy lại toàn bộ Pipeline là an toàn và tự động đảm bảo Eventual Consistency.
+</details>
+
+<details>
+<summary><b>Q4.3: Tại sao TTL = (endTime - now) + buffer 3 giờ? Buffer này phòng trường hợp gì?</b></summary>
+
+**Mục đích của TTL Buffer**
+Nếu flash sale kết thúc lúc 12:00, chúng ta không thể để cache TTL hết hạn chính xác lúc 12:00.000. Lý do là:
+- Vẫn còn những user đã lấy được token lúc 11:59 và có 5 phút để thanh toán. Các process tạo order ở DB lúc 12:04 vẫn cần check `user_limit` ở Redis để biết user này có hợp lệ không.
+- Cronjob **Reconciliation** chạy lúc 12:05 (sau khi kết thúc flash sale) cần snapshot lại toàn bộ data `stock` trong Redis để so khớp với DB.
+
+**Buffer 3 giờ:**
+Cung cấp thời gian an toàn cho các tác vụ hậu kỳ (tạo order đang treo, chạy cronjob báo cáo/đối soát, xử lý lỗi hệ thống) có thể truy xuất dữ liệu cache. Khi quá thời gian này, Redis sẽ tự động dọn dẹp để tiết kiệm RAM.
+</details>
 
 ---
 
@@ -331,11 +611,47 @@ campaign.items.forEach((it, idx) => {
 | **WATCH/MULTI/EXEC** | Optimistic locking | Watch fail → retry, không cần cho snapshot |
 
 ### Câu hỏi phỏng vấn
-**Q5.1:** MGET có atomic không? Nếu key K1 bị DEL giữa các key trong MGET, kết quả trả về là gì?
 
-**Q5.2:** Tại sao cần `stopQueueProcessing` trước khi snapshot? Nếu không stop, race condition cụ thể xảy ra như thế nào?
+<details>
+<summary><b>Q5.1: MGET có atomic không? Nếu key K1 bị DEL giữa các key trong MGET, kết quả trả về là gì?</b></summary>
 
-**Q5.3:** Snapshot dùng cho cả 2 bước. Nếu bước 2 (DB update) mất 5 giây, trong khi đó có admin manual set `flash:stock:K1 = 999`, bước 3 sẽ làm gì? Đây có phải bug không?
+**Tính Atomic của MGET**
+Lệnh `MGET` trong Redis **hoàn toàn atomic**. Nghĩa là việc lấy giá trị của tất cả N keys sẽ được thực hiện trong một "block" nguyên khối, không có bất kỳ lệnh write nào từ client khác được phép chen vào giữa quá trình đọc N keys đó.
+
+**Nếu K1 bị DEL giữa lúc MGET?**
+Điều này **không thể xảy ra**. Vì Redis single-threaded và MGET atomic, lệnh `DEL` chỉ có thể chạy *trước* toàn bộ `MGET` hoặc *sau* toàn bộ `MGET`.
+- Nếu `DEL` chạy trước: MGET trả về `null` cho vị trí của K1.
+- Nếu `DEL` chạy sau: MGET trả về giá trị cũ của K1.
+Do đó, snapshot trả về luôn biểu diễn một trạng thái nhất quán của Redis tại chính khoảnh khắc MGET được xử lý.
+</details>
+
+<details>
+<summary><b>Q5.2: Tại sao cần `stopQueueProcessing` trước khi snapshot? Nếu không stop, race condition cụ thể xảy ra như thế nào?</b></summary>
+
+**Race condition trong quá trình Reconciliation**
+Reconciliation gồm 3 bước:
+1. `MGET` đọc số dư kho trong Redis.
+2. Cập nhật số liệu vào DB.
+3. Trả lại kho ảo cho các event khác.
+
+Nếu ta không dừng Queue Worker (worker đẩy user vào mua hàng), `stock` trong Redis sẽ liên tục thay đổi.
+- **T0:** `MGET` đọc được tồn kho K1 là `5`.
+- **T1:** Worker đẩy user vào mua -> K1 trong Redis giảm xuống `4`.
+- **T2:** Bước 3 của Reconciliation nhả lại kho (unlock) dựa trên con số `5` tính từ T0.
+-> **Lệch:** Chúng ta đã tính sai lượng hàng thực sự đã được bán sau T0, dẫn đến sai lệch kho nghiêm trọng. Việc `stopQueueProcessing` đảm bảo Redis State hoàn toàn tĩnh (frozen) trong lúc chạy đối soát.
+</details>
+
+<details>
+<summary><b>Q5.3: Snapshot dùng cho cả 2 bước. Nếu bước 2 (DB update) mất 5 giây, trong khi đó có admin manual set `flash:stock:K1 = 999`, bước 3 sẽ làm gì? Đây có phải bug không?</b></summary>
+
+**Vấn đề can thiệp thủ công vào luồng tự động**
+- Ở Bước 1, MGET lấy được stock là `0`.
+- Ở Bước 2 (đang đợi 5s), Admin vào Redis console gõ `SET flash:stock:K1 999`.
+- Ở Bước 3, hệ thống dựa vào snapshot Bước 1 (stock = `0`) để quyết định nhả kho. Do thuật toán tính toán lượng chênh lệch (ví dụ: DB có 100, kho ảo đáng lẽ bằng 0) sẽ quyết định ghi đè lại kho Redis. Bước 3 sẽ ghi đè giá trị `999` của admin thành con số được hệ thống tính toán.
+
+**Đây có phải bug không?**
+**Không**. Trong các hệ thống tự động (Automated Job), **Machine State > Manual State**. Can thiệp tay vào Redis trong lúc một tiến trình đối soát (Reconcile) đang chạy là vi phạm quy trình vận hành (SOP). Code đang đúng chức trách của nó: khôi phục trạng thái chuẩn dựa trên snapshot atomic. Nếu admin muốn can thiệp kho, phải thao tác qua API/CMS để tạo audit trail, không được sửa thẳng vào Redis.
+</details>
 
 ---
 
@@ -388,11 +704,46 @@ const position = rank + 1;  // 1-indexed cho user-facing
 | **ZSET + ZADD GT (chỉ update nếu score mới > score cũ)** | Cho phép refresh vị trí | Phức tạp, không cần thiết |
 
 ### Câu hỏi phỏng vấn
-**Q6.1:** Tại sao score = `Date.now()` (millisecond) thay vì sequence number? Có thể có collision không? Nếu 2 user cùng timestamp thì sao?
 
-**Q6.2:** ZADD NX có atomic không? Nếu 1000 request cùng join với cùng userId, chuyện gì xảy ra?
+<details>
+<summary><b>Q6.1: Tại sao score = `Date.now()` (millisecond) thay vì sequence number? Có thể có collision không? Nếu 2 user cùng timestamp thì sao?</b></summary>
 
-**Q6.3:** Edge case: user vừa ZADD xong, worker pop ngay → ZRANK trả null. Cách xử lý nào tốt hơn: throw error (đang dùng) hay return CHECKOUT_READY?
+**Date.now() vs Sequence Number**
+- **Sequence Number:** Đòi hỏi phải dùng `INCR` trước để lấy số thứ tự (tốn thêm 1 RTT) và sau đó mới `ZADD`. Nó tạo ra single point of bottleneck cho toàn bộ các server ném vào queue.
+- **Date.now():** Sinh ra ngay tại App server, không tốn thêm round trip đến Redis, tốc độ scale tuyến tính với số lượng Node.js instances.
+
+**Vấn đề Collision (cùng timestamp)**
+Trong JS, `Date.now()` trả về ms. Rất dễ xảy ra collision khi 100k RPS thì sẽ có hàng trăm request chui vào cùng 1 ms.
+**Khi 2 user cùng score thì sao?** 
+Redis Sorted Set xử lý các member có cùng score bằng cách sắp xếp theo Lexicographical (thứ tự từ điển của `userId`). Như vậy nó vẫn là Deterministic. User nào có chữ cái đầu UUID nhỏ hơn sẽ được pop ra trước. Trải nghiệm người dùng không bị ảnh hưởng vì việc xếp trước/sau trong cùng 1 phần nghìn giây hoàn toàn ngẫu nhiên và công bằng.
+</details>
+
+<details>
+<summary><b>Q6.2: ZADD NX có atomic không? Nếu 1000 request cùng join với cùng userId, chuyện gì xảy ra?</b></summary>
+
+**Tính Atomic của ZADD NX**
+Lệnh `ZADD NX` hoàn toàn Atomic. Cờ `NX` (Not Exists) đảm bảo Redis sẽ tự nội bộ check sự tồn tại của `userId` và thêm vào trong một thao tác nguyên tử. Không có chuyện 2 request cùng nhận được status = inserted.
+
+**Nếu 1000 request cùng join với 1 userId (Spam/Bot):**
+- Request đầu tiên đến Redis sẽ được insert, trả về `1` (thành công).
+- 999 request còn lại (dù đến cùng lúc) sẽ nhận được `0` (bỏ qua do NX).
+- User chỉ giữ đúng 1 slot, đúng 1 vị trí (chính là thời điểm nhấn nút đầu tiên). Các lệnh click sau đó hoàn toàn vô hại (Idempotent), bảo vệ queue khỏi bị phình to bởi bot.
+</details>
+
+<details>
+<summary><b>Q6.3: Edge case: user vừa ZADD xong, worker pop ngay → ZRANK trả null. Cách xử lý nào tốt hơn: throw error (đang dùng) hay return CHECKOUT_READY?</b></summary>
+
+**Phân tích Edge Case**
+Do Worker quét queue theo chu kỳ 5s (`ZPOPMIN`). Có một kẽ hở siêu nhỏ (Race window):
+T0: User gõ lệnh Join Queue (`ZADD`).
+T1: Worker đến chu kỳ, bốc user này ra khỏi Queue (`ZPOPMIN`) -> User mất khỏi ZSET.
+T2: API Join Queue chạy lệnh tiếp theo là `ZRANK` để trả về thứ hạng -> Trả về `null`.
+
+**So sánh 2 hướng xử lý:**
+1. **Throw Error (đang dùng):** Đẩy một exception `FLASH_SALE_QUEUE_RACE` về Frontend. Frontend bắt lỗi này và tự động redirect user sang trang Checkout. Điểm trừ là biến một luồng logic bình thường thành Exception (dùng Exception for control flow).
+2. **Return CHECKOUT_READY (Tốt hơn):** Code nên chủ động bắt trường hợp `rank === null`, tự động verify lại bằng `EXISTS checkout_token`. Nếu có, trả về HTTP 200 kèm status `CHECKOUT_READY`.
+-> **Quyết định refactor:** Hướng 2 tốt hơn vì nó giữ API response thuần túy về mặt trạng thái (State machine) thay vì lạm dụng HTTP Error.
+</details>
 
 ---
 
@@ -442,11 +793,49 @@ await pipeline.exec();
 | **LRANGE + LTRIM (List)** | Cũng atomic qua 1 lệnh LMPOP | Không có score → không có thứ tự tự nhiên |
 
 ### Câu hỏi phỏng vấn
-**Q7.1:** ZPOPMIN trả về interleaved array `[member, score, member, score, ...]` — tại sao không trả array of objects? Đây là thiết kế tốt hay xấu?
 
-**Q7.2:** Nếu ZPOPMIN thành công nhưng pipeline SETEX fail (network blip), user đã mất slot trong queue nhưng không có token. Làm sao recover? Design pattern nào phù hợp?
+<details>
+<summary><b>Q7.1: ZPOPMIN trả về interleaved array `[member, score, member, score, ...]` — tại sao không trả array of objects? Đây là thiết kế tốt hay xấu?</b></summary>
 
-**Q7.3:** Tại sao `batchSize` mặc định 50 và `queueIntervalMs` mặc định 5000? Công thức nào để tính tỷ lệ này dựa trên throughput DB?
+**Thiết kế của Redis Protocol (RESP)**
+Redis là một C-level in-memory store. Giao thức RESP (REdis Serialization Protocol) được thiết kế cực giản để đạt hiệu năng tối đa.
+Nó không có khái niệm Dictionary/Object ở cấp độ trả về, chỉ có Strings, Integers và Arrays.
+Việc trả về mảng phẳng xen kẽ `[member1, score1, member2, score2]` (Interleaved Array) tiết kiệm CPU parsing và giảm memory allocation so với việc tạo mảng các object `{member: x, score: y}`. Đây là thiết kế rất tốt cho hệ thống Core, nhưng đòi hỏi application layer phải tự dùng vòng lặp (như vòng `for (i=0; i<length; i+=2)`) để deserialize.
+</details>
+
+<details>
+<summary><b>Q7.2: Nếu ZPOPMIN thành công nhưng pipeline SETEX fail (network blip), user đã mất slot trong queue nhưng không có token. Làm sao recover? Design pattern nào phù hợp?</b></summary>
+
+**Hậu quả khi đứt gãy luồng:**
+Nếu `ZPOPMIN` lấy 50 users thành công (họ đã biến mất khỏi Queue), nhưng pipeline cấp token bị lỗi mạng, 50 users này vĩnh viễn rơi vào blackhole (Không ở trong queue, cũng không có token checkout).
+
+**Cách giải quyết tốt hơn (Lua Script Reliable Pop):**
+Dùng Lua script để gộp 2 thao tác thành một block nguyên tử:
+```lua
+local popped = redis.call('ZPOPMIN', KEYS[1], ARGV[1])
+for i=1, #popped, 2 do
+    local tokenKey = 'flash:checkout:' .. ARGV[2] .. ':' .. popped[i]
+    redis.call('SETEX', tokenKey, 300, '1')
+end
+return popped
+```
+Bằng cách này, Pop user và Cấp token là **All-or-Nothing**. Nếu fail giữa chừng thì không ai bị pop.
+**Regret:** Code hiện tại dùng Pipeline vì dễ viết bằng TypeScript, chấp nhận tỷ lệ lỗi cực thấp. Để production-ready hoàn toàn, nên chuyển đoạn worker logic này sang Lua.
+</details>
+
+<details>
+<summary><b>Q7.3: Tại sao `batchSize` mặc định 50 và `queueIntervalMs` mặc định 5000? Công thức nào để tính tỷ lệ này dựa trên throughput DB?</b></summary>
+
+**Lý thuyết xếp hàng (Queuing Theory)**
+Queue sinh ra là cái van xả áp (Rate Limiter) để bảo vệ Database khỏi việc bị sập do số lượng kết nối quá lớn (Connection Pool Exhaustion / Row Lock Contention).
+
+**Công thức thiết lập:**
+- Giả sử DB của bạn có khả năng chịu tải (thử nghiệm bằng loadtest) là xử lý an toàn **10 Order Transactions / giây**.
+- Có nghĩa là mỗi 5 giây, DB xử lý được: `10 * 5 = 50 orders`.
+- Do đó: `queueIntervalMs = 5000`, `batchSize = 50`.
+Tỷ lệ `batchSize / (intervalMs / 1000)` chính là TPS (Transactions Per Second) mà hệ thống dự kiến đưa vào hệ thống lõi.
+Nếu đẩy nhanh hơn mức TPS chịu đựng này -> DB sẽ Timeout -> Transaction Fail -> Buộc phải Rollback kho (Compensation) tốn công vô ích.
+</details>
 
 ---
 
@@ -491,11 +880,40 @@ await redis.del(tokenKey).catch(() => undefined);  // single-use
 | **SET ... EX (Redis 7+)** | Cú pháp mới, atomic | Cùng semantics với SETEX |
 
 ### Câu hỏi phỏng vấn
-**Q8.1:** Tại sao cấp token cho từng user riêng (`flash:checkout:{cid}:{userId}`) thay vì dùng 1 key chung `flash:batch:{batchId}` cho cả 50 user? So sánh trade-offs.
 
-**Q8.2:** User có thể dùng token 2 lần không? Làm sao enforce single-use? (Xem thêm #13 RTR)
+<details>
+<summary><b>Q8.1: Tại sao cấp token cho từng user riêng (`flash:checkout:{cid}:{userId}`) thay vì dùng 1 key chung `flash:batch:{batchId}` cho cả 50 user? So sánh trade-offs.</b></summary>
 
-**Q8.3:** Tại sao TTL 300s (5 phút)? Nếu DB chậm bất thường mất 4 phút cho transaction, user có đủ thời gian retry không?
+**Key riêng (`flash:checkout:{cid}:{userId}`)**
+- **Pros:** Có thể kiểm tra (`EXISTS`) với O(1) ngay tại API guard cho đúng 1 user. Có thể xóa riêng rẽ token của từng user ngay khi họ mua xong (`DEL`) để đảm bảo Single-use.
+- **Cons:** Tốn nhiều memory (1 triệu user pop ra = 1 triệu keys) và Redis phải cấp nhiều metadata cho từng key.
+
+**Key chung (`flash:batch:{batchId}`) chứa Hash/Set các user**
+- **Pros:** Tiết kiệm memory vì gom vào 1 key, quản lý expire nguyên một cụm 50 người dễ.
+- **Cons:** Bất đồng bộ trong thời điểm mua hàng. Trong cụm 50 người, người A mua trong 10s, người B mua mất 4 phút. Không thể xóa key chung sớm. Phải cấu hình Set và dùng `SREM` để gỡ người đã mua, phức tạp hơn rất nhiều.
+-> Dùng key riêng là Trade-off lấy memory đổi lại sự đơn giản tuyệt đối trong logic cấp/kiểm tra/xóa Token.
+</details>
+
+<details>
+<summary><b>Q8.2: User có thể dùng token 2 lần không? Làm sao enforce single-use? (Xem thêm #13 RTR)</b></summary>
+
+**Rủi ro Replay Attack**
+Một user có thể lấy được token, sau đó mở 2 tab trình duyệt và bấm "Mua Hàng" cùng lúc. Cả 2 request đi qua Auth Guard vì token trên Redis vẫn tồn tại.
+- Để chặn việc này, token phải bị tiêu hủy ngay lần sử dụng đầu tiên (**Single-use**).
+- Trong hệ thống hiện tại, sau khi logic tạo Order thành công, mã token được xóa: `redis.del(tokenKey)`.
+- **Race Condition:** Việc `DEL` nằm ở cuối luồng. Trong thời gian DB đang chạy (vài trăm ms), token chưa bị xóa. Do đó ta vẫn phải dựa vào cái chốt chặn thứ 2: Lua script kiểm tra `user_limit` (Kỹ thuật #1).
+- Nếu Lua script đã trừ limit về 0, tab thứ 2 của user dù lọt qua được Token check nhưng sẽ bị văng ở vòng kiểm tra kho/limit trong Redis.
+</details>
+
+<details>
+<summary><b>Q8.3: Tại sao TTL 300s (5 phút)? Nếu DB chậm bất thường mất 4 phút cho transaction, user có đủ thời gian retry không?</b></summary>
+
+**Giới hạn UX và Business**
+Flash Sale đòi hỏi sự khẩn trương. Cho user 5 phút là dư dả để họ review giỏ hàng, áp mã giảm giá và thanh toán.
+- **Tại sao không phải 1 tiếng?** Nếu cho quá lâu, số lượng hàng sẽ bị "giam" trong giỏ hàng ảo, trong khi những người đang xếp hàng ngoài queue lại phải chờ lâu, làm mất đi tính "flash".
+- **Nếu DB chậm mất 4 phút:** User sẽ chỉ còn 1 phút. Nếu giao dịch đầu tiên bị timeout (hết hạn connection), user bấm F5 thử lại, do còn 1 phút nên Token vẫn sống, user vẫn pass Auth và được thử mua.
+- Ngay khi chốt sổ ở giây thứ 301, token sẽ expire, người này bị kick khỏi phòng và slot mua được chuyển cho các user khác đang đợi ở Worker `ZPOPMIN`.
+</details>
 
 ---
 
@@ -549,11 +967,37 @@ return { status: 'NOT_IN_QUEUE' };
 | **Server-Sent Events (SSE)** | Realtime + HTTP-friendly | 1 chiều, vẫn cần polling fallback |
 
 ### Câu hỏi phỏng vấn
-**Q9.1:** `estimateWaitSeconds` chỉ là ước lượng dựa trên `Math.ceil(position / batchSize) * intervalMs`. Nếu batch trống (không đủ 50 user), user phải chờ bao lâu? Công thức này có sai không?
 
-**Q9.2:** ZRANK trả null khi user không trong queue. Sau khi pop, user nên chờ token ở đâu (WS notification hay poll)? So sánh trade-offs.
+<details>
+<summary><b>Q9.1: `estimateWaitSeconds` chỉ là ước lượng dựa trên `Math.ceil(position / batchSize) * intervalMs`. Nếu batch trống (không đủ 50 user), user phải chờ bao lâu? Công thức này có sai không?</b></summary>
 
-**Q9.3:** Nếu 1 triệu user trong queue, ZRANK có O(log N) ~ 20 step. Vậy mỗi polling request tốn bao nhiêu? Có cần optimize không?
+**Phân tích công thức ước lượng**
+Công thức `(Vị trí / 50) * 5s` giả định rắng *mỗi 5s sẽ có đúng 50 user hoàn tất mua hàng*. 
+- **Nếu có 1 batch bị trống:** Ví dụ DB đang quá tải, worker quyết định ngưng bốc người (Skip tick), hoặc một batch bốc ra nhưng toàn bot bị block. Lúc này thực tế sẽ trôi qua nhanh/chậm hơn ước tính.
+- **Công thức có sai không?** CÓ, nó luôn luôn không hoàn hảo. Trong UX, số đếm ngược thường dùng kỹ thuật làm mượt (Smoothing). Frontend không nên hiển thị số giây đếm ngược cứng nhắc (vd: còn 43 giây), mà nên hiển thị "Khoảng 1 phút nữa" hoặc show Progress bar (Thứ hạng của bạn: 154) để user có cảm giác hệ thống đang chạy.
+</details>
+
+<details>
+<summary><b>Q9.2: ZRANK trả null khi user không trong queue. Sau khi pop, user nên chờ token ở đâu (WS notification hay poll)? So sánh trade-offs.</b></summary>
+
+**Poll vs Push (WebSocket/SSE)**
+- **Polling (đang dùng):** User gọi API `/status` mỗi 3-5s. 
+  - *Pros:* Code server đơn giản, hoàn toàn stateless, không lo đứt kết nối. Auto-recover rất tốt khi mạng chập chờn.
+  - *Cons:* Nặng server nếu có 1 triệu user (1M requests / 5s = 200k RPS chỉ để check status).
+- **WebSocket / Server-Sent Events (SSE):** Sau khi `ZPOPMIN`, worker bắn Pub/Sub cho Gateway, Gateway đẩy message WS/SSE xuống máy client.
+  - *Pros:* Real-time, trải nghiệm mượt mà, không lãng phí băng thông rỗng.
+  - *Cons:* Server phải giữ 1 triệu TCP connections mở. Yêu cầu setup Socket Cluster phức tạp, Cần Redis Pub/Sub adapter. Khó scale đột biến.
+-> **Lựa chọn:** Bắt đầu với Polling để đảm bảo tính ổn định cao nhất, nếu traffic quá lớn thì chuyển sang Polling giãn cách (exponential backoff) hoặc kết hợp SSE.
+</details>
+
+<details>
+<summary><b>Q9.3: Nếu 1 triệu user trong queue, ZRANK có O(log N) ~ 20 step. Vậy mỗi polling request tốn bao nhiêu? Có cần optimize không?</b></summary>
+
+**Chi phí O(log N) của ZRANK**
+Với 1 triệu elements, `log2(1.000.000) ≈ 20`. 20 phép so sánh trong cấu trúc SkipList của Redis trên RAM chạy cực kỳ nhanh, thường tiêu tốn cỡ `< 1 microsecond` (1 phần triệu giây). Chi phí mạng (RTT) và JSON parsing lớn gấp hàng nghìn lần so với bản thân lệnh `ZRANK`.
+- Do đó, về mặt CPU của Redis, `ZRANK` không phải là bottleneck đáng lo ngại, nó rất nhẹ.
+- **Có cần optimize không?** Điểm nghẽn không nằm ở CPU `ZRANK` mà nằm ở Network I/O (số lượng HTTP requests). Có thể optimize bằng cách để Nginx/CDN cache lại response của API status dựa trên JWT ở biên trong 2s, giúp giảm tải trực tiếp vào Node.js và Redis.
+</details>
 
 ---
 
@@ -628,13 +1072,44 @@ async login(dto: LoginDto, ip: string) {
 | **Sliding window log (ZSET)** | Chính xác hơn fixed window | Tốn memory hơn |
 
 ### Câu hỏi phỏng vấn
-**Q10.1:** Tại sao `EXPIRE` chỉ set khi `INCR trả 1`? Nếu set EXPIRE mỗi lần INCR thì sao?
 
-**Q10.2:** Tại sao cần normalize response time bằng DUMMY_HASH? Timing attack hoạt động cụ thể như thế nào?
+<details>
+<summary><b>Q10.1: Tại sao `EXPIRE` chỉ set khi `INCR trả 1`? Nếu set EXPIRE mỗi lần INCR thì sao?</b></summary>
 
-**Q10.3:** Tại sao chọn ngưỡng 5 lần cho email, 20 lần cho IP? Tỷ lệ này có ý nghĩa gì về UX vs Security?
+**Quy tắc set TTL với lệnh INCR**
+Lệnh `INCR` bản thân nó không tạo ra TTL. Lần đầu tiên gọi `INCR` (trả về 1), key sẽ sống mãi mãi nếu không có lệnh `EXPIRE` đi kèm.
+- **Tại sao chỉ set lúc = 1:** Ta muốn đếm số lần sai *trong một khung thời gian cố định* (ví dụ 15 phút kể từ lần sai đầu tiên).
+- **Nếu set EXPIRE mỗi lần INCR:** Nghĩa là mỗi khi user nhập sai, bộ đếm lại được "gia hạn" thêm 15 phút (Sliding window/Renew TTL). Hệ quả: Nếu hacker lập trình bot nhập sai 1 lần mỗi 14 phút, bot này có thể dò password mãi mãi mà không bao giờ kích hoạt rule block (vì đếm mãi không đến 5, mà TTL thì cứ reset liên tục). Do đó, giữ nguyên Fixed Window bằng cách chỉ gán TTL 1 lần là đúng.
+</details>
 
-**Q10.4:** Sau khi user đăng nhập thành công, có cần `DEL` cả 2 key không? Nếu chỉ DEL 1 thì sao?
+<details>
+<summary><b>Q10.2: Tại sao cần normalize response time bằng DUMMY_HASH? Timing attack hoạt động cụ thể như thế nào?</b></summary>
+
+**User Enumeration qua Timing Attack**
+Hàm `bcrypt.compare()` tốn khoảng 100-300ms (tùy salt rounds).
+- Nếu account tồn tại: API lấy password hash từ DB ra, chạy `bcrypt` mất 200ms, trả về lỗi "Sai mật khẩu" (250ms tổng cộng).
+- Nếu account KHÔNG tồn tại: API check DB thấy không có account, trả về lỗi ngay lập tức "Sai mật khẩu" (50ms tổng cộng).
+- Attacker nhận thấy: Nếu API trả về chậm (250ms), email đó chắc chắn có thật. Nếu nhanh (50ms), email chưa đăng ký. Bằng cách gửi 10.000 email, hacker thu thập được danh sách email xịn để chạy chiến dịch Phishing.
+
+**Giải pháp DUMMY_HASH**
+Dù user không tồn tại, code vẫn bắt CPU chạy hàm `bcrypt.compare(nhap_vao, DUMMY_HASH)`. Như vậy, mọi luồng logic đều mất ~250ms. Attacker không thể đoán được email có tồn tại hay không.
+</details>
+
+<details>
+<summary><b>Q10.3: Tại sao chọn ngưỡng 5 lần cho email, 20 lần cho IP? Tỷ lệ này có ý nghĩa gì về UX vs Security?</b></summary>
+
+**Cân bằng giữa Trải nghiệm và Bảo mật**
+- **Email (5 lần):** Con người rất dễ quên pass và gõ sai (Caps Lock, nhầm phím). Ngưỡng 5 lần cung cấp đủ room cho lỗi con người. Nếu để 3 lần thì UX quá gắt, user dễ bực bội.
+- **IP (20 lần):** Tại sao IP được sai nhiều hơn? Vì NAT (Network Address Translation). Ở quán cafe, văn phòng, nhà mạng 4G, hàng chục người dùng có thể chia sẻ chung 1 IP public. Nếu block IP chỉ ở ngưỡng 5 lần, một nhân viên gõ sai pass có thể khiến cả công ty bị block login. Ngưỡng 20 lần đủ lớn để bảo vệ người dùng chung mạng, nhưng đủ nhỏ để ngắt các cuộc tấn công Password Spraying.
+</details>
+
+<details>
+<summary><b>Q10.4: Sau khi user đăng nhập thành công, có cần `DEL` cả 2 key không? Nếu chỉ DEL 1 thì sao?</b></summary>
+
+**Tại sao phải DEL (Reset) đếm?**
+Vì sau khi user đã nhập đúng password, họ chứng minh được mình là chính chủ. Các lỗi gõ sai trước đó (do Caps Lock, quên pass) nên được xóa đi.
+- **Nếu chỉ DEL emailKey, quên DEL ipKey:** User đăng nhập thành công, email của họ an toàn. NHƯNG bộ đếm IP ở nhà mạng của họ vẫn đang nhớ (ví dụ: đã sai 4 lần). Nếu user đăng xuất rồi gõ sai lần nữa, IP sẽ tiến gần hơn tới ngưỡng block 20, gây ảnh hưởng đến người thân/đồng nghiệp dùng chung mạng IP đó. Do đó phải reset cả 2.
+</details>
 
 ---
 
@@ -685,11 +1160,32 @@ if (isBlocked) {
 | **Dual check (đang dùng)** | Linh hoạt — kill tức thì + backward-compat | 2 Redis calls mỗi request |
 
 ### Câu hỏi phỏng vấn
-**Q11.1:** So sánh Allowlist vs Blocklist. Khi nào nên dùng cái nào? Production thường dùng gì?
 
-**Q11.2:** Tại sao cần dual check (cả session + blocklist)? Blocklist thuần có đủ không?
+<details>
+<summary><b>Q11.1: So sánh Allowlist vs Blocklist. Khi nào nên dùng cái nào? Production thường dùng gì?</b></summary>
 
-**Q11.3:** Nếu Redis chết, hệ thống cho phép request đi qua hay block? Lý do?
+**Allowlist vs Blocklist**
+- **Allowlist (Whitelist):** Lưu trữ mọi phiên đăng nhập đang hoạt động. Phải check Redis cho *mọi* request. Ưu điểm: Quyền lực tuyệt đối, có thể list ra "Các thiết bị đang đăng nhập" và "Đăng xuất thiết bị kia".
+- **Blocklist (Blacklist):** JWT bản thân nó tự chứng minh là đúng, chỉ khi nào user chủ động logout hoặc bị Ban thì Token mới đẩy vào Redis Blocklist. Ưu điểm: Redis rỗng (tiết kiệm ram).
+- **Production dùng gì?** Hiện tại các hệ thống lớn đều dùng Allowlist (hoặc Session-based) kết hợp với JWT có TTL rất ngắn (ví dụ 10 phút). Vì yêu cầu bảo mật ngày càng cao (phải thu hồi được quyền ngay lập tức). Call 1 lệnh Redis GET chỉ tốn ~1ms, hoàn toàn xứng đáng cho bảo mật.
+</details>
+
+<details>
+<summary><b>Q11.2: Tại sao cần dual check (cả session + blocklist)? Blocklist thuần có đủ không?</b></summary>
+
+**Sự bù đắp khuyết điểm**
+- Blocklist thuần không đủ vì: Nếu hacker chôm được token của user, hệ thống không hề biết (vì user chưa bấm logout). Khi user phát hiện và đổi password, nếu code quên không đẩy tất cả token cũ vào blocklist thì hacker vẫn dùng được.
+- Project này chuyển dịch từ hệ thống cũ (chỉ dùng blocklist) sang hệ thống mới (dùng allowlist). Vẫn còn những JWT cũ đang được lưu hành (trong thời gian sống 15 phút) không nằm trong allowlist. Do đó cần check cả 2 để không làm đứt gãy kết nối của user cũ. (Backward Compatibility). Sau này có thể bỏ hẳn Blocklist.
+</details>
+
+<details>
+<summary><b>Q11.3: Nếu Redis chết, hệ thống cho phép request đi qua hay block? Lý do?</b></summary>
+
+**Fail Open vs Fail Closed**
+- **Fail Open (Bỏ qua nếu Redis chết):** User có JWT xịn cứ cho đi qua. Rủi ro: Hacker dùng token đã bị thu hồi (đáng lẽ bị chặn) sẽ lọt vào.
+- **Fail Closed (Chặn hết nếu Redis chết - Đang dùng):** Guard sẽ ném lỗi 500 hoặc 401 khi không kết nối được Redis. Không có Redis = Không xác thực được Session = Từ chối phục vụ.
+-> **Quyết định:** Trong E-commerce có giao dịch tiền bạc, **Security > Availability**. Thà để hệ thống sập và treo thông báo bảo trì, còn hơn là để lọt hacker vào sửa địa chỉ giao hàng hoặc dùng tiền của account đã bị khóa. Fail Closed là bắt buộc.
+</details>
 
 ---
 
@@ -743,11 +1239,33 @@ if (sessionCount > 5) {
 | **Sorted set với score = loginTime + deviceId** | Phân biệt device | Phức tạp hóa |
 
 ### Câu hỏi phỏng vấn
-**Q12.1:** Tại sao ZSET mà không phải List? Có thể dùng List + LTRIM để giữ 5 phần tử cuối không?
 
-**Q12.2:** Nếu user login lần thứ 6 với cùng thiết bị (cùng user agent, IP), hệ thống nên giữ thiết bị cũ hay kick? Pattern hiện tại có thông minh không?
+<details>
+<summary><b>Q12.1: Tại sao ZSET mà không phải List? Có thể dùng List + LTRIM để giữ 5 phần tử cuối không?</b></summary>
 
-**Q12.3:** Cleanup loop dùng `for ... of` với 3 lệnh Redis mỗi iteration. Tại sao không dùng pipeline?
+**ZSET vs List trong Session Management**
+List (`LPUSH` + `LTRIM 0 4`) rất tốt để giữ đúng 5 phần tử gần nhất. Nhưng List có điểm yếu chết người: **Không thể tra cứu nhanh ngẫu nhiên**.
+- Giả sử hệ thống muốn cấp tính năng: "Bạn đang đăng nhập ở 5 thiết bị, bạn muốn Logout thiết bị tên 'Chrome - Windows' không?".
+- Nếu dùng List, bạn phải duyệt qua mảng, tìm phần tử khớp, rồi dùng `LREM` để xóa. Rất cồng kềnh.
+- Với ZSET, cấu trúc này hoạt động như một HashTable + SortedArray. Bạn dễ dàng lấy ra được danh sách các thiết bị sắp xếp theo thời gian (`ZRANGE`), và xóa đích danh một session bất kỳ với `ZREM` ở độ phức tạp O(1).
+</details>
+
+<details>
+<summary><b>Q12.2: Nếu user login lần thứ 6 với cùng thiết bị (cùng user agent, IP), hệ thống nên giữ thiết bị cũ hay kick? Pattern hiện tại có thông minh không?</b></summary>
+
+**Vấn đề của Logic Session count thuần túy**
+Pattern hiện tại chỉ đơn giản là đếm tổng số session ID. Nếu 1 user dùng đúng 1 điện thoại, nhưng họ đăng nhập -> xóa app -> cài lại -> đăng nhập (sinh ra Session ID mới), cứ lặp lại 6 lần, thì session đầu tiên (vốn đã bị vứt bỏ) sẽ đẩy session cuối cùng ra.
+**Sự cải tiến:** Để thông minh hơn, khi login, client nên gửi kèm Device ID (UUID được sinh ra 1 lần lưu trong Keychain/Local Storage). App sẽ update thời gian (`ZADD`) đè lên Device ID cũ thay vì sinh ra Session mới. Từ đó tránh việc 1 thiết bị chiếm nhiều slot trong danh sách 5 sessions giới hạn.
+</details>
+
+<details>
+<summary><b>Q12.3: Cleanup loop dùng `for ... of` với 3 lệnh Redis mỗi iteration. Tại sao không dùng pipeline?</b></summary>
+
+**Optimization Point**
+Đoạn code hiện tại duyệt mảng `oldSids` bằng `for ... of` và dùng `await` 3 lần cho mỗi session cũ.
+- Nghĩa là: Nếu phải xóa 2 session cũ, code sẽ mất tới `2 x 3 = 6` Round Trips đến Redis.
+- Đây là code có mùi (Code Smell) về mặt hiệu năng. Hoàn toàn NÊN dùng `redis.pipeline()` hoặc `redis.multi()` để gom toàn bộ lệnh xóa/block này vào 1 lần gọi mạng duy nhất, tối ưu I/O.
+</details>
 
 ---
 
@@ -805,13 +1323,52 @@ async refreshTokens(refresh_token: string) {
 | **MULTI/EXEC** | Transaction | Không phải single command, vẫn có 2 RTT nếu không dùng script |
 
 ### Câu hỏi phỏng vấn
-**Q13.1:** Phân tích race condition khi dùng `GET` + `DEL` riêng. Tại sao GETDEL giải quyết được?
 
-**Q13.2:** "Replay attack detected → revoke toàn bộ sessions". Tại sao revoke hết thay vì chỉ revoke session hiện tại?
+<details>
+<summary><b>Q13.1: Phân tích race condition khi dùng `GET` + `DEL` riêng. Tại sao GETDEL giải quyết được?</b></summary>
 
-**Q13.3:** Nếu 2 thiết bị cùng dùng 1 refresh token (vd user copy token cho 2 thiết bị trước khi rotate), hệ thống xử lý thế nào?
+**Race Window trong GET + DEL**
+Nếu Refresh Token chỉ được dùng 1 lần (Single-use), và attacker lấy cắp được Token của bạn. Attacker viết script gửi 10 requests /refresh cùng lúc với bạn.
+T0: Request của bạn gọi `GET key` -> Token tồn tại.
+T0.1: Request của Hacker gọi `GET key` -> Token cũng vẫn tồn tại.
+T1: Request của bạn gọi `DEL key` -> Xóa thành công, cấp Access Token mới.
+T2: Request của Hacker gọi `DEL key` -> Lỗi nhưng Hacker vẫn được chạy dòng code cấp Access Token mới vì bước GET đã pass.
+-> **Race Condition:** Cả bạn và Hacker đều tạo được Access Token mới.
 
-**Q13.4:** Tại sao cần Redis 6.2+? Phiên bản cũ hơn dùng Lua script tương đương như thế nào?
+Lệnh `GETDEL` được Redis 6.2 ra mắt thực hiện 2 thao tác lấy giá trị VÀ xóa key ngay lập tức ở tầng C-level single-thread. Đảm bảo request thứ 2 của Hacker sẽ nhận được `null` ngay lập tức. Chặn đứng Replay Attack.
+</details>
+
+<details>
+<summary><b>Q13.2: "Replay attack detected → revoke toàn bộ sessions". Tại sao revoke hết thay vì chỉ revoke session hiện tại?</b></summary>
+
+**Hành động dứt khoát khi bị xâm phạm**
+Khi code nhận thấy một Refresh Token (vốn đã bị đổi và xóa rồi) lại bị gửi lên server lần thứ 2, điều này có nghĩa là Token cũ đã bị leak hoặc bị chặn bắt trên đường truyền mạng (Man-In-The-Middle). 
+Tại thời điểm này, server **không thể biết** request hiện tại là của User thật hay Hacker. 
+Cách an toàn nhất là kích hoạt chế độ **Báo động Đỏ**: Thu hồi toàn bộ quyền lực của account (xóa sạch mọi Session, mọi Refresh Token) ở tất cả các thiết bị. Bắt buộc user thật phải điền lại Email/Password để chứng minh danh tính.
+</details>
+
+<details>
+<summary><b>Q13.3: Nếu 2 thiết bị cùng dùng 1 refresh token (vd user copy token cho 2 thiết bị trước khi rotate), hệ thống xử lý thế nào?</b></summary>
+
+**Xử lý Token bị clone**
+Trong mô hình này, mỗi Refresh Token gắn cứng với đúng 1 Session ID (`sid`). Không thể mang Refresh token của Điện thoại (Session A) qua máy tính (Session B) để dùng được, vì cấu trúc lưu trữ là `refresh_token:{sid}`.
+Ngay cả khi hacker clone y hệt LocalStorage từ máy nạn nhân sang máy hacker, thiết bị nào gọi `/refresh` trước sẽ là thiết bị nhận được token mới. Thiết bị gọi sau (dù chậm 1ms) sẽ bị bắt vào luồng lỗi Replay Attack -> Kick toàn bộ hệ thống.
+</details>
+
+<details>
+<summary><b>Q13.4: Tại sao cần Redis 6.2+? Phiên bản cũ hơn dùng Lua script tương đương như thế nào?</b></summary>
+
+**Lịch sử lệnh GETDEL**
+Redis trước 6.2 không có lệnh native `GETDEL`. Hồi đó lập trình viên phải tự viết Lua Script để đảm bảo Atomicity:
+```lua
+local val = redis.call('GET', KEYS[1])
+if val then
+    redis.call('DEL', KEYS[1])
+end
+return val
+```
+Từ 6.2, `GETDEL` được đưa thành core command để tối ưu memory allocation và tăng tốc độ parsing, giúp code NodeJS gọn nhẹ, chuẩn hóa hơn việc quản lý mã dùng một lần (nonce / single-use token).
+</details>
 
 ---
 
@@ -860,11 +1417,36 @@ async logout(userId: string, sid: string, exp: number) {
 | **Dynamic TTL = JWT exp (đang dùng)** | Tự giải phóng đúng lúc cần | Tính toán thêm 1 lần |
 
 ### Câu hỏi phỏng vấn
-**Q14.1:** Tại sao TTL blocklist = JWT exp mà không phải cố định 15 phút? Lợi ích cụ thể?
 
-**Q14.2:** Blocklist value = `'1'` có ý nghĩa gì? Có thể dùng SET không value (boolean) không?
+<details>
+<summary><b>Q14.1: Tại sao TTL blocklist = JWT exp mà không phải cố định 15 phút? Lợi ích cụ thể?</b></summary>
 
-**Q14.3:** Nếu Redis fail khi set blocklist, session đã được DEL. Hậu quả? Mitigation?
+**Tối ưu Memory Cục bộ**
+Giả sử Access Token (JWT) có hiệu lực mặc định là 15 phút. User A login lúc 12:00, JWT sẽ expire lúc 12:15.
+- Đến 12:14, User A bấm Logout. Lúc này JWT chỉ còn sống **1 phút**.
+- Nếu code fixed TTL của Blocklist là 15 phút (`EX 900`), thì key này sẽ nằm thừa mứa trong Redis đến tận 12:29. 14 phút dư thừa đó chiếm dụng RAM vô ích, vì sau 12:15, bản thân cái JWT đó ném lên server đã bị báo lỗi "Token Expired" ở hàm `jwt.verify()` rồi, không bao giờ tới lượt Redis chặn nó nữa.
+- Việc tính `TTL = Thời gian Expire của JWT - Current Time` đảm bảo Key trong Redis sẽ biến mất CÙNG LÚC với thời điểm JWT hết hạn tự nhiên. Tối giản triệt để memory.
+</details>
+
+<details>
+<summary><b>Q14.2: Blocklist value = `'1'` có ý nghĩa gì? Có thể dùng SET không value (boolean) không?</b></summary>
+
+**Data Type của Redis**
+Redis là cấu trúc Key-Value lưu chuỗi byte (String). Nó không có kiểu dữ liệu `Null` hay `Boolean` như các ngôn ngữ lập trình. Value tối thiểu bạn phải gán cho nó là 1 chuỗi string rỗng `""` hoặc ký tự `'1'`. Việc gán `'1'` tiết kiệm bộ nhớ nhất (chỉ tốn 1 byte cho value).
+Đôi khi, ở các hệ thống cần GDPR (General Data Protection Regulation), value này có thể được gán là `anonymized` để báo hiệu cho các luồng xử lý khác biết session này bị block vì user đã gửi yêu cầu xóa dữ liệu.
+</details>
+
+<details>
+<summary><b>Q14.3: Nếu Redis fail khi set blocklist, session đã được DEL. Hậu quả? Mitigation?</b></summary>
+
+**Phân tích tình trạng gãy (Fail state)**
+Luồng logout có 2 thao tác: (1) Xóa Session trong Allowlist. (2) Tạo record trong Blocklist.
+Nếu bước 2 fail (timeout mạng): 
+- Session đã bị xóa. API sẽ không còn coi thiết bị này là active.
+- JWT cũ (còn hạn vài phút) KHÔNG có trong Blocklist.
+- Hậu quả: Guard kiểm tra JWT -> pass. Kiểm tra Allowlist -> Fail.
+Hệ thống hiện tại có check Allowlist, nên nếu Blocklist không tạo được, user cũng không dùng được token cũ. Do đó, lỗi này không quá nghiêm trọng. Việc tạo Blocklist chỉ có vai trò bao bọc cho các thiết kế cũ (backward compatibility) không áp dụng Allowlist.
+</details>
 
 ---
 
@@ -911,11 +1493,35 @@ private isRefreshTokenMatch(storedHash: string, refreshToken: string): boolean {
 | **Encrypted với KMS** | Bảo mật cao nhất | Overhead encryption, cần KMS |
 
 ### Câu hỏi phỏng vấn
-**Q15.1:** Tại sao SHA256 mà không phải bcrypt/argon2? Refresh token là chuỗi random 256-bit, có cần salt không?
 
-**Q15.2:** `timingSafeEqual` yêu cầu 2 buffer cùng length. Nếu length khác nhau, tại sao phải check riêng thay vì để timingSafeEqual throw?
+<details>
+<summary><b>Q15.1: Tại sao SHA256 mà không phải bcrypt/argon2? Refresh token là chuỗi random 256-bit, có cần salt không?</b></summary>
 
-**Q15.3:** Nếu Redis bị compromise, attacker có thể brute-force hash SHA256 của refresh token không? Tại sao?
+**Hash Functions cho Token vs Password**
+- **Password (Mật khẩu con người):** Rất yếu, dễ đoán (123456, admin). Buộc phải dùng `bcrypt/argon2` để làm chậm quá trình băm (cố tình ngốn CPU) và phải thêm Salt (để chống Rainbow Tables).
+- **Refresh Token:** Là một chuỗi mã vạch ngẫu nhiên máy sinh ra với entropy cực cao (độ dài 32-64 bytes, UUID hoặc Crypto Random). Xác suất trùng lặp/đoán mò gần như là 0. Do đó:
+  1. Không cần thiết kế chống brute-force (bỏ qua bcrypt, dùng SHA256 cho cực nhanh).
+  2. Không cần Salt, vì bản thân chuỗi token đó đã có độ nhiễu hoàn hảo.
+</details>
+
+<details>
+<summary><b>Q15.2: `timingSafeEqual` yêu cầu 2 buffer cùng length. Nếu length khác nhau, tại sao phải check riêng thay vì để timingSafeEqual throw?</b></summary>
+
+**Timing Attack trên phép so sánh chuỗi**
+Hàm `===` chuẩn của JS sẽ trả về `false` ngay lập tức khi phát hiện ký tự đầu tiên của 2 chuỗi khác nhau. Hacker có thể lạm dụng việc này bằng cách gửi liên tục các mã token khác nhau và đo thời gian trả về để dò từng ký tự. Hàm `crypto.timingSafeEqual` sẽ luôn tốn một khoảng thời gian cố định bằng cách duyệt toàn bộ mảng bytes dù ký tự đầu tiên đã sai.
+
+Tuy nhiên, `timingSafeEqual` ở cấp độ Native C của Nodejs yêu cầu 2 Buffer truyền vào phải **bằng nhau về độ dài**. Nếu truyền khác length, nó ném Error. Việc code ném Error sẽ tạo ra một timing khác biệt, làm lộ ra việc Hacker đang ném lên một chuỗi sai độ dài. Do đó, lập trình viên phải chủ động dùng phép `===` để kiểm tra length trước, và early return nếu sai (thao tác này mất O(1), không tiết lộ thông tin về nội dung token).
+</details>
+
+<details>
+<summary><b>Q15.3: Nếu Redis bị compromise, attacker có thể brute-force hash SHA256 của refresh token không? Tại sao?</b></summary>
+
+**Độ an toàn của Hash với High Entropy**
+Nếu hacker dump toàn bộ Redis (lấy được file RDB/AOF), chúng sẽ thấy toàn Hash SHA256: `a7f9b8c2...`.
+- Chúng muốn chạy phần mềm Hashcat để bẻ ngược lại thành Refresh Token gốc.
+- Vấn đề là: Hashcat hoạt động bằng cách brute-force dựa trên từ điển (Dictionary) hoặc quy tắc tạo mật khẩu của con người. Refresh Token là dữ liệu chuỗi 256-bit tạo bởi thuật toán `crypto.randomBytes(32).toString('hex')`.
+- Không gian mẫu là `16^64` (một con số lớn hơn số nguyên tử trong vũ trụ quan sát được). Không có hệ thống siêu máy tính nào trên thế giới có khả năng brute-force hay đảo ngược được hàm SHA256 với không gian đầu vào lớn như vậy. Dữ liệu trong Redis an toàn tuyệt đối.
+</details>
 
 ---
 
@@ -990,13 +1596,41 @@ private async cacheRolePermissions(role: string): Promise<void> {
 | **Bitfield** | Cực tiết kiệm memory | Khó debug, không flexible |
 
 ### Câu hỏi phỏng vấn
-**Q16.1:** Tại sao Set mà không phải Hash? Hash với permission làm field có O(1) HEXISTS không?
 
-**Q16.2:** Hierarchy collapse (ADMIN tự động có SELLER+USER permissions) được làm ở cache write-time. Tại sao không làm ở read-time (check cascade)?
+<details>
+<summary><b>Q16.1: Tại sao Set mà không phải Hash? Hash với permission làm field có O(1) HEXISTS không?</b></summary>
 
-**Q16.3:** TTL 1 giờ có hợp lý không? Nếu admin thêm permission mới, user phải đợi 1 giờ mới thấy?
+**Set vs Hash cho Membership Check**
+Cả Set (`SISMEMBER`) và Hash (`HEXISTS`) đều cho thời gian tra cứu là O(1). Tuy nhiên, ta chọn Set vì:
+- **Ngữ nghĩa (Semantics):** Dữ liệu của chúng ta là "Tập hợp các quyền" (A collection of unique items), hoàn toàn khớp với định nghĩa của Set. Hash được thiết kế để lưu Object (Key-Value pairs), việc gán Value thành `'1'` chỉ là một dạng workaround.
+- **Tiện ích:** Redis Set hỗ trợ sẵn các toán tử tập hợp cực mạnh như `SINTER` (giao), `SUNION` (hợp), `SDIFF` (hiệu) rất hữu ích nếu sau này cần tính toán quyền hạn mix giữa nhiều roles khác nhau.
+</details>
 
-**Q16.4:** Invalidate cache dùng `DEL perms:ADMIN` cũng phải DEL `perms:SELLER` nếu SELLER là con của ADMIN. Tại sao?
+<details>
+<summary><b>Q16.2: Hierarchy collapse (ADMIN tự động có SELLER+USER permissions) được làm ở cache write-time. Tại sao không làm ở read-time (check cascade)?</b></summary>
+
+**Write-time vs Read-time Computation**
+Trong bài toán RBAC, tỷ lệ Đọc (Check quyền) lớn hơn tỷ lệ Ghi (Cấp quyền) hàng triệu lần.
+- Nếu làm ở **Read-time (Check cascade):** Khi API check xem Admin có quyền `create_product` không, code phải lội ngược từ Admin -> tìm các role con (Seller, User) -> Check từng role. Rất tốn CPU và I/O.
+- Làm ở **Write-time (Hierarchy collapse):** Khi ghi vào Cache, ta tính toán phẳng (flatten) toàn bộ cây phân quyền. `perms:ADMIN` sẽ chứa đủ 100 quyền của nó và mọi role con. Khi check ở Read-time chỉ tốn đúng 1 phép tính O(1). Tối ưu tuyệt đối cho Hot Path.
+</details>
+
+<details>
+<summary><b>Q16.3: TTL 1 giờ có hợp lý không? Nếu admin thêm permission mới, user phải đợi 1 giờ mới thấy?</b></summary>
+
+**Vấn đề Cache Stale**
+TTL 1 giờ là lớp bảo vệ dự phòng (Safety net) để giải phóng RAM cho những role không ai xài. Nó KHÔNG phải là cơ chế làm mới dữ liệu chính.
+Hệ thống sử dụng cơ chế **Active Invalidation**. Khi Admin thêm/bớt permission trong DB, API sửa DB sẽ chủ động gọi lệnh `DEL perms:{ROLE}`. Ở request ngay sau đó của User, cache sẽ bị miss và tự động fetch data mới nhất từ DB lên. Không có độ trễ 1 giờ.
+</details>
+
+<details>
+<summary><b>Q16.4: Invalidate cache dùng `DEL perms:ADMIN` cũng phải DEL `perms:SELLER` nếu SELLER là con của ADMIN. Tại sao?</b></summary>
+
+**Sự liên kết trong Cây Phân Quyền (RBAC)**
+Do áp dụng Hierarchy collapse (Q16.2), quyền của Role cha bao trùm Role con.
+Nhưng nếu Role con (`SELLER`) được cấp thêm một quyền mới, thì Role cha (`ADMIN`) cũng mặc nhiên sở hữu quyền mới đó.
+Vì vậy, khi sửa quyền của SELLER, ta phải Invalidate cache của chính SELLER, VÀ của toàn bộ các Role cha/ông nội nằm phía trên nó trong cây phân quyền. Nếu không, Admin sẽ bị mất quyền truy cập vào tính năng mới của Seller cho đến khi hết TTL 1 giờ.
+</details>
 
 ---
 
@@ -1071,13 +1705,44 @@ async invalidate(name: string, version: number, action: 'updated' | 'deleted') {
 | **L1 + L2 + Pub/Sub (đang dùng)** | Latency 0ms + multi-pod sync | Phức tạp, cần handle race |
 
 ### Câu hỏi phỏng vấn
-**Q17.1:** Tại sao cần cả L1 + L2 + Pub/Sub? Nếu chỉ L2 (Redis) thì sao?
 
-**Q17.2:** Nếu Pub/Sub message bị drop (network blip), 1 pod không nhận được invalidation. Hậu quả? Mitigation?
+<details>
+<summary><b>Q17.1: Tại sao cần cả L1 + L2 + Pub/Sub? Nếu chỉ L2 (Redis) thì sao?</b></summary>
 
-**Q17.3:** Latency đồng bộ giữa các pods qua Pub/Sub là bao nhiêu? Có thể chấp nhận stale 12ms không?
+**Bài toán Hot Key và Network I/O**
+Feature Flag được check ở **mọi request**, đôi khi nhiều lần trong cùng 1 request.
+- Nếu **chỉ dùng L2 (Redis):** Một app có 10k RPS sẽ dội 10k đến 30k lệnh `HGET` lên Redis mỗi giây chỉ để check flag. Tốn 1-2ms RTT cho mỗi check, cộng dồn lại làm tăng đáng kể latency của API. Quan trọng hơn, Redis sẽ nghẽn cổ chai CPU (Hot Key Problem) vì tất cả cùng đập vào 1 key `feature:flags:v1`.
+- **Thêm L1 (Memory Map):** RTT giảm xuống 0ms, Redis không bị tải.
+- **Thêm Pub/Sub:** Đóng vai trò cầu nối thông báo cho toàn bộ các pod App Server (L1) ngay lập tức xóa Map local đi khi có Admin tắt/bật flag.
+</details>
 
-**Q17.4:** Negative cache lưu ở L1 Set. Nếu admin TẠO flag mới cùng tên sau khi bị negative-cache, làm sao detect?
+<details>
+<summary><b>Q17.2: Nếu Pub/Sub message bị drop (network blip), 1 pod không nhận được invalidation. Hậu quả? Mitigation?</b></summary>
+
+**Hậu quả khi mất gói tin Pub/Sub**
+Redis Pub/Sub là "Fire and Forget" (Không có Ack, không lưu trữ). Nếu lúc message Invalidate được bắn đi mà Pod A đang bị giật lag mạng, Pod A sẽ vĩnh viễn dùng cờ cũ.
+*Hậu quả:* Hệ thống bị "ngáo" (Inconsistent State). 9 Pod chạy code mới, 1 Pod vẫn bắt user chạy luồng code cũ.
+
+**Mitigation (Giảm thiểu rủi ro):**
+Lớp L1 được gán một mức TTL (ví dụ: dùng `lru-cache` với TTL = 30s hoặc 1 phút). Dù lỡ mất message Pub/Sub, thì sau tối đa 1 phút, Pod A cũng sẽ tự động xóa L1 và lấy bản mới từ L2/DB xuống. Chấp nhận inconsistency trong một khoảng thời gian ngắn.
+</details>
+
+<details>
+<summary><b>Q17.3: Latency đồng bộ giữa các pods qua Pub/Sub là bao nhiêu? Có thể chấp nhận stale 12ms không?</b></summary>
+
+**Độ trễ phân tán (Distributed Latency)**
+Tốc độ lan truyền của Redis Pub/Sub trong cùng nội bộ VPC/Subnet là cực nhanh, thường dưới `1ms`. Tuy nhiên, thời gian NodeJS event-loop bắt được message, xử lý và xóa Map có thể tốn thêm vài ms. Tổng cộng độ trễ có thể rơi vào khoảng `2ms - 15ms`.
+- **Có chấp nhận được không? CÓ**. Trong thực tế, việc tắt/bật một tính năng cho hàng triệu người không thể đòi hỏi tính đồng bộ tuyệt đối mức Microsecond. Việc có vài chục request lọt vào luồng cũ trong chớp mắt 12ms đó không gây tác động nghiêm trọng về mặt Business.
+</details>
+
+<details>
+<summary><b>Q17.4: Negative cache lưu ở L1 Set. Nếu admin TẠO flag mới cùng tên sau khi bị negative-cache, làm sao detect?</b></summary>
+
+**Vấn đề với Negative Cache (Cache những thứ không tồn tại)**
+Khi code check flag `NEW_UI` nhưng DB không có, ta lưu chữ `NEW_UI` vào `l1Negative` để các request sau không gọi DB nữa.
+- 5 phút sau Admin ấn nút tạo cờ `NEW_UI` ở trên Dashboard.
+- **Cách detect:** Khi hàm tạo flag được gọi, nó cũng kích hoạt hàm `invalidate(name, action)`. Hàm này sẽ broadcast một message Pub/Sub báo "Flag NEW_UI vừa update". Tất cả các Pods nhận được message sẽ tự động xóa chữ `NEW_UI` khỏi tập `l1Negative` của chúng. Request tiếp theo sẽ lọt qua, xuống L2 và DB để kéo bản xịn về.
+</details>
 
 ---
 
@@ -1131,11 +1796,36 @@ if (currentCount >= limit) {
 | **Token bucket (#19)** | Smooth, linh hoạt | Phức tạp hơn |
 
 ### Câu hỏi phỏng vấn
-**Q18.1:** Tại sao Pipeline mà không phải Lua? Trade-off giữa 2 cách?
 
-**Q18.2:** Member = `{timestamp}-{random}` tại sao cần random? Nếu 2 request cùng millisecond từ cùng user thì sao?
+<details>
+<summary><b>Q18.1: Tại sao Pipeline mà không phải Lua? Trade-off giữa 2 cách?</b></summary>
 
-**Q18.3:** `ZREMRANGEBYSCORE` xóa entries cũ. Nếu có 1 triệu entries trong key (rate limit cao), operation này tốn bao nhiêu?
+**Pipeline vs Lua Script trong Rate Limiting**
+- **Trade-off:**
+  - `Lua`: Đảm bảo Atomic tuyệt đối 100%. Rất tốt nhưng đòi hỏi viết script, maintain file `.lua`, khó debug.
+  - `Pipeline`: Cực kỳ dễ code, chuẩn TypeScript, tốc độ gộp gói tin mạng (1 RTT) tương đương Lua. NHƯNG nó không Atomic (có thể bị Race Condition siêu nhỏ nếu các lệnh của user khác chèn vào giữa).
+- **Lý do chọn Pipeline:** Rate Limit không phải là giao dịch tiền bạc (như Stock ở Kỹ thuật 1). Việc sai số 1-2 request (cho user vượt rào thêm 1 req lúc kẹt xe) không làm sập hệ thống. Ưu tiên sự đơn giản, dễ bảo trì của codebase thay vì nhồi nhét quá nhiều Lua scripts.
+</details>
+
+<details>
+<summary><b>Q18.2: Member = `{timestamp}-{random}` tại sao cần random? Nếu 2 request cùng millisecond từ cùng user thì sao?</b></summary>
+
+**Bản chất của Sorted Set**
+Redis `ZSET` yêu cầu các Member phải **Unique (Duy nhất)**.
+Nếu ta chỉ dùng `{timestamp}` làm member, và user bắn 2 request đến cùng một mili-giây (rất phổ biến do HTTP/2 Multiplexing), hai request này sẽ có cùng timestamp.
+Khi gọi `ZADD key timestamp timestamp`, Redis thấy Member (là timestamp) đã tồn tại, nó sẽ update Score (cũng là timestamp) thay vì tạo thêm dòng mới. Kết quả: Rate limit đếm hụt (2 request nhưng chỉ tính là 1).
+Việc thêm `-Math.random()` đằng sau đảm bảo mỗi request là một Member duy nhất, giúp `ZCARD` đếm chính xác số lượng thực tế.
+</details>
+
+<details>
+<summary><b>Q18.3: `ZREMRANGEBYSCORE` xóa entries cũ. Nếu có 1 triệu entries trong key (rate limit cao), operation này tốn bao nhiêu?</b></summary>
+
+**Hiệu năng của ZREMRANGEBYSCORE**
+Độ phức tạp thuật toán của `ZREMRANGEBYSCORE` là **O(log(N) + M)**, với N là tổng số phần tử trong ZSET và M là số lượng phần tử bị xóa.
+- Nếu Rate Limit là 1 triệu requests / phút (rất phi thực tế cho 1 single key IP/User, thường chỉ vài chục), ZSET sẽ có 1 triệu phần tử. `log(1M) ~ 20` operations, xóa đi M phần tử cũ.
+- Redis phải tốn memory allocation để xóa. Nếu M lên đến hàng trăm nghìn, thao tác này sẽ **Block Thread** của Redis, gây nghẽn toàn bộ server (Latency Spikes).
+- Do đó: Pattern ZSET Sliding Window **CHỈ NÊN DÙNG** cho các rate limit nhỏ (dưới 1000 req / window). Với Rate Limit cực lớn, phải chuyển sang thuật toán Sliding Window Counter hoặc Token Bucket.
+</details>
 
 ---
 
@@ -1189,13 +1879,40 @@ return { allowed, math.floor(tokens), resetMs }
 | **Fixed window** | Rẻ nhất | Burst ở rìa |
 
 ### Câu hỏi phỏng vấn
-**Q19.1:** Tại sao client truyền `now` (timestamp từ app) thay vì `redis.call('TIME')` trong Lua? Lợi ích cụ thể?
 
-**Q19.2:** `PEXPIRE` = `(capacity / rate) * 1000 * 2`. Tại sao × 2? Nếu × 1.5 thì sao?
+<details>
+<summary><b>Q19.1: Tại sao client truyền `now` (timestamp từ app) thay vì `redis.call('TIME')` trong Lua? Lợi ích cụ thể?</b></summary>
 
-**Q19.3:** Token bucket vs Leaky bucket khác nhau thế nào? Khi nào nên dùng cái nào?
+**Tính Deterministic của Lua Script**
+Như đã giải thích ở Nhóm 1, gọi hàm `TIME` bên trong Lua sẽ phá vỡ quy tắc Deterministic (Kết quả script phải luôn giống nhau trên mọi bản sao). Ở các phiên bản Redis cũ, gọi `TIME` rồi ghi data sẽ văng lỗi.
+Mặc dù Redis 7.0+ đã nới lỏng bằng chế độ Effects Replication, practice tốt nhất, an toàn nhất vẫn là App Server tự đo thời gian rồi truyền vào dạng biến số tĩnh (`ARGV`). Lúc này, cả Master và Replica đều thao tác trên một con số timestamp cố định được khóa cứng ngay từ đầu, loại bỏ hoàn toàn nguy cơ data divergence.
+</details>
 
-**Q19.4:** `HMSET` deprecate từ Redis 4.0, khuyến nghị dùng `HSET` (multi-field). Tại sao code này vẫn dùng HMSET?
+<details>
+<summary><b>Q19.2: `PEXPIRE` = `(capacity / rate) * 1000 * 2`. Tại sao × 2? Nếu × 1.5 thì sao?</b></summary>
+
+**Bảo vệ Key Lifecycle**
+Công thức `(capacity / rate) * 1000` tính ra **thời gian để bucket đầy lại 100%**. (Ví dụ: sức chứa 10, rate 1 token/s -> cần 10 giây).
+- **Tại sao phải set TTL?** Nếu người dùng không truy cập nữa, hệ thống phải dọn dẹp key này đi để giải phóng RAM.
+- **Tại sao × 2 (hoặc 1.5)?** Nó cung cấp một buffer an toàn. Nghĩa là bucket đã đầy được một lúc lâu (gấp đôi thời gian nạp) mà vẫn chưa có ai xài. Lúc đó, ta có thể an toàn xóa key đi. Nếu user quay lại sau, hệ thống cấp key mới (bắt đầu ở mức đầy 100%), trải nghiệm của user không có sự khác biệt (vì đằng nào để yên thì nó cũng đã đầy).
+- Nhân 1.5 hay 2 đều được, miễn là hệ số lớn hơn 1 để đảm bảo logic không cắt ngang lúc bucket đang trong trạng thái hồi phục.
+</details>
+
+<details>
+<summary><b>Q19.3: Token bucket vs Leaky bucket khác nhau thế nào? Khi nào nên dùng cái nào?</b></summary>
+
+**Sự khác biệt cốt lõi**
+- **Token Bucket (Cái xô đựng thẻ):** Nước vào liên tục, Request rút thẻ. Điểm mạnh: Cho phép **Burst**. Nếu xô đang đầy 100 thẻ, người dùng có thể gửi ùn 100 request trong 1 giây, hệ thống vẫn pass hết. Phù hợp cho API User Facing (để web load ảnh, tài nguyên cùng lúc không bị chặn gắt).
+- **Leaky Bucket (Cái xô lủng đáy):** Request rớt vào xô, xô nhỏ giọt ra với tốc độ cố định. Điểm mạnh: **Constant Output Rate**. Dù user ném vào 100 request cùng lúc, nó rớt vào xô, xô vẫn chỉ bơm từng request một xuống hệ thống lõi với tốc độ 1 req/giây. Phù hợp cho Message Queue, Background Worker để bảo vệ Database tuyệt đối (không bao giờ có burst).
+</details>
+
+<details>
+<summary><b>Q19.4: `HMSET` deprecate từ Redis 4.0, khuyến nghị dùng `HSET` (multi-field). Tại sao code này vẫn dùng HMSET?</b></summary>
+
+**Khả năng tương thích (Backward Compatibility)**
+Redis 4.0 hợp nhất `HMSET` vào lệnh `HSET` (cho phép HSET truyền nhiều cặp key-value cùng lúc). Lệnh `HMSET` bị đánh dấu deprecated nhưng không bị gỡ bỏ để tránh phá vỡ các hệ thống cũ.
+Trong script Lua, việc dùng `HMSET` đôi khi vẫn tồn tại vì thói quen của người viết (Copy/paste từ các template cũ) hoặc để tương thích với các driver Redis cực cũ chưa cập nhật syntax. Tuy nhiên, ở các dự án mới tinh, việc đổi dòng lệnh thành `redis.call('HSET', KEYS[1], 'tokens', tokens, 'updated', now)` là hoàn toàn đúng đắn và nên làm để codebase chuẩn chỉ.
+</details>
 
 ---
 
@@ -1251,11 +1968,36 @@ async invalidateSellerStats(ownerId: string): Promise<void> {
 | **Pub/Sub invalidation** | Fresh + scalable | Phức tạp |
 
 ### Câu hỏi phỏng vấn
-**Q20.1:** 60s TTL có hợp lý không? Dashboard thường xem real-time, stale 60s có gây UX issue?
 
-**Q20.2:** Tại sao không dùng write-through (update cache mỗi khi có order transition)? Trade-off?
+<details>
+<summary><b>Q20.1: 60s TTL có hợp lý không? Dashboard thường xem real-time, stale 60s có gây UX issue?</b></summary>
 
-**Q20.3:** Nếu Redis fail, fallback là gì? Có nên throw error hay trả stale data?
+**Khái niệm "Real-time" trong UX**
+Dashboard tổng hợp số liệu (Aggregated Data) không bao giờ cần real-time đến từng giây đối với con người.
+Việc hiển thị "Đơn chờ duyệt: 154" trễ 60s hoàn toàn không làm sai lệch hoạt động vận hành của Seller. Khi họ bấm vào chi tiết danh sách đơn, lúc đó API kéo data thực tế (không cache) mới là thứ quan trọng.
+Đổi lại sự kiện nhẫn 60 giây đó, Database được cứu khỏi việc phải thực hiện hàm `COUNT(*)` đắt đỏ liên tục mỗi lần user F5 trình duyệt. Đây là trade-off rất xuất sắc.
+</details>
+
+<details>
+<summary><b>Q20.2: Tại sao không dùng write-through (update cache mỗi khi có order transition)? Trade-off?</b></summary>
+
+**Write-through vs TTL Invalidation**
+- Nếu dùng Write-through: Mỗi khi có 1 đơn hàng chuyển sang trạng thái "Đã thanh toán", ta lấy JSON từ cache ra, cộng `paid: +1`, rồi cất vào lại. 
+- *Trade-off:* 
+  1. Race condition cực kỳ rủi ro: Hai đơn hàng cập nhật cùng mili-giây sẽ dẫm chân lên nhau ghi đè làm sai lệch con số tổng. (Trừ khi phải viết code khóa Lock phức tạp).
+  2. Ghi vô ích: Có thể order nổ liên tục 100 đơn/phút, hệ thống update cache hì hục 100 lần, nhưng Seller lại... đang ngủ, không hề mở trang Dashboard. (Cache trashing).
+- Do đó, dùng TTL + Invalidation bằng lệnh `DEL` (Active Invalidation) là phương pháp lazy, nhàn nhã và đáng tin cậy nhất.
+</details>
+
+<details>
+<summary><b>Q20.3: Nếu Redis fail, fallback là gì? Có nên throw error hay trả stale data?</b></summary>
+
+**Fail Soft Strategy**
+Khác với Authentication bắt buộc phải Fail Closed. Với Dashboard Statistics (Tính năng nice-to-have), ta phải dùng chiến lược **Fail Soft**.
+- Nếu Redis báo lỗi (Timeout, Server Down), ta `catch` lỗi đó lại, in một dòng Log Warning, và trỏ luồng xử lý chạy thẳng xuống Database để `COUNT()` và trả về cho User.
+- UX không bị ảnh hưởng (dữ liệu vẫn đúng).
+- Về phía Server, DB sẽ bị dội tải (Degraded Performance) nhưng ít nhất dịch vụ kinh doanh không bị sập hoàn toàn.
+</details>
 
 ---
 
@@ -1326,11 +2068,32 @@ async suggest(q: string): Promise<SearchSuggestDtoResponse> {
 | **Per-prefix + per-query (đang dùng)** | Tối ưu 2 lớp | Nhiều key, cần invalidation thông minh |
 
 ### Câu hỏi phỏng vấn
-**Q21.1:** Tại sao cần 2 lớp cache (popular + per-prefix + per-query)? Mỗi lớp giải quyết vấn đề gì?
 
-**Q21.2:** Cache key versioned `v1` — khi nào rotate sang `v2`? Cách rotate an toàn?
+<details>
+<summary><b>Q21.1: Tại sao cần 2 lớp cache (popular + per-prefix + per-query)? Mỗi lớp giải quyết vấn đề gì?</b></summary>
 
-**Q21.3:** Per-prefix cache TTL 5 phút. Nếu popular queries thay đổi (có query mới nổi lên), user sẽ thấy data cũ. Có nên TTL ngắn hơn?
+**Phân tách vòng đời Dữ liệu**
+- **Lớp 1 (Popular):** Một cục mảng bự (Top 200 từ khóa). Nặng nề, lấy từ DB thông qua hàm gom nhóm phức tạp. Nó rất chậm nên chỉ cần tính 1 lần mỗi giờ. Chứa "nguyên liệu thô".
+- **Lớp 2 (Per-prefix):** Cache từng cụm từ gõ dở dang (ví dụ: gõ chữ `ip`, gợi ý ra `iphone 15`, `ipad`). Đây là kết quả của việc dùng thuật toán nhặt mảng thô (Lớp 1) đem đi Lọc (Filter). Lớp này đáp ứng với tốc độ gõ phím của User (từng keystroke), yêu cầu độ trễ phải < 10ms. Nó lưu sẵn kết quả đã chế biến.
+- Hai lớp hoạt động kiểu Phễu: Lớp 1 cung cấp Data lớn (Chậm, Dày), Lớp 2 chặt nhỏ Data ra để phục vụ tận miệng User (Nhanh, Tức thì).
+</details>
+
+<details>
+<summary><b>Q21.2: Cache key versioned `v1` — khi nào rotate sang `v2`? Cách rotate an toàn?</b></summary>
+
+**Versioned Cache Strategy**
+Chữ `v1` trong `search:popular:v1:top20` gọi là Cache Versioning.
+- **Khi nào Rotate:** Ta nâng lên `v2` khi ta thay đổi Cấu trúc (Schema) của Data lưu bên trong JSON. Ví dụ, bản `v1` lưu mảng `["iphone", "samsung"]`. Giờ team Product muốn hiển thị thêm tag, ta đổi thành object: `[{"kw": "iphone", "tag": "hot"}]`.
+- **Tại sao an toàn:** Nếu ta đè lên key cũ, code bản cũ (đang deploy dang dở) đọc trúng JSON Object sẽ crash ngay lập tức vì nó mong đợi Array of Strings. Việc đổi key sang `v2` giúp Code mới đọc ghi key mới, Code cũ đọc ghi key cũ. Hai phiên bản sống chung hòa bình trong quá trình Blue-Green Deployment.
+</details>
+
+<details>
+<summary><b>Q21.3: Per-prefix cache TTL 5 phút. Nếu popular queries thay đổi (có query mới nổi lên), user sẽ thấy data cũ. Có nên TTL ngắn hơn?</b></summary>
+
+**Đánh đổi giữa Độ "Tươi" (Freshness) và Hiệu năng**
+- TTL 5 phút có nghĩa là nếu có một hot trend bùng nổ, tối đa 5 phút sau hệ thống gợi ý mới cập nhật nó.
+- **Có nên ngắn hơn không (ví dụ 10 giây)?** Không cần thiết. Từ khóa tìm kiếm e-commerce (ngoại trừ Breaking News của hệ thống báo chí) thường thay đổi theo chu kỳ ngày (Day-night cycle) hoặc sự kiện campaign. Độ trễ 5 phút để một trend nổi lên bảng xếp hạng gợi ý là hoàn toàn có thể chấp nhận được. Gọt TTL xuống quá ngắn chỉ bào mòn CPU của Nodejs trong việc Regex Filter mảng Lớp 1 một cách vô nghĩa.
+</details>
 
 ---
 
@@ -1383,13 +2146,43 @@ for (let i = 0; i < unique.length; i += 100) {
 | **SCAN + DEL batch (đang dùng)** | Non-blocking, safe cho production | Code phức tạp hơn, cần dedup |
 
 ### Câu hỏi phỏng vấn
-**Q22.1:** Phân tích sự khác nhau giữa KEYS và SCAN. Khi nào được dùng KEYS trong production?
 
-**Q22.2:** `COUNT 200` là hint hay guarantee? Redis có thể trả ít hơn hoặc nhiều hơn không?
+<details>
+<summary><b>Q22.1: Phân tích sự khác nhau giữa KEYS và SCAN. Khi nào được dùng KEYS trong production?</b></summary>
 
-**Q22.3:** Tại sao batch DEL 100 keys/lần? Nếu DEL 1 lần 1000 keys có sao không?
+**BLOCKING vs NON-BLOCKING**
+- `KEYS *`: Tìm kiếm và quét qua TẤT CẢ các key trong RAM (O(N)). Trong lúc quét, Redis (vì là single-thread) sẽ **đứng hình hoàn toàn** (Blocking). Nếu bạn có 10 triệu keys, một lệnh `KEYS` có thể đóng băng Server trong vài giây. Các request mua hàng khác sẽ bị timeout và nổ tung.
+- `SCAN`: Quét mảng hash table của Redis theo từng khối nhỏ (Cursor-based Iterator). Redis quét 1 chút -> trả về cursor -> nhảy sang phục vụ request khác -> quét tiếp khi được gọi lại. KHÔNG BAO GIỜ BLOCK SERVER.
+- **Khi nào dùng KEYS trong production?** TUYỆT ĐỐI KHÔNG BAO GIỜ. Lệnh `KEYS` thường bị chặn (`rename-command KEYS ""`) bởi các DBA để phòng trừ lập trình viên lỡ tay gõ nhầm.
+</details>
 
-**Q22.4:** Trong khi SCAN đang chạy, có thể có key mới được tạo match pattern. Làm sao đảm bảo cleanup hết?
+<details>
+<summary><b>Q22.2: `COUNT 200` là hint hay guarantee? Redis có thể trả ít hơn hoặc nhiều hơn không?</b></summary>
+
+**Bản chất của tham số COUNT trong SCAN**
+`COUNT` chỉ là một lời Gợi ý (Hint) cho Redis về số lượng bucket (ngăn xếp trong hash table) mà nó nên kiểm tra trong một vòng quét, chứ không phải là Guarantee (Sự đảm bảo) về số keys trả về.
+- Redis có thể trả về **nhiều hơn 200 keys**: Nếu 1 bucket có chứa danh sách liên kết dài (hash collision) và Redis lỡ quét trúng bucket đó, nó sẽ gom hết ra.
+- Redis có thể trả về **0 keys (ít hơn 200)**: Dù mảng kết quả rỗng, nhưng `cursor` trả về khác 0 thì client vẫn phải quét tiếp. Điều này do bucket đang duyệt không chứa key nào match pattern.
+</details>
+
+<details>
+<summary><b>Q22.3: Tại sao batch DEL 100 keys/lần? Nếu DEL 1 lần 1000 keys có sao không?</b></summary>
+
+**Tránh Blocking ở lệnh DEL**
+Mặc dù `SCAN` không block, nhưng khi ta gom danh sách keys lại và gọi lệnh xóa `DEL key1 key2 ... key1000`, thì lệnh `DEL` lại có thể gây block (đặc biệt nếu key chứa Hash/Set/ZSet quá lớn).
+- Nếu xóa 1000 keys String cùng lúc thì thường không sao (vài ms).
+- Nhưng nếu 1 trong 1000 keys đó là một cái Set bự chứa 5 triệu elements, lệnh `DEL` sẽ block Redis.
+- Batch 100 keys/lần là một con số an toàn để cắt nhỏ thời gian xử lý I/O, giúp Redis có khoảng nghỉ để phục vụ request khác. (Nếu cần xóa cấu trúc lớn không block, Redis 4.0+ cung cấp lệnh `UNLINK`).
+</details>
+
+<details>
+<summary><b>Q22.4: Trong khi SCAN đang chạy, có thể có key mới được tạo match pattern. Làm sao đảm bảo cleanup hết?</b></summary>
+
+**Tính Nhất Quán (Consistency) của SCAN**
+SCAN là một quá trình lặp dài hơi. Trong vài giây bạn đang SCAN, app vẫn đang thêm key mới. 
+- **Theo tài liệu của Redis:** SCAN đảm bảo các keys tồn tại từ đầu đến cuối quá trình scan sẽ CHẮC CHẮN được quét qua. Những keys được tạo ra *trong lúc* đang scan có thể được trả về hoặc không.
+- **Làm sao đảm bảo cleanup hết?** Bản chất của Background Garbage Collector là ta không cần thiết phải "sạch bong không tì vết" ngay lập tức. Nếu một key mới lọt lưới ở chu kỳ dọn rác lần này, nó sẽ được vớt lên và xóa ở chu kỳ dọn rác của cronjob 1 tiếng sau. Vận hành Production chấp nhận sự không trọn vẹn nhất thời để đổi lấy sự an toàn tổng thể.
+</details>
 
 ---
 
@@ -1453,11 +2246,32 @@ async emit(): Promise<void> {
 | **Counter tăng mỗi event** | Real-time | Cần emit ở mọi nơi có event |
 
 ### Câu hỏi phỏng vấn
-**Q23.1:** Tại sao SCAN mỗi 30s mà không phải 5s? Trade-off giữa freshness vs overhead?
 
-**Q23.2:** Nếu có 1000 active campaigns, mỗi lần scan mất bao lâu? Có cần optimize không?
+<details>
+<summary><b>Q23.1: Tại sao SCAN mỗi 30s mà không phải 5s? Trade-off giữa freshness vs overhead?</b></summary>
 
-**Q23.3:** Stale metrics (30s) có thể che giấu vấn đề nghiêm trọng không? Khi nào cần real-time?
+**Chu kỳ thu thập Metrics**
+- Thu thập metrics tốn CPU và Network (App gọi `SCAN`, kéo hàng nghìn keys về Nodejs, tính toán, giữ trong RAM cho Prometheus lấy).
+- Nếu scan mỗi 5s: Overhead quá nặng, đặc biệt khi event sale đang nóng, ta cần dành I/O cho việc bán hàng chứ không phải cho monitor.
+- Nếu scan 30s: Chấp nhận độ trễ (stale) khi hiển thị trên biểu đồ Grafana. Đây là tiêu chuẩn ngành (chu kỳ scrape của Prometheus thường là 15s hoặc 30s).
+</details>
+
+<details>
+<summary><b>Q23.2: Nếu có 1000 active campaigns, mỗi lần scan mất bao lâu? Có cần optimize không?</b></summary>
+
+**Scale vấn đề SCAN**
+Nếu có 1000 campaign, mỗi chiến dịch 10 sản phẩm -> 10,000 keys stock. SCAN 10,000 keys với count 200 tốn khoảng 50 lượt gọi mạng. Nodejs mất khoảng 100-200ms để hoàn thành hàm này. Hoàn toàn vô hại.
+*Tối ưu nếu lên 1 triệu keys:* Lúc này hàm SCAN sẽ mất vài giây. Không nên SCAN nữa. Ta đổi qua Pattern: App sẽ bắn Event (qua Pub/Sub hoặc Kafka) "Stock vừa đổi thành 50" -> 1 service gom metrics riêng đứng nghe và update vào memory local.
+</details>
+
+<details>
+<summary><b>Q23.3: Stale metrics (30s) có thể che giấu vấn đề nghiêm trọng không? Khi nào cần real-time?</b></summary>
+
+**Giới hạn của Observability có độ trễ**
+30 giây là một "mùa thu" trong hệ thống Flash Sale (đơn hàng vèo vèo).
+Nếu lỗi phát sinh (chết kết nối DB, redis hết RAM) và hệ thống bắt đầu nổ lỗi 500, biểu đồ Stock Remaining trên Grafana sẽ đi ngang trong 30 giây rồi mới gãy. Điều này có thể làm DevOps chậm chân 30 giây.
+*Tuy nhiên*, Stock Metrics là metrics mang tính "Business" (Theo dõi bán được bao nhiêu). Còn các lỗi chết người (Lỗi 500) được đếm bằng interceptor ở tầng Network (HTTP Requests) và đẩy qua Prometheus ngay tắp lự. Ta dùng đúng công cụ cho đúng việc.
+</details>
 
 ---
 
@@ -1528,13 +2342,48 @@ async processBatch(): Promise<void> {
 | **Postgres advisory lock** | Persistent | Tốn DB connection |
 
 ### Câu hỏi phỏng vấn
-**Q24.1:** Phân tích race condition khi instance A acquire lock, chạy quá lâu (>TTL), B acquire lock mới, A finish và DEL → xóa nhầm lock của B. Mitigation?
 
-**Q24.2:** Tại sao 3 services cùng dùng pattern cron lock nhưng 2 dùng DEL đơn giản, 1 dùng Lua? Có inconsistency không?
+<details>
+<summary><b>Q24.1: Phân tích race condition khi instance A acquire lock, chạy quá lâu (>TTL), B acquire lock mới, A finish và DEL → xóa nhầm lock của B. Mitigation?</b></summary>
 
-**Q24.3:** Redlock (Redis distributed lock algorithm) có phải silver bullet không? Tại sao Martin Kleppmann controversial về Redlock?
+**Vấn đề Xóa Nhầm Lock (Lock Stealing/Accidental Release)**
+- T0: Pod A lấy Lock thành công (Value="A", TTL=5 phút). Bắt đầu làm task.
+- T1: Task quá nặng, 6 phút mới xong. Do quá 5 phút, Redis tự xóa Lock.
+- T2 (Lúc phút thứ 5:01): Pod B lấy Lock thành công (Value="B", TTL=5 phút). Bắt đầu làm task y hệt. (Lúc này xảy ra 2 task chạy song song -> Lỗi Business).
+- T3 (Lúc phút thứ 6:00): Pod A xong việc, nhắm mắt gọi `DEL key`. Redis xóa Lock "B" của Pod B.
+- T4: Pod C bay vào múc Lock, vì Lock B đã bị A xóa oan uổng. Lại lặp vòng lặp.
 
-**Q24.4:** Tại sao không dùng `crontab` trên OS thay vì cron trong app? So sánh?
+**Mitigation (Cách sửa):**
+1. Gán Value của Lock là `instance_id` (VD: UUID của Pod A).
+2. Khi muốn giải phóng Lock, cấm dùng `DEL` thẳng. Phải dùng Lua Script kiểm tra: `Nếu GET(key) == 'A' thì mới được DEL(key)`. (Pattern A ở trên).
+</details>
+
+<details>
+<summary><b>Q24.2: Tại sao 3 services cùng dùng pattern cron lock nhưng 2 dùng DEL đơn giản, 1 dùng Lua? Có inconsistency không?</b></summary>
+
+**Đánh đổi (Trade-off) theo Nghiệp Vụ**
+Sự inconsistency này là cố ý (Deliberate Design):
+- `payment-expiry`: Xóa đơn hàng hết hạn, trả lại Stock. Rất nhạy cảm về Data (Nếu 2 pod cùng trả Stock sẽ làm Oversell). Task này tốn CPU tính toán. Bắt buộc dùng Lua để chống "Xóa nhầm lock".
+- `order-auto-complete` / `garbage-collector`: Đổi trạng thái đơn cũ thành Hoàn thành, Xóa ảnh nháp. Đây là các job chạy Idempotent (Chạy đè 2 lần kết quả vẫn ra giống nhau). Task nhẹ hều, chạy 2-3s là xong. Code dùng `DEL` đơn giản cho dễ đọc, vì xác suất task kéo dài qua TTL (5 phút) là 0%.
+</details>
+
+<details>
+<summary><b>Q24.3: Redlock (Redis distributed lock algorithm) có phải silver bullet không? Tại sao Martin Kleppmann controversial về Redlock?</b></summary>
+
+**Sự Tranh Cãi về Redlock**
+Redlock là thuật toán lấy Lock trên 5 node Redis độc lập (Đa số quá bán đồng ý thì lấy Lock).
+- Kleppmann chỉ ra rằng thuật toán phụ thuộc quá nhiều vào Thời gian hệ thống (NTP Clock synchronization). Nếu 1 Node Redis bị trôi đồng hồ (Clock drift), TTL sẽ hết hạn sớm, làm hỏng Lock.
+- Nếu Pod NodeJS bị Pause (Garbage Collection Pause của V8) ngay lúc vừa lấy xong Redlock, thời gian ngưng đọng làm Redlock trôi qua mất. Lúc tỉnh dậy, NodeJS cứ ngỡ mình vẫn cầm Lock.
+- Kết luận: Redlock an toàn hơn Single-node SETNX, nhưng KHÔNG an toàn tuyệt đối 100%. Với E-commerce flash sale, dùng Single-node SETNX + PostgreSQL làm rào chắn cuối cùng (Unique Constraint) là đủ tốt và nhanh gọn hơn.
+</details>
+
+<details>
+<summary><b>Q24.4: Tại sao không dùng `crontab` trên OS thay vì cron trong app? So sánh?</b></summary>
+
+**Quản lý Vận Hành (Ops)**
+- Dùng `crontab` OS: Cần viết file `.sh`, ssh vào máy chủ, gọi API bằng cURL. Khó debug, khó xem log, khi scale ra Kubernetes thì không biết đặt crontab ở container nào. (Khái niệm CronJob của K8s thì xài được).
+- Dùng Cron trong App (NestJS `@Cron`): Logic và mã nguồn gom chung 1 chỗ. Tái sử dụng được Service layer, Logger, Database connection pool. Trừu tượng hóa hoàn hảo. Đó là lý do mọi framework hiện đại đều gom Cron vào code thay vì dùng OS.
+</details>
 
 ---
 
@@ -1591,11 +2440,32 @@ async connectToRedis(): Promise<void> {
 | **`redis-cli MONITOR`** | Debug | KHÔNG dùng trong production (blocking) |
 
 ### Câu hỏi phỏng vấn
-**Q25.1:** Tại sao SUBSCRIBE là blocking? Redis client thường xử lý mode này như thế nào?
 
-**Q25.2:** Connection pool thường có 10-20 connections. Nếu mỗi Pub/Sub consumer chiếm 1 connection riêng, làm sao scale khi cần 50 channels?
+<details>
+<summary><b>Q25.1: Tại sao SUBSCRIBE là blocking? Redis client thường xử lý mode này như thế nào?</b></summary>
 
-**Q25.3:** PSUBSCRIBE `flash:*` (pattern subscribe) — rủi ro gì? Có nên dùng trong production?
+**Trạng thái Connection (Subscribe Mode)**
+Khi gửi lệnh `SUBSCRIBE channel1`, TCP socket giữa App và Redis chính thức chuyển sang chế độ Streaming (Nghe ngóng liên tục). Lúc này, connection mất khả năng xử lý giao thức request-response thông thường. Nếu bạn cố ép nó `GET key` vào connection đó, Redis sẽ quăng lỗi.
+- **Client NodeJS (ioredis):** Bắt buộc bạn phải dùng hàm `.duplicate()` để rẽ nhánh tạo ra một TCP socket riêng biệt dành riêng cho việc ngồi lỳ ở trạng thái Listening.
+</details>
+
+<details>
+<summary><b>Q25.2: Connection pool thường có 10-20 connections. Nếu mỗi Pub/Sub consumer chiếm 1 connection riêng, làm sao scale khi cần 50 channels?</b></summary>
+
+**Cách NodeJS Redis Client xử lý Channels**
+NodeJS client không tạo 50 connections cho 50 channels.
+Khi bạn gọi `subscriber.subscribe('chanA')`, connection số 2 rơi vào mode blocking.
+Khi bạn tiếp tục gọi `subscriber.subscribe('chanB')`, thư viện `ioredis` sẽ KHÔNG tạo TCP socket thứ 3. Nó tiếp tục tái sử dụng connection số 2 và bảo Redis "Ê, gửi luôn cả message của chanB qua cái đường ống tao đang ngồi sẵn đây nè".
+-> 1 Connection Subscribe có thể nghe hàng ngàn Channels cùng lúc. Rất nhẹ.
+</details>
+
+<details>
+<summary><b>Q25.3: PSUBSCRIBE `flash:*` (pattern subscribe) — rủi ro gì? Có nên dùng trong production?</b></summary>
+
+**Hiệu năng của Pattern Matching**
+`PSUBSCRIBE` bắt Redis chạy thuật toán khớp chuỗi (Regex/Pattern) mỗi khi có 1 message sinh ra trên MỌI channels khác. Nếu bạn có 1 triệu channel, và 1 message nổ ra, Redis phải check coi message đó có khớp với pattern `flash:*` hay không. Tốn CPU O(N) theo số lượng pattern.
+Production KHÔNG NÊN xài `PSUBSCRIBE` trừ khi lượng pattern rất nhỏ hoặc traffic cực thấp. Tốt nhất là Publish chỉ đích danh channel `flash:camp1`, `flash:camp2`.
+</details>
 
 ---
 
@@ -1656,11 +2526,35 @@ async ready(): Promise<HealthCheckResult> {
 | **Liveness vs Readiness (đang dùng)** | Restart khi cần, drain khi cần | Cần hiểu rõ K8s lifecycle |
 
 ### Câu hỏi phỏng vấn
-**Q26.1:** Phân biệt liveness vs readiness probe trong Kubernetes. Hậu quả gì nếu nhầm lẫn?
 
-**Q26.2:** Nếu Redis fail, pod không ready → K8s remove khỏi LB. Khi nào Redis recover, pod ready trở lại?
+<details>
+<summary><b>Q26.1: Phân biệt liveness vs readiness probe trong Kubernetes. Hậu quả gì nếu nhầm lẫn?</b></summary>
 
-**Q26.3:** `readiness.markNotReady()` được gọi khi nào? Trong shutdown flow nào?
+**Hai khái niệm sống còn của K8s**
+- **Readiness (Sẵn sàng):** "Tôi có thể nhận khách không?". Nếu Readiness fail (vd: Redis/DB rớt mạng), K8s sẽ **ngắt luồng traffic** từ Load Balancer vào Pod này, nhưng để nguyên cho Pod sống. Khách vào sẽ được điều phối qua Pod khác (nếu pod khác vẫn nối DB được).
+- **Liveness (Sinh tồn):** "Tôi có bị kẹt/crash không?". Nếu Liveness fail (vd: Nodejs tràn RAM, deadlock), K8s sẽ **RÚT DÂY ĐIỆN VÀ KHỞI ĐỘNG LẠI (Restart)** cái Pod.
+
+*Hậu quả khi nhầm lẫn:* Nếu bạn đưa Redis check vào Liveness. Lỡ Redis Cloud (AWS ElastiCache) bảo trì rớt mạng chớp nhoáng 5 giây. Liveness fail -> K8s sẽ restart 100 con Pod Nodejs của bạn cùng lúc. Đến khi Redis có mạng lại, hệ thống của bạn vẫn nằm bẹp vì 100 con Pod đang bận start-up lại tốn 20s. Bão 502 Bad Gateway!
+</details>
+
+<details>
+<summary><b>Q26.2: Nếu Redis fail, pod không ready → K8s remove khỏi LB. Khi nào Redis recover, pod ready trở lại?</b></summary>
+
+**Cơ chế Auto-recover của K8s**
+Probe của K8s là dạng Polling (Liên tục gõ cửa mỗi 5s hoặc 10s).
+Khi Redis rớt -> K8s gọi `/health/ready` -> trả về 503 (Fail) -> K8s gỡ Pod khỏi LB.
+5s sau, 10s sau, 15s sau K8s vẫn miệt mài gọi `/health/ready` (Dù pod đã bị gỡ LB). Đến khi Redis có điện lại, hàm `.ping()` chạy thành công -> trả về 200 (Success) -> K8s mỉm cười và tự động gắn lại Pod vào LB, traffic lại ùa vào. Mọi thứ hàn gắn hoàn hảo không cần human touch.
+</details>
+
+<details>
+<summary><b>Q26.3: `readiness.markNotReady()` được gọi khi nào? Trong shutdown flow nào?</b></summary>
+
+**Graceful Shutdown**
+Khi K8s muốn thu hồi hoặc scale down 1 Pod, nó sẽ bắn tín hiệu `SIGTERM` vào NodeJS process.
+Nếu ta bắt sự kiện `SIGTERM` này, hành động ĐẦU TIÊN là gọi `readiness.markNotReady()`.
+Làm vậy để báo cáo xạo với K8s rằng "Tui bệnh rồi", K8s sẽ lập tức gạt Pod ra khỏi LB, chặn request mới bay vào.
+Sau đó, NodeJS có 30 giây rảnh rỗi để xử lý nốt các Request đang kẹt chưa trả lời, đóng connection Database, tắt file streams một cách êm đẹp trước khi bị rút điện tử hình. Chống rớt giao dịch đang làm dở (Draining).
+</details>
 
 ---
 
@@ -1717,11 +2611,38 @@ export class RequireRecentAuthGuard implements CanActivate {
 | **15-min window (đang dùng)** | Cân bằng UX + Security | 15 phút là đủ dài cho attack nếu chậm phát hiện |
 
 ### Câu hỏi phỏng vấn
-**Q27.1:** 15 phút có hợp lý không? Stripe dùng 5 phút, Google dùng 1 giờ. Có guideline chung nào không?
 
-**Q27.2:** `lastAuthAt` được update khi nào? Refresh token rotation có tính là "fresh auth" không?
+<details>
+<summary><b>Q27.1: 15 phút có hợp lý không? Stripe dùng 5 phút, Google dùng 1 giờ. Có guideline chung nào không?</b></summary>
 
-**Q27.3:** Step-up auth có thể bị bypass nếu attacker dùng chính refresh token để rotate liên tục không?
+**Xác định Cửa sổ Nhạy Cảm (Sensitive Window)**
+Không có con số "One-size-fits-all", nó phụ thuộc vào Domain:
+- **Ngân hàng/Thanh toán (Stripe, Paypal):** Cực kỳ nhạy cảm. Rời mắt khỏi màn hình là mất tiền. Window chỉ 5 phút.
+- **Mạng xã hội/Tiện ích (Google, Github):** Rủi ro thấp hơn. Đòi hỏi nhập pass liên tục gây khó chịu cực độ (Friction). Window thường là 1 giờ - 3 giờ (riêng Github bắt nhập mật khẩu lại cho các thao tác đổi repo name).
+- **Thương mại điện tử (Dự án này):** Đứng giữa 2 thái cực. 15 phút là con số hợp lý (bằng đúng TTL của Access Token) để ngăn ai đó xài máy tính bạn lúc bạn đi vệ sinh để đổi địa chỉ giao hàng.
+</details>
+
+<details>
+<summary><b>Q27.2: `lastAuthAt` được update khi nào? Refresh token rotation có tính là "fresh auth" không?</b></summary>
+
+**Định nghĩa "Fresh Auth"**
+`lastAuthAt` chỉ được cập nhật khi Hệ thống nhận được một **Bằng chứng rõ ràng về Định danh Con người** (Explicit Human Identity Proof).
+Bao gồm:
+1. Gõ đúng Email/Password.
+2. Gõ đúng Mã OTP / Magic Link.
+3. Chạm vân tay / FaceID (nếu dùng WebAuthn).
+
+**Refresh Token Rotation CÓ TÍNH LÀ FRESH AUTH KHÔNG? -> KHÔNG.**
+Refresh Token là một con bot ẩn danh tự động chạy ngầm trong trình duyệt. Nó chạy mà không cần con người nhúng tay vào. Nếu tính nó là Fresh Auth, thì Hacker ôm được Refresh Token sẽ duy trì `lastAuthAt` vĩnh viễn ở trạng thái mới. Hacker sẽ đổi pass của bạn thoải mái.
+</details>
+
+<details>
+<summary><b>Q27.3: Step-up auth có thể bị bypass nếu attacker dùng chính refresh token để rotate liên tục không?</b></summary>
+
+**Ngăn chặn Bypass**
+Như giải thích ở Q27.2, code xử lý `/refresh` chỉ tạo Access Token mới và Refresh Token mới, NHƯNG tuyệt đối KHÔNG cập nhật `lastAuthAt` trong Redis Session. Giá trị `lastAuthAt` vẫn giữ nguyên là timestamp của ngày hôm qua (lúc user gõ mật khẩu).
+Do đó, dù Attacker có rotate Refresh Token 100 lần, khi chúng lấy Access Token đó đập vào endpoint nhạy cảm (được bảo vệ bởi `@RequireRecentAuth`), biến `lastAuthAt` lấy từ Redis ra vẫn quá cũ (>15 phút). Guard lập tức đá văng kèm mã HTTP 403 (Require Step-up Auth). Bypass là bất khả thi.
+</details>
 
 ---
 
@@ -1785,11 +2706,37 @@ async anonymize(userId: string, reason: string): Promise<void> {
 | **Pseudonymization (hash email)** | Vẫn track được | Có thể re-identify với data khác |
 
 ### Câu hỏi phỏng vấn
-**Q28.1:** Tại sao không hard delete? Phân tích cascade FK cụ thể.
 
-**Q28.2:** Best-effort session cleanup — nếu Redis fail, user có thể dùng token cũ trong 15 phút tiếp theo. Mitigation?
+<details>
+<summary><b>Q28.1: Tại sao không hard delete? Phân tích cascade FK cụ thể.</b></summary>
 
-**Q28.3:** `password: '__anonymized__'` — nếu attacker hash cái này, có thể login với password rỗng? Tại sao bcrypt round cao (12) bảo vệ?
+**Hệ Lụy của Hard Delete trong CSDL Quan Hệ**
+Nếu bạn hard delete dòng dữ liệu `users(id=1)`:
+- Do có khóa ngoại (Foreign Key Constraints), mọi bảng liên quan sẽ bị lỗi `violates foreign key constraint`, HOẶC phải xóa Cascade.
+- Nếu xóa Cascade: Toàn bộ bảng `orders`, `invoices`, `audit_logs` của user đó sẽ bay màu. Việc này vi phạm quy tắc Kế toán & Pháp lý (Hóa đơn không được phép xóa dù khách hàng có biến mất, để phục vụ khai thuế).
+- Do đó, Soft Delete (với `deleted_at`) kết hợp **Anonymization (Khuyết danh hóa)** là pattern chuẩn GDPR. Dữ liệu User bị xóa sạch danh tính (tên đổi thành Anonymous, email đổi thành xxxx), nhưng UUID vẫn giữ lại để nối với hóa đơn.
+</details>
+
+<details>
+<summary><b>Q28.2: Best-effort session cleanup — nếu Redis fail, user có thể dùng token cũ trong 15 phút tiếp theo. Mitigation?</b></summary>
+
+**Race Condition trong GDPR Erasure**
+Khi xóa user, hệ thống phải đá user đó văng khỏi app. Code gọi `authService.revokeAllSessions(user.id)`. 
+Hàm này đụng Redis để chèn vào Blocklist. Nếu Redis rớt mạng (fail) lúc này?
+- User không bị đá văng ngay. Họ vẫn có thể đi shopping trong 15 phút tiếp theo (vì JWT cũ vẫn pass).
+- **Tuy nhiên**, ở tầng Database, trạng thái `deleted_at` đã được bật. Mọi API (mua hàng, cập nhật giỏ hàng) khi chọc xuống DB đều sẽ vướng dòng code check `if (user.deleted_at) throw Error`.
+- -> Mitigated (Rủi ro đã được hóa giải). Lớp bảo vệ JWT bị rách nhưng lớp DB đã chặn lại. User chỉ đọc được dữ liệu tĩnh từ cache trong 15p chứ không phá hoại được gì.
+</details>
+
+<details>
+<summary><b>Q28.3: `password: '__anonymized__'` — nếu attacker hash cái này, có thể login với password rỗng? Tại sao bcrypt round cao (12) bảo vệ?</b></summary>
+
+**Bảo vệ Password Field sau khi Xóa**
+Bạn không thể để `password = null` nếu schema bắt buộc cột đó `NOT NULL`.
+Bạn gán nó bằng chuỗi `__anonymized__`. Đây là bản TEXT TRẦN (Plaintext).
+- Khi Hacker cố login với email cũ (nay đã bị đổi), nếu lọt qua được, Hacker gõ mật khẩu là gì đi nữa, code sẽ lấy mật khẩu đó, băm bằng hàm `bcrypt(input)` rồi so với chuỗi `__anonymized__` lưu trong DB.
+- Hàm `bcrypt` sinh ra chuỗi có định dạng chuẩn (bắt đầu bằng `$2b$12$...`). Nó vĩnh viễn không bao giờ tạo ra một chuỗi trơn như `__anonymized__`. Do đó, phép so sánh `compare` LUÔN LUÔN TRẢ VỀ FALSE. Account đã chết vĩnh viễn.
+</details>
 
 ---
 
@@ -1840,9 +2787,26 @@ async getOrFetch<T>(key: string, ttlSeconds: number, fetcher: () => Promise<T>):
 | **Marker pattern (đang dùng)** | 1 wrapper xử lý mọi case | Magic behavior, phải document |
 
 ### Câu hỏi phỏng vấn
-**Q29.1:** Marker `__noCache` có thể bị caller quên không set. Pattern nào enforce tốt hơn?
 
-**Q29.2:** Nếu caller set `__noCache: true` cho data quan trọng cần cache (bug), làm sao detect?
+<details>
+<summary><b>Q29.1: Marker `__noCache` có thể bị caller quên không set. Pattern nào enforce tốt hơn?</b></summary>
+
+**Thiết kế Interface (Interface Segregation)**
+Việc dựa dẫm vào người gọi (caller) nhớ set một biến boolean (Magic Flag) là thiết kế yếu (Fragile Design). Caller rất dễ quên.
+*Pattern thay thế (Robust hơn):*
+Tách hàm `findProduct()` ra làm 2 hàm riêng biệt rạch ròi:
+- `findProductForUser()`: Dùng L1+L2 Cache. Phục vụ API Public.
+- `findProductForAdmin()` hoặc `findProductBypassCache()`: Đọc thẳng từ DB. Phục vụ Internal Worker, Admin Dashboard, Background Jobs.
+Khi chia nhỏ Interface ra, lập trình viên sẽ gọi đúng tên hàm họ cần, không phải truyền cờ mập mờ nữa.
+</details>
+
+<details>
+<summary><b>Q29.2: Nếu caller set `__noCache: true` cho data quan trọng cần cache (bug), làm sao detect?</b></summary>
+
+**Giám sát Hệ thống (Observability)**
+- Bug này cực kỳ khó phát hiện bằng Mắt Thường (Review Code) vì code vẫn chạy đúng nghiệp vụ, chỉ là hệ thống lén lút chậm đi.
+- **Cách Detect:** Cài đặt các Metrics (Prometheus) để đo tỷ lệ **Cache Hit/Miss Ratio** trên các Endpoint cụ thể. Nếu biểu đồ Cache Hit Ratio của endpoint `/api/v1/products` bất ngờ sụp từ 98% xuống 10% sau một bản release, chắc chắn có Dev nào đó đã chèn cờ `__noCache` nhầm chỗ, vô tình xé rào mọi lớp Cache. Cảnh báo (Alerts) trên Datadog/Grafana sẽ réo chuông.
+</details>
 
 ---
 
@@ -1888,11 +2852,35 @@ export class SearchPopularService {
 | **Versioning (đang dùng)** | Bump prefix, đọc key mới | Cần manual update constant |
 
 ### Câu hỏi phỏng vấn
-**Q30.1:** Quy trình rotate cache từ `v1` sang `v2` an toàn? Có cần dual-read không?
 
-**Q30.2:** Khi nào NÊN versioning vs KHÔNG NÊN? Ví dụ cụ thể?
+<details>
+<summary><b>Q30.1: Quy trình rotate cache từ `v1` sang `v2` an toàn? Có cần dual-read không?</b></summary>
 
-**Q30.3:** Tại sao không dùng Redis Hash + version field thay vì key prefix? So sánh?
+**Blue-Green Cache Deployment**
+1. Đổi tên key trong code mới thành `...:v2:...`
+2. Deploy code mới lên (Code mới chạy song song code cũ).
+3. Code mới đọc `v2` -> Cache Miss (Vì Redis đang rỗng v2) -> Query DB -> Build JSON schema mới -> Lưu vào Redis `v2`.
+4. Code cũ vẫn đọc `v1` -> Cache Hit (Vẫn ngon lành).
+5. Sau khi 100% traffic chuyển sang Code mới. Key `v1` bị bỏ hoang, 1 tiếng sau hết TTL, Redis tự dọn sạch sẽ.
+-> Quá trình mượt mà 100%, không cần viết logic dual-read (đọc v2 lỗi thì fallback về v1) cồng kềnh.
+</details>
+
+<details>
+<summary><b>Q30.2: Khi nào NÊN versioning vs KHÔNG NÊN? Ví dụ cụ thể?</b></summary>
+
+**Ứng dụng Versioning**
+- **NÊN dùng Versioning:** Với các dữ liệu dạng JSON lớn, Array đan xen phức tạp (như Payload của Carts, Search Results, Product Metadata). Bất cứ khi nào bạn đổi tên biến trong JSON (ví dụ đổi `imgUrl` thành `images_url_list`), nếu code mới móc phải object cũ sinh ra từ hôm qua, nó sẽ crash. Phải đổi Version.
+- **KHÔNG NÊN dùng Versioning:** Với các loại dữ liệu cơ bản (Primitive) như String, Number, Boolean, UUID. (Ví dụ: `rate_limit:ip` lưu con số đếm 5, 6; hoặc `cron:lock` lưu IP của Server). Các cấu trúc này không có Schema, không bị gãy format.
+</details>
+
+<details>
+<summary><b>Q30.3: Tại sao không dùng Redis Hash + version field thay vì key prefix? So sánh?</b></summary>
+
+**Key-Level Versioning vs Hash Field Versioning**
+Nếu dùng Hash: `HSET product:123 v1 "{json1}" v2 "{json2}"`
+- *Cons (Điểm yếu):* Lệnh `EXPIRE` của Redis chỉ áp dụng cho toàn bộ Key `product:123`. Bạn không thể set TTL 1 tiếng cho riêng cái `v1` và TTL 10 phút cho cái `v2`. Nghĩa là khi bạn lên đời `v3`, `v4`, cái đống `v1`, `v2` cũ sẽ nằm mãi trong Hash làm phình to RAM mà không có cách nào tự động dọn (Trừ khi chạy Worker đi xóa).
+- Dùng Key Prefix (vd: `product:v1:123` và `product:v2:123`): Hai key độc lập, mỗi key có vòng đời TTL sinh tử tách biệt nhau hoàn toàn. Redis sẽ tự động dọn dẹp các key `v1` cũ bằng C-level eviction, bạn không phải viết thêm một dòng code nào cả.
+</details>
 
 ---
 

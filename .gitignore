@@ -148,3 +148,6 @@ deploy/k8s/**/secret.yaml
 alertmanager-ui.png
 grafana-dashboards.png
 kibana-data-streams.png
+
+# Bản PDF xuất từ docs/*.md (sinh lại được, file lớn)
+docs/**/*.pdf
