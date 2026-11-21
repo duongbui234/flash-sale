@@ -4,6 +4,7 @@ import { RabbitMQModule } from '@golevelup/nestjs-rabbitmq';
 import { RABBITMQ_EXCHANGES, RABBITMQ_QUEUES } from './topology';
 import { ProcessedEventService } from './consumers/processed-event.service';
 import { StockReservationConsumer } from './consumers/stock-reservation.consumer';
+import { FlashSaleModule } from '../flash-sale/flash-sale.module';
 
 // ============================================================================
 // MessagingModule — hạ tầng AMQP toàn project.
@@ -18,6 +19,8 @@ import { StockReservationConsumer } from './consumers/stock-reservation.consumer
 @Global()
 @Module({
     imports: [
+        // StockReservationConsumer cần FlashSaleInventorySyncService để trả suất đơn flash sale bị hủy.
+        FlashSaleModule,
         RabbitMQModule.forRootAsync({
             imports: [ConfigModule],
             inject: [ConfigService],
