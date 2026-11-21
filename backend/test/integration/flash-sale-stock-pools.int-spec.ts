@@ -253,4 +253,42 @@ describe('Flash Sale stock pools (integration)', () => {
             expect(inv.flashSaleSold).toBe(1);
         });
     });
+
+    describe('đối soát cuối đợt', () => {
+        it('Redis đã trừ mà không có đơn: lấy số đơn thật trong DB làm chuẩn', async () => {
+            const fx = await createFixture({ allocated: 10, totalStock: 0, reservedStock: 0 });
+            for (let i = 10; i < 13; i++) await buyOne(fx, i);
+            // Pod chết sau Lua, trước transaction DB: Redis trừ thêm 2 suất mà không có đơn.
+            await redisService.getClient().decrby(FlashSaleRedisKeys.stock(fx.campaignId, fx.skuId), 2);
+
+            const report = await reconcileService.reconcile(fx.campaignId);
+
+            expect((await flashItemOf(fx)).soldCount).toBe(3);
+            const inv = await inventoryOf(fx.skuId);
+            expect(inv.flashSaleSold).toBe(3);
+            expect(inv.flashSaleReserved).toBe(0);
+            expect(inv.flashSaleStock).toBe(7); // 10 phân bổ - 3 đơn thật quay về ngân sách
+            expect(report.items[0]?.discrepancy).not.toBe(0); // vẫn báo lệch để cảnh báo
+        });
+
+        it('đơn đã hủy không được tính là đã bán', async () => {
+            const fx = await createFixture({ allocated: 10, totalStock: 0, reservedStock: 0 });
+            const buys = [];
+            for (let i = 20; i < 23; i++) buys.push(await buyOne(fx, i));
+            // Đơn bị hủy nhưng event chưa tới consumer (DB counter vẫn tính đã bán).
+            await orderService.transition({
+                orderId: buys[0].orderId,
+                toStatus: OrderStatus.CANCELLED,
+                changedBy: 'SYSTEM',
+            });
+
+            await reconcileService.reconcile(fx.campaignId);
+
+            expect((await flashItemOf(fx)).soldCount).toBe(2);
+            const inv = await inventoryOf(fx.skuId);
+            expect(inv.flashSaleSold).toBe(2);
+            expect(inv.flashSaleStock).toBe(8);
+            expect(inv.flashSaleReserved).toBe(0);
+        });
+    });
 });

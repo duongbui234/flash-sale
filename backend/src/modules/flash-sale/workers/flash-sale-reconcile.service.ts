@@ -14,20 +14,20 @@ import { FlashSaleGateway } from '../realtime/flash-sale.gateway';
 import { CampaignNotFoundException } from '../exceptions/flash-sale.exceptions';
 import { FLASH_SALE_QUEUE, REDIS_CLEANUP_BATCH_SIZE } from '../flash-sale.constants';
 import { FlashSaleRedisKeys } from '../helpers/flash-sale-redis-keys';
+import { FlashSaleInventorySyncService } from '../order/flash-sale-inventory-sync.service';
 
 // ============================================================================
 // FlashSaleReconcileService — đối soát Redis ↔ DB cuối campaign.
 //
-// Redis là source of truth cho stock TRONG campaign. DB cập nhật mỗi order
-// thành công nhưng có thể miss khi:
-//   - Compensation INCRBY chạy nhưng DB tx đã commit
-//   - Lua decrement nhưng DB transaction time-out
+// Nguồn sự thật cho "đã bán" là ĐƠN THẬT trong DB (đơn flash sale chưa hủy).
+// Redis trừ kho trước, tạo đơn sau → có thể lệch khi:
+//   - Pod chết giữa Lua và DB tx (compensate không kịp chạy): Redis trừ mà không có đơn
+//   - Đơn bị hủy nhưng event order.cancelled chưa tới consumer
 //
 // Sau campaign kết thúc, reconcile:
-//   0. Stop repeatable queue worker + snapshot stocks 1 lần (MGET)
-//   1. Per-item: compute redisSold = allocated - redisRemaining từ snapshot
-//   2. Fix DB FlashSaleItem.soldCount + Inventory.flashSaleSold theo Redis
-//   3. Release unsold về totalStock (dùng cùng snapshot)
+//   0. Stop repeatable queue worker + snapshot stocks 1 lần (MGET) — chỉ để báo lệch
+//   1–3. Một tx giữ khóa campaign: khớp bộ đếm theo đơn thật, nhả phần chưa bán
+//        về flashSaleStock, đổi status → ENDED
 //   4. Cleanup Redis keys
 //   5. Broadcast campaign_ended qua WS
 // ============================================================================
@@ -37,7 +37,11 @@ export interface ReconciliationItemReport {
     allocatedStock: number;
     redisRemainingStock: number;
     redisSoldCount: number;
+    /** soldCount trước khi đối soát (bộ đếm DB). */
     dbSoldCount: number;
+    /** Số đã bán theo đơn thật (đơn flash sale chưa hủy) — nguồn sự thật. */
+    orderSoldCount: number;
+    /** redisSold - orderSold: > 0 nghĩa là Redis trừ mà không có đơn ("bán ma"). */
     discrepancy: number;
     action: 'MATCH' | 'CORRECTED';
 }
@@ -60,6 +64,7 @@ export class FlashSaleReconcileService {
         private readonly repo: FlashSaleCampaignRepository,
         private readonly gateway: FlashSaleGateway,
         private readonly outbox: OutboxWriterService,
+        private readonly inventorySync: FlashSaleInventorySyncService,
         @InjectQueue(FLASH_SALE_QUEUE) private readonly flashSaleQueue: Queue,
     ) {}
 
@@ -71,11 +76,12 @@ export class FlashSaleReconcileService {
      *   2. Admin manual trigger qua endpoint reconcile (debug case)
      *
      * Quy trình 6 bước:
-     *   1. Per-item: so `redisSold = allocated - redisRemaining` với `dbSold = item.soldCount`.
-     *      Discrepancy ≠ 0 → fix DB theo Redis (Redis là source-of-truth lúc campaign chạy).
-     *   2. UPDATE `FlashSaleCampaign.status` → ENDED (nếu chưa).
-     *   3. Hoàn `unsold = redisRemaining` về `Inventory.flashSaleStock`, clear `flashSaleReserved`
+     *   1. Per-item: khớp `soldCount` + `flashSaleSold` với số đơn thật (đơn flash sale chưa hủy).
+     *      Báo lệch khi `redisSold = allocated - redisRemaining` khác số đơn thật.
+     *   2. Hoàn `unsold = allocated - đơn thật` về `Inventory.flashSaleStock`, trừ `flashSaleReserved`
      *      → giữ invariant `flashSaleStock + flashSaleReserved + flashSaleSold = const`.
+     *   3. UPDATE `FlashSaleCampaign.status` → ENDED (nếu chưa).
+     *   Bước 1–3 cùng 1 tx giữ khóa campaign; chạy lại khi đã ENDED thì không nhả kho lần 2.
      *   4. Cleanup mọi Redis key thuộc campaign (SCAN + batch DEL 100 keys/lần).
      *   5. Remove repeatable BullMQ job xử lý queue.
      *   6. Broadcast `campaign_ended` qua Socket.IO room `campaign:{id}`.
@@ -124,39 +130,62 @@ export class FlashSaleReconcileService {
         const productIdBySku = new Map(skus.map((s) => [s.id, s.productId]));
         const affectedProductIds = [...new Set(skus.map((s) => s.productId))];
 
-        // 1. Per-item compare + correct DB (dùng snapshot).
-        for (const item of campaign.items) {
-            const remaining = remainingBySkuId.get(item.skuId) ?? 0;
-            const redisSold = Math.max(0, item.allocatedStock - remaining);
-            const dbSold = item.soldCount;
-            const discrepancy = redisSold - dbSold;
+        // 1–3 trong MỘT transaction, giữ khóa dòng campaign (FOR UPDATE):
+        //   1. Khớp soldCount/flashSaleSold với ĐƠN THẬT trong DB (đơn flash sale chưa hủy).
+        //      Redis chỉ dùng để báo lệch: Redis trừ mà không có đơn (pod chết giữa Lua và
+        //      tx DB) là "bán ma" — không được ghi thành đã bán.
+        //   2. Nhả phần chưa bán (allocated - đơn thật) về ngân sách flashSaleStock.
+        //   3. Đổi status → ENDED + emit flash_sale.campaign.ended.
+        // Consumer order.cancelled khóa cùng dòng (FOR SHARE) nên chạy trước hẳn (trả về
+        // flashSaleReserved, bước 2 nhả tiếp) hoặc sau hẳn (thấy ENDED, trả thẳng về ngân sách).
+        //
+        // Invariant per SKU: flashSaleStock + flashSaleReserved + flashSaleSold = const.
+        //   addItems:    stock -= A, reserved += A
+        //   each sale:   reserved -= q, sold += q
+        //   reconcile:   sold = đơn thật, stock += (A - đơn thật), reserved -= (A - đơn thật)
+        await this.prisma.$transaction(
+            async (tx) => {
+                const lockedStatus = await this.inventorySync.lockCampaignStatus(tx, campaignId, 'update');
+                // Đối soát chạy lại (admin trigger) sau khi đã ENDED: chỉ sửa bộ đếm, không nhả kho lần 2.
+                const alreadyEnded = lockedStatus === FlashSaleCampaignStatus.ENDED;
 
-            const report: ReconciliationItemReport = {
-                skuId: item.skuId,
-                allocatedStock: item.allocatedStock,
-                redisRemainingStock: remaining,
-                redisSoldCount: redisSold,
-                dbSoldCount: dbSold,
-                discrepancy,
-                action: discrepancy === 0 ? 'MATCH' : 'CORRECTED',
-            };
-
-            if (discrepancy !== 0) {
-                totalDiscrepancies++;
-                this.logger.warn(
-                    `Discrepancy SKU=${item.skuId} redisSold=${redisSold} dbSold=${dbSold} delta=${discrepancy}`,
-                );
-                await this.prisma.$transaction(async (tx) => {
-                    await tx.flashSaleItem.update({
-                        where: { id: item.id },
-                        data: { soldCount: redisSold },
+                for (const item of campaign.items) {
+                    const remaining = remainingBySkuId.get(item.skuId) ?? 0;
+                    const redisSold = Math.max(0, item.allocatedStock - remaining);
+                    const { soldBefore, soldAfter } = await this.inventorySync.syncItemWithOrders(tx, {
+                        campaignId,
+                        skuId: item.skuId,
+                        returnTo: alreadyEnded ? 'budget' : 'campaign',
                     });
+                    const discrepancy = redisSold - soldAfter;
+                    const corrected = discrepancy !== 0 || soldBefore !== soldAfter;
+
+                    items.push({
+                        skuId: item.skuId,
+                        allocatedStock: item.allocatedStock,
+                        redisRemainingStock: remaining,
+                        redisSoldCount: redisSold,
+                        dbSoldCount: soldBefore,
+                        orderSoldCount: soldAfter,
+                        discrepancy,
+                        action: corrected ? 'CORRECTED' : 'MATCH',
+                    });
+                    if (corrected) {
+                        totalDiscrepancies++;
+                        this.logger.warn(
+                            `Discrepancy SKU=${item.skuId} redisSold=${redisSold} counterSold=${soldBefore} orderSold=${soldAfter}`,
+                        );
+                    }
+
+                    const unsold = item.allocatedStock - soldAfter;
+                    if (alreadyEnded || unsold <= 0) continue;
                     await tx.inventory.update({
                         where: { skuId: item.skuId },
-                        data: { flashSaleSold: { increment: discrepancy } },
+                        data: {
+                            flashSaleStock: { increment: unsold },
+                            flashSaleReserved: { decrement: unsold },
+                        },
                     });
-                    // Phase 5.6 — emit inventory.changed cho product-view (snapshot
-                    // flashSaleSold thay đổi → totalAvailable cần refresh).
                     const productId = productIdBySku.get(item.skuId);
                     if (productId) {
                         await this.outbox.writeEvent(tx, {
@@ -166,66 +195,25 @@ export class FlashSaleReconcileService {
                             payload: { skuId: item.skuId, productId },
                         });
                     }
-                });
-            }
+                }
 
-            items.push(report);
-        }
-
-        // 2. Update campaign status nếu chưa ENDED + emit flash_sale.campaign.ended.
-        // Phase 5.6 — wrap tx để outbox event atomic với status flip. Nếu đã ENDED
-        // sẵn (idempotent retry) thì vẫn emit để consumer biết — at-least-once OK
-        // vì product-view consumer dedup qua ProcessedEvent.
-        if (campaign.status !== FlashSaleCampaignStatus.ENDED) {
-            await this.prisma.$transaction(async (tx) => {
-                await tx.flashSaleCampaign.update({
-                    where: { id: campaignId },
-                    data: { status: FlashSaleCampaignStatus.ENDED },
-                });
+                // Nếu đã ENDED sẵn (retry) thì vẫn emit để consumer biết — at-least-once OK
+                // vì product-view consumer dedup qua ProcessedEvent.
+                if (!alreadyEnded) {
+                    await tx.flashSaleCampaign.update({
+                        where: { id: campaignId },
+                        data: { status: FlashSaleCampaignStatus.ENDED },
+                    });
+                }
                 await this.outbox.writeEvent(tx, {
                     aggregateType: OUTBOX_AGGREGATE_TYPES.FLASH_SALE_CAMPAIGN,
                     aggregateId: campaignId,
                     eventType: FLASH_SALE_ROUTING_KEYS.CAMPAIGN_ENDED,
                     payload: { campaignId, affectedProductIds },
                 });
-            });
-        }
-
-        // 3. Release unsold — clear flashSaleReserved + hoàn về flashSaleStock budget.
-        // Dùng snapshot từ step 0a (đã stop worker) để đảm bảo cùng giá trị với step 1.
-        //
-        // Invariant per SKU: flashSaleStock + flashSaleReserved + flashSaleSold = const.
-        //   addItems:    stock -= A, reserved += A
-        //   each sale:   reserved -= q, sold += q
-        //   end state:   reserved = unsold, stock = budget - allocated
-        //   reconcile:   stock += unsold, reserved -= unsold (= 0)
-        //
-        // Phase 5.6 — wrap mỗi update trong tx để outbox emit atomic. Failure case:
-        // crash giữa update + emit → row stuck, không có event publish. tx này
-        // đảm bảo cả 2 cùng commit hoặc cùng rollback.
-        for (const item of campaign.items) {
-            const unsold = remainingBySkuId.get(item.skuId) ?? 0;
-            if (unsold <= 0) continue;
-
-            await this.prisma.$transaction(async (tx) => {
-                await tx.inventory.update({
-                    where: { skuId: item.skuId },
-                    data: {
-                        flashSaleStock: { increment: unsold },
-                        flashSaleReserved: { decrement: unsold },
-                    },
-                });
-                const productId = productIdBySku.get(item.skuId);
-                if (productId) {
-                    await this.outbox.writeEvent(tx, {
-                        aggregateType: OUTBOX_AGGREGATE_TYPES.INVENTORY,
-                        aggregateId: item.skuId,
-                        eventType: INVENTORY_ROUTING_KEYS.CHANGED,
-                        payload: { skuId: item.skuId, productId },
-                    });
-                }
-            });
-        }
+            },
+            { timeout: 30_000 },
+        );
 
         // 4. Cleanup Redis keys (batch DEL).
         await this.archiveRedisKeys(
