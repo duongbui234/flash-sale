@@ -9,6 +9,9 @@ const { ConfigService } = fromBackend('@nestjs/config');
 const { JwtModule } = fromBackend('@nestjs/jwt');
 const { FlashSaleGateway } = fromBackend(path.join(repo, 'backend/src/modules/flash-sale/realtime/flash-sale.gateway.ts'));
 const { RedisIoAdapter } = fromBackend(path.join(repo, 'backend/src/core/realtime/redis-io-adapter.ts'));
+const { SocketAuthService } = fromBackend(path.join(repo, 'backend/src/core/realtime/socket-auth.service.ts'));
+const { RealtimeSessionRegistry } = fromBackend(path.join(repo, 'backend/src/core/realtime/realtime-session.registry.ts'));
+const { RedisService } = fromBackend(path.join(repo, 'backend/src/core/cache/redis.service.ts'));
 
 let app;
 let gateway;
@@ -60,7 +63,14 @@ process.once('SIGTERM', () => stop().finally(() => process.exit(0)));
   class SmokeModule {}
   Module({
     imports: [JwtModule.register({ secret: process.env.SMOKE_JWT_SECRET })],
-    providers: [FlashSaleGateway, { provide: ConfigService, useValue: config }],
+    providers: [
+      FlashSaleGateway,
+      SocketAuthService,
+      RealtimeSessionRegistry,
+      { provide: ConfigService, useValue: config },
+      // Phiên `session:*` coi như còn sống, không ghi key nào vào Redis của bài test.
+      { provide: RedisService, useValue: { getClient: () => ({ get: async (key) => (key.startsWith('session:') ? '{}' : null) }) } },
+    ],
   })(SmokeModule);
   app = await NestFactory.create(SmokeModule, { logger: false });
   const adapter = new RedisIoAdapter(app);

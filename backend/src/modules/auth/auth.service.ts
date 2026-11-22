@@ -7,6 +7,7 @@ import { JwtService } from '@nestjs/jwt';
 import { RedisService } from 'src/core/cache/redis.service';
 import { AuthzService } from '@modules/authz/authz.service';
 import { AuditService } from 'src/core/audit/audit.service';
+import { RealtimeSessionRegistry } from 'src/core/realtime/realtime-session.registry';
 import * as bcrypt from 'bcrypt';
 import { LoginDto } from './dto/login.dto';
 
@@ -43,6 +44,7 @@ export class AuthService {
         private readonly authzServ: AuthzService,
         private readonly auditServ: AuditService,
         private readonly configService: ConfigService,
+        private readonly realtimeSessions: RealtimeSessionRegistry,
     ) {}
 
     async register(dto: RegisterDto) {
@@ -138,6 +140,8 @@ export class AuthService {
 
         await redisClient.del(`session:${sid}`, `refresh_token:${sid}`);
         await redisClient.zrem(`user_sessions:${userId}`, sid);
+        // Socket realtime của phiên này chỉ được kiểm lúc bắt tay — phải ngắt chủ động
+        this.realtimeSessions.disconnectSession(sid);
 
         const currentTimestamp = Math.floor(Date.now() / 1000);
         const expiresIn = exp - currentTimestamp;
@@ -241,6 +245,7 @@ export class AuthService {
                 await redisClient.zrem(sessionKey, oldSid);
                 await redisClient.del(`session:${oldSid}`, `refresh_token:${oldSid}`);
                 await redisClient.set(`blocklist:sid:${oldSid}`, '1', 'EX', ACCESS_TOKEN_TTL_SECONDS);
+                this.realtimeSessions.disconnectSession(oldSid);
             }
         }
 
@@ -273,6 +278,7 @@ export class AuthService {
         await redisClient.del(`session:${sid}`, `refresh_token:${sid}`);
         await redisClient.zrem(`user_sessions:${userId}`, sid);
         await redisClient.set(`blocklist:sid:${sid}`, '1', 'EX', ACCESS_TOKEN_TTL_SECONDS);
+        this.realtimeSessions.disconnectSession(sid);
 
         this.auditServ.log({
             userId,

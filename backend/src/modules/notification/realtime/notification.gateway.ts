@@ -1,44 +1,40 @@
 import { Logger } from '@nestjs/common';
-import { OnGatewayConnection, OnGatewayDisconnect, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
-import { JwtService } from '@nestjs/jwt';
+import {
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    OnGatewayInit,
+    WebSocketGateway,
+    WebSocketServer,
+} from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { RealtimeSessionRegistry, sessionRoom } from '../../../core/realtime/realtime-session.registry';
+import { SocketAuthService } from '../../../core/realtime/socket-auth.service';
 
 @WebSocketGateway({ namespace: '/notifications', cors: { origin: true, credentials: true } })
-export class NotificationGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
     @WebSocketServer() server!: Server;
     private readonly logger = new Logger(NotificationGateway.name);
 
-    constructor(private readonly jwt: JwtService) {}
+    constructor(
+        private readonly socketAuth: SocketAuthService,
+        private readonly sessions: RealtimeSessionRegistry,
+    ) {}
+
+    afterInit(): void {
+        this.sessions.register(this.server);
+    }
 
     async handleConnection(socket: Socket): Promise<void> {
-        const headerAuth = socket.handshake.headers?.authorization;
-        const token =
-            (socket.handshake.auth as { token?: string } | undefined)?.token ??
-            (typeof headerAuth === 'string' ? headerAuth.replace(/^Bearer\s+/i, '') : undefined);
-
-        if (!token) {
-            this.logger.debug(`Reject socket ${socket.id}: missing token`);
+        // Cùng luật xác thực với /flash-sale và JwtAuthGuard: JWT + phiên còn sống
+        const claims = await this.socketAuth.authenticate(socket);
+        if (!claims) {
             socket.disconnect(true);
             return;
         }
-        try {
-            const payload = this.jwt.verify<{ sub?: string; userId?: string; id?: string; tokenType?: string }>(token);
-            if (payload.tokenType !== 'access') {
-                socket.disconnect(true);
-                return;
-            }
-            const userId = payload.sub ?? payload.userId ?? payload.id;
-            if (!userId) {
-                socket.disconnect(true);
-                return;
-            }
-            (socket.data as { userId?: string }).userId = userId;
-            await socket.join(`user:${userId}`);
-            this.logger.debug(`socket connected user=${userId} sid=${socket.id}`);
-        } catch (err) {
-            this.logger.warn(`socket auth failed sid=${socket.id}: ${(err as Error).message}`);
-            socket.disconnect(true);
-        }
+        (socket.data as { userId?: string }).userId = claims.userId;
+        await socket.join([`user:${claims.userId}`, sessionRoom(claims.sid)]);
+        this.socketAuth.disconnectAtExpiry(socket, claims.exp);
+        this.logger.debug(`socket connected user=${claims.userId} sid=${socket.id}`);
     }
 
     handleDisconnect(socket: Socket): void {

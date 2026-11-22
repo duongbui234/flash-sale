@@ -9,6 +9,7 @@ import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from 'src/core/cache/redis.service';
 import { AuthzService } from 'src/modules/authz/authz.service';
 import { AuditService } from 'src/core/audit/audit.service';
+import { RealtimeSessionRegistry } from 'src/core/realtime/realtime-session.registry';
 import { AuthService } from './auth.service';
 
 // Helper: typed jest.fn that avoids 'never' inference with @jest/globals
@@ -65,6 +66,7 @@ describe('AuthService', () => {
     let authzServ: DeepMockProxy<AuthzService>;
     let auditServ: DeepMockProxy<AuditService>;
     let configService: DeepMockProxy<ConfigService>;
+    let realtimeSessions: DeepMockProxy<RealtimeSessionRegistry>;
     let redisClient: MockRedis;
 
     beforeEach(async () => {
@@ -74,6 +76,7 @@ describe('AuthService', () => {
         authzServ = mockDeep<AuthzService>();
         auditServ = mockDeep<AuditService>();
         configService = mockDeep<ConfigService>();
+        realtimeSessions = mockDeep<RealtimeSessionRegistry>();
 
         redisClient = makeRedisClient();
         redisServ.getClient.mockReturnValue(redisClient as any);
@@ -104,6 +107,7 @@ describe('AuthService', () => {
                 { provide: AuthzService, useValue: authzServ },
                 { provide: AuditService, useValue: auditServ },
                 { provide: ConfigService, useValue: configService },
+                { provide: RealtimeSessionRegistry, useValue: realtimeSessions },
             ],
         }).compile();
 
@@ -413,6 +417,13 @@ describe('AuthService', () => {
             expect(redisClient.zrem).toHaveBeenCalledWith('user_sessions:user-1', 'sid-1');
         });
 
+        it('disconnects realtime sockets of the logged-out session', async () => {
+            await service.logout('user-1', 'sid-1', Math.floor(Date.now() / 1000) + 900);
+
+            expect(realtimeSessions.disconnectSession).toHaveBeenCalledTimes(1);
+            expect(realtimeSessions.disconnectSession).toHaveBeenCalledWith('sid-1');
+        });
+
         it('adds sid to blocklist when token has not expired yet', async () => {
             const exp = Math.floor(Date.now() / 1000) + 900; // 15 min in future
 
@@ -498,6 +509,8 @@ describe('AuthService', () => {
             expect(auditServ.log).toHaveBeenCalledWith(
                 expect.objectContaining({ action: 'user.refresh_token.reuse_detected' }),
             );
+            expect(realtimeSessions.disconnectSession).toHaveBeenCalledTimes(1);
+            expect(realtimeSessions.disconnectSession).toHaveBeenCalledWith('sid-1');
         });
 
         it('rejects non-refresh token type on refresh endpoint', async () => {
@@ -564,6 +577,8 @@ describe('AuthService', () => {
             expect(redisClient.zrem).toHaveBeenCalledWith(expect.stringContaining('user_sessions:'), 'old-sid');
             expect(redisClient.del).toHaveBeenCalledWith('session:old-sid', 'refresh_token:old-sid');
             expect(redisClient.set).toHaveBeenCalledWith('blocklist:sid:old-sid', '1', 'EX', 15 * 60);
+            expect(realtimeSessions.disconnectSession).toHaveBeenCalledTimes(1);
+            expect(realtimeSessions.disconnectSession).toHaveBeenCalledWith('old-sid');
         });
 
         it('does NOT evict sessions when count is exactly 5', async () => {
@@ -572,6 +587,7 @@ describe('AuthService', () => {
             await service.register({ email: 'test@example.com', password: 'Pass123!', name: 'Test' });
 
             expect(redisClient.zrange).not.toHaveBeenCalled();
+            expect(realtimeSessions.disconnectSession).not.toHaveBeenCalled();
         });
 
         it('evicts multiple oldest sessions when count is way over limit', async () => {

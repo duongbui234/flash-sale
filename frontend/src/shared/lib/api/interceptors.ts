@@ -40,6 +40,27 @@ apiClient.interceptors.request.use(
     (error) => Promise.reject(error),
 );
 
+// ─── Refresh session ────────────────────────────────────────────────
+let refreshPromise: Promise<string> | null = null;
+
+/**
+ * Đổi refresh cookie lấy access token mới và cập nhật auth store.
+ * Gọi đồng thời nhiều lần (HTTP 401, socket bị server ngắt lúc token hết hạn)
+ * chỉ tạo đúng 1 request `/auth/refresh` — refresh token xoay vòng, gọi 2 lần là tự bị thu hồi.
+ */
+export function refreshSession(): Promise<string> {
+    refreshPromise ??= (async () => {
+        const res = await rawClient.post<{ data: { accessToken: string; permissions: AppPermission[] } }>('/auth/refresh');
+        const { accessToken, permissions } = res.data.data;
+        const payload = JSON.parse(atob(accessToken.split('.')[1]));
+        useAuthStore.getState().setAuth({ id: payload.sub, role: payload.role, permissions }, accessToken);
+        return accessToken;
+    })().finally(() => {
+        refreshPromise = null;
+    });
+    return refreshPromise;
+}
+
 // ─── Response Interceptor ───────────────────────────────────────────
 let isRefreshing = false;
 let failedQueue: Array<{ resolve: (token: string | null) => void; reject: (error: unknown) => void }> = [];
@@ -71,14 +92,7 @@ apiClient.interceptors.response.use(
             isRefreshing = true;
 
             try {
-                const res = await rawClient.post<{ data: { accessToken: string; permissions: AppPermission[] } }>('/auth/refresh');
-                const { accessToken, permissions } = res.data.data;
-                const payload = JSON.parse(atob(accessToken.split('.')[1]));
-
-                useAuthStore.getState().setAuth(
-                    { id: payload.sub, role: payload.role, permissions },
-                    accessToken,
-                );
+                const accessToken = await refreshSession();
 
                 processQueue(null, accessToken);
                 originalRequest.headers.Authorization = `Bearer ${accessToken}`;

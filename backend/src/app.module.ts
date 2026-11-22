@@ -12,6 +12,7 @@ import { PrismaModule } from './core/database/prisma.module';
 import { JwtConfigModule } from './core/jwt/jwt-config.module';
 import { MinioModule } from './core/storage/minio.module';
 import { AuditModule } from './core/audit/audit.module';
+import { RealtimeModule } from './core/realtime/realtime.module';
 import { winstonConfig } from './core/logger/winston.config';
 
 // Common — NestJS pipeline
@@ -89,6 +90,7 @@ import { CsrfModule } from './common/csrf/csrf.module';
         PrismaModule,
         ProductModule,
         JwtConfigModule,
+        RealtimeModule,
         MinioModule,
         UploadModule,
         AuditModule,

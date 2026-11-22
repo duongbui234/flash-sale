@@ -199,8 +199,8 @@ async function main() {
   const jwt = new JwtService({ secret: jwtSecret });
   const buyer = randomUUID();
   const other = randomUUID();
-  const buyerToken = jwt.sign({ sub: buyer, tokenType: 'access' }, { expiresIn: '2m' });
-  const otherToken = jwt.sign({ sub: other, tokenType: 'access' }, { expiresIn: '2m' });
+  const buyerToken = jwt.sign({ sub: buyer, sid: `sid-${buyer}`, tokenType: 'access' }, { expiresIn: '2m' });
+  const otherToken = jwt.sign({ sub: other, sid: `sid-${other}`, tokenType: 'access' }, { expiresIn: '2m' });
   await connect('buyer-B1', b, buyerToken, buyer);
   await connect('buyer-B2', b, buyerToken, buyer);
   await connect('other-A', a, otherToken, other);

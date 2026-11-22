@@ -1,28 +1,27 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { io, Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/modules/auth/stores/auth.store';
+import { namespaceSocket, reconnectOnServerKick } from '@/modules/realtime/lib/socket-manager';
 import type { Notification } from '../types/notification.types';
 
 const RECENT_DEDUP_WINDOW_MS = 60_000;
 
 export function useNotificationSocket() {
-    const accessToken = useAuthStore((s) => s.accessToken);
     const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
     const qc = useQueryClient();
     const socketRef = useRef<Socket | null>(null);
     const seenRef = useRef<Map<string, number>>(new Map());
 
     useEffect(() => {
-        if (!isAuthenticated || !accessToken) return;
+        if (!isAuthenticated) return;
 
-        // NEXT_PUBLIC_API_URL = "http://localhost:8000/api/v1" — strip path, keep origin only
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/v1';
-        const origin = new URL(apiUrl).origin;
-        const sock = io(`${origin}/notifications`, { auth: { token: accessToken } });
+        // Dùng Manager chung với /flash-sale: cùng transport, cùng cấu hình reconnect,
+        // chung một kết nối WebSocket. Token đọc mới mỗi lần nối (auth callback).
+        const sock = namespaceSocket('/notifications');
         socketRef.current = sock;
 
         const dedup = (id: string): boolean => {
@@ -70,9 +69,17 @@ export function useNotificationSocket() {
             qc.invalidateQueries({ queryKey: ['notifications'] });
         });
 
+        const stopKickHandler = reconnectOnServerKick(sock);
+        sock.connect();
+
         return () => {
+            // Manager cache socket theo namespace → gỡ listener của lượt effect này
+            for (const event of ['notification:new', 'notification:unread-count', 'notification:read', 'connect']) {
+                sock.off(event);
+            }
+            stopKickHandler();
             sock.disconnect();
             socketRef.current = null;
         };
-    }, [accessToken, isAuthenticated, qc]);
+    }, [isAuthenticated, qc]);
 }

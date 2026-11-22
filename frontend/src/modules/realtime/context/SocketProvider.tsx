@@ -1,16 +1,18 @@
 'use client';
 
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { io, type Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { useAuthStore } from '@/modules/auth';
-import { env } from '@/config/env';
+import { namespaceSocket, reconnectOnServerKick } from '../lib/socket-manager';
 import type { FlashSaleClientEvents, FlashSaleServerEvents } from '../types/flash-sale-events';
 
 // ============================================================================
-// SocketProvider — kết nối Socket.IO khi user đăng nhập, tự reconnect khi token
-// đổi (refresh). Ngoài auth → socket null, không chiếm tài nguyên.
+// SocketProvider — kết nối Socket.IO khi user đăng nhập. Ngoài auth → socket null,
+// không chiếm tài nguyên.
 //
-// Namespace `/flash-sale` — backend FlashSaleGateway expose ở đây.
+// Namespace `/flash-sale` — backend FlashSaleGateway expose ở đây. Cấu hình kết nối
+// (transport, reconnect) nằm ở lib/socket-manager, dùng chung với /notifications.
+// Token đổi (refresh) không cần dựng lại socket: `auth` đọc token mới mỗi lần nối.
 // ============================================================================
 
 export type FlashSaleSocket = Socket<FlashSaleServerEvents, FlashSaleClientEvents>;
@@ -22,44 +24,26 @@ interface SocketContextValue {
 
 const SocketContext = createContext<SocketContextValue>({ socket: null, isConnected: false });
 
-/**
- * Extract base URL (origin) từ API_URL `http://host:port/api/v1` → `http://host:port`.
- * Socket.IO connect tới root, namespace là path component.
- */
-function extractBaseUrl(apiUrl: string): string {
-    try {
-        const u = new URL(apiUrl);
-        return `${u.protocol}//${u.host}`;
-    } catch {
-        return apiUrl;
-    }
-}
-
 export function SocketProvider({ children }: { children: React.ReactNode }) {
-    const accessToken = useAuthStore((s) => s.accessToken);
     const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
 
     const [socket, setSocket] = useState<FlashSaleSocket | null>(null);
     const [isConnected, setIsConnected] = useState(false);
 
     useEffect(() => {
-        if (!isAuthenticated || !accessToken) {
+        if (!isAuthenticated) {
             return;
         }
 
-        const baseUrl = extractBaseUrl(env.API_URL);
-        const instance: FlashSaleSocket = io(`${baseUrl}/flash-sale`, {
-            auth: { token: accessToken },
-            transports: ['websocket'],
-            withCredentials: true,
-            reconnection: true,
-            reconnectionAttempts: 5,
-            reconnectionDelay: 1000,
-        });
+        const instance = namespaceSocket<FlashSaleSocket>('/flash-sale');
+        const onConnect = () => setIsConnected(true);
+        const onDisconnect = () => setIsConnected(false);
 
-        instance.on('connect', () => setIsConnected(true));
-        instance.on('disconnect', () => setIsConnected(false));
-        instance.on('connect_error', () => setIsConnected(false));
+        instance.on('connect', onConnect);
+        instance.on('disconnect', onDisconnect);
+        instance.on('connect_error', onDisconnect);
+        const stopKickHandler = reconnectOnServerKick(instance);
+        instance.connect();
 
         // Pattern chuẩn React: subscribe external system trong effect, expose
         // qua state để consumer (context) đọc được. setState 1 lần khi mount
@@ -68,11 +52,16 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         setSocket(instance);
 
         return () => {
+            // Manager cache socket theo namespace → phải gỡ listener, không chỉ disconnect
+            instance.off('connect', onConnect);
+            instance.off('disconnect', onDisconnect);
+            instance.off('connect_error', onDisconnect);
+            stopKickHandler();
             instance.disconnect();
             setSocket(null);
             setIsConnected(false);
         };
-    }, [isAuthenticated, accessToken]);
+    }, [isAuthenticated]);
 
     const value = useMemo(() => ({ socket, isConnected }), [socket, isConnected]);
 

@@ -1,6 +1,4 @@
 import { Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
 import {
     ConnectedSocket,
     MessageBody,
@@ -11,12 +9,14 @@ import {
     WebSocketServer,
 } from '@nestjs/websockets';
 import type { Server, Socket } from 'socket.io';
+import { RealtimeSessionRegistry, sessionRoom } from '../../../core/realtime/realtime-session.registry';
+import { SocketAuthService } from '../../../core/realtime/socket-auth.service';
 
 // ============================================================================
 // FlashSaleGateway — Socket.IO namespace `/flash-sale`.
 //
 // Trách nhiệm:
-//   - Auth qua JWT trong handshake.auth.token (verify → join user room)
+//   - Auth qua SocketAuthService (JWT + phiên còn sống) → join user room + session room
 //   - User room cho multi-tab fanout xuyên pod
 //   - Subscribe campaign room cho buyer
 //   - Server-side push: checkout_ready, stock_update, queue_position, campaign_ended,
@@ -27,14 +27,6 @@ import type { Server, Socket } from 'socket.io';
 // ============================================================================
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-interface JwtPayload {
-    sub?: string;
-    id?: string;
-    userId?: string;
-    tokenType?: string;
-    [k: string]: unknown;
-}
 
 @WebSocketGateway({
     namespace: '/flash-sale',
@@ -47,15 +39,16 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection {
     private readonly logger = new Logger(FlashSaleGateway.name);
 
     constructor(
-        private readonly jwtService: JwtService,
-        private readonly configService: ConfigService,
+        private readonly socketAuth: SocketAuthService,
+        private readonly sessions: RealtimeSessionRegistry,
     ) {}
 
     /**
      * NestJS WebSocket lifecycle — gọi 1 lần khi gateway init xong.
-     * Chỉ log để xác nhận server đã bind namespace.
+     * Đăng ký namespace để logout ngắt được socket của phiên.
      */
     afterInit(): void {
+        this.sessions.register(this.server);
         this.logger.log('FlashSale Socket.IO gateway initialized (/flash-sale)');
     }
 
@@ -63,49 +56,26 @@ export class FlashSaleGateway implements OnGatewayInit, OnGatewayConnection {
      * Hook chạy mỗi khi client mới connect tới namespace `/flash-sale`.
      *
      * Auth flow:
-     *   1. Đọc JWT từ `client.handshake.auth.token` (FE truyền lúc `io(url, { auth: { token }})`).
-     *      Fallback `Authorization: Bearer <token>` header nếu auth field không có.
-     *   2. `jwtService.verifyAsync()` decode + validate signature.
-     *   3. Join `user:{userId}` để push tới mọi tab của user qua Redis adapter.
+     *   1. SocketAuthService kiểm JWT (chữ ký, tokenType access) + phiên `session:{sid}` còn sống.
+     *   2. Join `user:{userId}` (push tới mọi tab qua Redis adapter) và `session:{sid}`
+     *      (để logout ngắt đúng phiên này).
+     *   3. Hẹn giờ ngắt lúc token hết hạn — client làm mới token rồi nối lại.
      *
      * Fail bất kỳ bước nào → `client.disconnect()` ngay.
      *
      * @param client - Socket instance
      */
     async handleConnection(client: Socket): Promise<void> {
-        try {
-            const headerAuth = client.handshake.headers?.authorization;
-            const token =
-                (client.handshake.auth as { token?: string } | undefined)?.token ??
-                (typeof headerAuth === 'string' ? headerAuth.replace(/^Bearer\s+/i, '') : undefined);
-
-            if (!token) {
-                this.logger.debug(`Reject socket ${client.id}: missing token`);
-                client.disconnect();
-                return;
-            }
-
-            const payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
-                secret: this.configService.getOrThrow<string>('JWT_SECRET'),
-            });
-            if (payload.tokenType !== 'access') {
-                client.disconnect();
-                return;
-            }
-
-            const userId = payload.sub ?? payload.userId ?? payload.id;
-            if (!userId) {
-                client.disconnect();
-                return;
-            }
-
-            await client.join(`user:${userId}`);
-
-            this.logger.debug(`Socket connected: ${client.id} (user ${userId})`);
-        } catch (err) {
-            this.logger.debug(`Reject socket ${client.id}: ${(err as Error).message}`);
+        const claims = await this.socketAuth.authenticate(client);
+        if (!claims) {
             client.disconnect();
+            return;
         }
+
+        await client.join([`user:${claims.userId}`, sessionRoom(claims.sid)]);
+        this.socketAuth.disconnectAtExpiry(client, claims.exp);
+
+        this.logger.debug(`Socket connected: ${client.id} (user ${claims.userId})`);
     }
 
     // ── Client → Server events ────────────────────────────────────────
