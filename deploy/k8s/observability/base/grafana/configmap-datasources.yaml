@@ -20,8 +20,11 @@ data:
         type: elasticsearch
         access: proxy
         url: http://es-monitoring:9200
-        database: 'logs-flash-sale-*'
         jsonData:
+          # Grafana 10 đánh dấu `database` là deprecated, tên index đặt ở jsonData.index. Pattern gồm
+          # logs-flash-sale-YYYY.MM.dd (Logstash, log container do Filebeat gửi) và
+          # logs-flash-sale-app (backend tự gửi khi đặt LOG_ELASTICSEARCH_URL).
+          index: 'logs-flash-sale-*'
           esVersion: '8.0.0'
           timeField: '@timestamp'
           logMessageField: 'message'

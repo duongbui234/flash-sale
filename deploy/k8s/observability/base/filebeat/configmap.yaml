@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filebeat-config
+  namespace: observability
+data:
+  filebeat.yml: |
+    # Backend chỉ ghi JSON ra stdout (core/logger/winston.config.ts). Filebeat trên mỗi node đọc
+    # file log của container, đệm trên đĩa, gửi qua Logstash → data stream logs-flash-sale-*
+    # (đúng pattern datasource Grafana đọc).
+    filebeat.autodiscover:
+      providers:
+        - type: kubernetes
+          node: ${NODE_NAME}
+          templates:
+            # Chỉ pod backend, ở mọi namespace (flash-sale-dev, -staging, -prod).
+            - condition:
+                equals:
+                  kubernetes.labels.app: flash-sale-api
+              config:
+                - type: filestream
+                  id: flash-sale-api-${data.kubernetes.container.id}
+                  prospector.scanner.symlinks: true
+                  paths:
+                    - /var/log/containers/*-${data.kubernetes.container.id}.log
+                  parsers:
+                    - container: ~
+                  processors:
+                    # Dòng JSON của winston → trường gốc: level, message, correlationId, durationMs…
+                    # Không bật add_error_key: app đã có trường `error` dạng chuỗi, thêm object `error`
+                    # sẽ xung đột mapping trong cùng data stream. Dòng không phải JSON giữ nguyên message.
+                    - decode_json_fields:
+                        fields: ['message']
+                        target: ''
+                        overwrite_keys: true
+
+    processors:
+      - add_kubernetes_metadata:
+          host: ${NODE_NAME}
+          matchers:
+            - logs_path:
+                logs_path: '/var/log/containers/'
+
+    # Logstash hoặc Elasticsearch chết: Filebeat giữ sự kiện trên đĩa của node (hostPath bên dưới)
+    # và gửi bù khi đích sống lại. App không biết gì về sự cố.
+    queue.disk:
+      max_size: 2GB
+
+    output.logstash:
+      hosts: ['logstash:5044']

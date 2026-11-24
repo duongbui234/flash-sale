@@ -117,6 +117,8 @@ export const envValidationSchema = Joi.object({
         .insensitive()
         .optional(),
     LOG_ELASTICSEARCH_URL: Joi.string().uri().optional().allow(''),
+    // Trần bộ đệm (số dòng) của transport Elasticsearch trong app; vượt trần thì bỏ và đếm
+    LOG_ES_BUFFER_LIMIT: Joi.number().integer().min(1).optional(),
     OTEL_EXPORTER_OTLP_ENDPOINT: Joi.string().uri().optional().allow(''),
     OTEL_DEV_TRACES: Joi.string().valid('0', '1').optional().default('0'),
 });

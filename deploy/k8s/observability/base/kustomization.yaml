@@ -9,6 +9,9 @@ resources:
   - logstash/configmap-pipeline.yaml
   - logstash/deployment.yaml
   - logstash/service.yaml
+  - filebeat/rbac.yaml
+  - filebeat/configmap.yaml
+  - filebeat/daemonset.yaml
   - apm-server/configmap.yaml
   - apm-server/deployment.yaml
   - apm-server/service.yaml

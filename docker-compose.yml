@@ -249,6 +249,22 @@ services:
       interval: 30s
       start_period: 60s
 
+  # Đọc stdout của container backend (label app=flash-sale-api), đệm trên đĩa, gửi qua Logstash.
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:8.13.0
+    container_name: flash-sale-filebeat
+    restart: unless-stopped
+    user: root
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    volumes:
+      - ./docker/observability/filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      # Chỉ đọc: autodiscover cần danh sách container và label của chúng.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - filebeat_data:/usr/share/filebeat/data
+    depends_on:
+      - logstash
+
   apm-server:
     image: docker.elastic.co/apm/apm-server:8.13.0
     container_name: flash-sale-apm-server
@@ -274,3 +290,4 @@ volumes:
   prometheus_data:
   alertmanager_data:
   grafana_data:
+  filebeat_data:

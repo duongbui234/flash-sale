@@ -1,0 +1,33 @@
+# Filebeat cho môi trường docker-compose: đọc stdout của container backend (JSON của winston),
+# gửi qua Logstash → data stream logs-flash-sale-* (đúng pattern datasource Grafana đọc).
+#
+# Chỉ container có label `app=flash-sale-api` được gửi đi, ví dụ:
+#   docker run --label app=flash-sale-api … flash-sale-api
+# Backend chạy thẳng trên máy (pnpm dev:backend) thì không có container nào để đọc: khi đó dùng
+# LOG_ELASTICSEARCH_URL. Đừng bật cả hai cho cùng một backend, mỗi dòng sẽ vào Elasticsearch hai lần.
+filebeat.autodiscover:
+  providers:
+    - type: docker
+      templates:
+        - condition:
+            equals:
+              docker.container.labels.app: flash-sale-api
+          config:
+            - type: filestream
+              id: flash-sale-api-${data.docker.container.id}
+              paths:
+                - /var/lib/docker/containers/${data.docker.container.id}/*.log
+              parsers:
+                - container: ~
+              processors:
+                # Không bật add_error_key: app đã có trường `error` dạng chuỗi (xem cấu hình k8s).
+                - decode_json_fields:
+                    fields: ['message']
+                    target: ''
+                    overwrite_keys: true
+
+queue.disk:
+  max_size: 1GB
+
+output.logstash:
+  hosts: ['logstash:5044']
