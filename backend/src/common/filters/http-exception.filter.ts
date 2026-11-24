@@ -3,6 +3,7 @@ import { Request, Response } from 'express';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
 import { Logger } from 'winston';
 import { RequestContext } from '../middleware/request-context';
+import { isErrorLogged } from '../logging/logged-errors';
 
 /**
  * Body lỗi trả về client. Giữ `success/data/msg` cho code FE cũ đang đọc `msg`,
@@ -87,9 +88,13 @@ export class HttpExceptionFilter implements ExceptionFilter {
         const response = ctx.getResponse<Response>();
         const request = ctx.getRequest<Request>();
 
-        if (!(exception instanceof HttpException)) {
-            // Log lỗi 500 qua Winston để có correlationId + structured JSON → ship lên log aggregator
+        const correlationId = RequestContext.getCorrelationId();
+
+        // LoggingInterceptor đã ghi lỗi đi qua handler ("HTTP Server Error", có mã). Filter chỉ
+        // ghi lỗi 500 mà interceptor không thấy (ném từ middleware, guard) → mỗi lỗi một dòng.
+        if (!(exception instanceof HttpException) && !isErrorLogged(exception)) {
             this.logger.error('Unhandled exception', {
+                correlationId,
                 error: exception instanceof Error ? exception.message : String(exception),
                 stack: exception instanceof Error ? exception.stack : undefined,
                 url: request.url,
@@ -97,7 +102,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
             });
         }
 
-        const body = buildErrorBody(exception, RequestContext.getCorrelationId());
+        const body = buildErrorBody(exception, correlationId);
         response.status(body.statusCode).json(body);
     }
 }

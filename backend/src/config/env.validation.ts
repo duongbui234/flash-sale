@@ -111,6 +111,11 @@ export const envValidationSchema = Joi.object({
     FEATURE_FLAGS_PUBSUB_CHANNEL: Joi.string().default('feature-flags:invalidate'),
 
     // Phase 15 — Observability
+    // Ngưỡng log của winston (core/logger/logger-context.ts đọc trực tiếp process.env)
+    LOG_LEVEL: Joi.string()
+        .valid('error', 'warn', 'info', 'http', 'verbose', 'debug', 'silly')
+        .insensitive()
+        .optional(),
     LOG_ELASTICSEARCH_URL: Joi.string().uri().optional().allow(''),
     OTEL_EXPORTER_OTLP_ENDPOINT: Joi.string().uri().optional().allow(''),
     OTEL_DEV_TRACES: Joi.string().valid('0', '1').optional().default('0'),

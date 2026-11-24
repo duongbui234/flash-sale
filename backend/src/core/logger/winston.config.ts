@@ -2,6 +2,7 @@ import { utilities as nestWinstonUtils } from 'nest-winston';
 import * as winston from 'winston';
 import { ElasticsearchTransport } from 'winston-elasticsearch';
 import { piiFormat } from 'src/common/pii/winston-pii.format';
+import { requestContextMeta, resolveLogLevel } from './logger-context';
 
 const transports: winston.transport[] = [
     new winston.transports.Console({
@@ -56,4 +57,4 @@ if (esUrl) {
     );
 }
 
-export const winstonConfig = { transports };
+export const winstonConfig = { level: resolveLogLevel(), defaultMeta: requestContextMeta, transports };

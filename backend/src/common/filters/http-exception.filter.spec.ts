@@ -15,6 +15,7 @@ import {
 } from '@modules/flash-sale/exceptions/flash-sale.exceptions';
 import { buildErrorBody, HttpExceptionFilter } from './http-exception.filter';
 import { RequestContext } from '../middleware/request-context';
+import { markErrorLogged } from '../logging/logged-errors';
 
 describe('buildErrorBody', () => {
     it('giữ code nghiệp vụ và message của exception domain', () => {
@@ -129,5 +130,36 @@ describe('HttpExceptionFilter', () => {
 
         expect(status).toHaveBeenCalledWith(500);
         expect(logger.error).toHaveBeenCalledWith('Unhandled exception', expect.objectContaining({ error: 'boom' }));
+    });
+
+    it('lỗi 500 interceptor chưa thấy (vd ném từ guard) được ghi kèm correlation id', () => {
+        const logger = { error: jest.fn() } as unknown as Logger;
+        const filter = new HttpExceptionFilter(logger);
+        const { host } = hostFor();
+
+        RequestContext.run({ correlationId: 'req-guard', ip: '1.1.1.1', userAgent: 'jest', startTime: 0 }, () => {
+            filter.catch(new Error('redis down'), host);
+        });
+
+        expect(logger.error).toHaveBeenCalledWith(
+            'Unhandled exception',
+            expect.objectContaining({ correlationId: 'req-guard', error: 'redis down' }),
+        );
+    });
+
+    it('không ghi lại lỗi 500 mà LoggingInterceptor đã ghi', () => {
+        const logger = { error: jest.fn() } as unknown as Logger;
+        const filter = new HttpExceptionFilter(logger);
+        const { host, status, json } = hostFor();
+        const err = new Error('boom');
+        markErrorLogged(err);
+
+        RequestContext.run({ correlationId: 'req-dup', ip: '1.1.1.1', userAgent: 'jest', startTime: 0 }, () => {
+            filter.catch(err, host);
+        });
+
+        expect(logger.error).not.toHaveBeenCalled();
+        expect(status).toHaveBeenCalledWith(500);
+        expect(json).toHaveBeenCalledWith(expect.objectContaining({ correlationId: 'req-dup' }));
     });
 });

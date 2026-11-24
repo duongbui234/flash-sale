@@ -1,10 +1,10 @@
 import { CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
 import { Observable, tap } from 'rxjs';
 import { Logger } from 'winston';
 import { RequestContext } from '../middleware/request-context';
+import { markErrorLogged } from '../logging/logged-errors';
 
 interface HttpError {
     status?: number;
@@ -14,10 +14,7 @@ interface HttpError {
 
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
-    constructor(
-        @Inject(WINSTON_MODULE_PROVIDER) private readonly logger: Logger,
-        private readonly configService: ConfigService,
-    ) {}
+    constructor(@Inject(WINSTON_MODULE_PROVIDER) private readonly logger: Logger) {}
 
     intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
         // Skip non-HTTP context (RabbitMQ consumer, WebSocket, gRPC).
@@ -41,7 +38,7 @@ export class LoggingInterceptor implements NestInterceptor {
                         method,
                         url,
                         statusCode,
-                        duration: `${duration}ms`,
+                        durationMs: duration, // số (ms) để kho log tính được trung bình, p95
                         userId,
                         // ❌ KHÔNG log req.body (PII risk)
                     });
@@ -57,15 +54,15 @@ export class LoggingInterceptor implements NestInterceptor {
                         method,
                         url,
                         statusCode,
-                        duration: `${duration}ms`,
+                        durationMs: duration, // số (ms) để kho log tính được trung bình, p95
                         userId,
                         error: httpError.message,
-                        // Stack trace chỉ cho server error ở dev (4xx không cần stack)
-                        stack:
-                            isServerError && this.configService.get<string>('NODE_ENV') !== 'production'
-                                ? httpError.stack
-                                : undefined,
+                        // Stack cho mọi lỗi 5xx, cả production: đây là dòng log duy nhất của lỗi
+                        // (filter không ghi lại). Stack chỉ nằm trong log, không trả về client.
+                        stack: isServerError ? httpError.stack : undefined,
                     };
+                    // Filter sẽ thấy lại đúng lỗi này: đánh dấu để nó không ghi dòng thứ hai.
+                    markErrorLogged(err);
                     if (isServerError) {
                         this.logger.error('HTTP Server Error', meta);
                     } else {
