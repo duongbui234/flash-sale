@@ -1,0 +1,246 @@
+import { describe, expect, it, jest } from '@jest/globals';
+import { MODULE_METADATA } from '@nestjs/common/constants';
+import { mockDeep } from 'jest-mock-extended';
+import type { PrismaService } from 'src/core/database/prisma.service';
+import type { RedisService } from 'src/core/cache/redis.service';
+import type { MinioService } from 'src/core/storage/minio.service';
+import type { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
+import type { ResilientCallService } from 'src/resilience/resilient-call.service';
+import type { DrainTracker } from 'src/lifecycle/drain-tracker.service';
+import type { SearchMetrics } from 'src/modules/search/metrics/search-metrics';
+
+// Nhánh bật/tắt của 10 worker theo NEST_WORKERS_OFF (spec SP4 §7.1):
+//   - consumer: module không còn provider consumer;
+//   - cron / outbox publisher: nhịp `return` trước truy vấn (hay khoá) đầu tiên.
+// isWorkerOff đọc env một lần ⇒ mỗi ca nạp lại module trong isolateModulesAsync
+// với env đặt sẵn, và giữ env suốt ca vì cron đọc cờ lúc chạy nhịp.
+
+// Không khởi tạo transport AMQP khi nạp module có consumer.
+jest.mock('amqp-connection-manager', () => ({}));
+// sanitize-html và minio kéo gói ESM (htmlparser2, decode-uri-component) mà
+// ts-jest không biến đổi; ca nào ở đây cũng không gọi tới chúng.
+jest.mock('sanitize-html', () => ({ __esModule: true, default: (s: string) => s }));
+jest.mock('minio', () => ({}));
+
+async function withWorkersOff(value: string, run: () => void | Promise<void>): Promise<void> {
+    const original = process.env.NEST_WORKERS_OFF;
+    process.env.NEST_WORKERS_OFF = value;
+    try {
+        await jest.isolateModulesAsync(async () => {
+            // Logger của bản nạp lại (registry riêng): tắt để output test sạch.
+            jest.requireActual<typeof import('@nestjs/common')>('@nestjs/common').Logger.overrideLogger(false);
+            await run();
+        });
+    } finally {
+        if (original === undefined) delete process.env.NEST_WORKERS_OFF;
+        else process.env.NEST_WORKERS_OFF = original;
+    }
+}
+
+function redisWithClient() {
+    const redis = mockDeep<RedisService>();
+    redis.getClient.mockReturnValue(mockDeep<ReturnType<RedisService['getClient']>>());
+    return redis;
+}
+
+function providersOf(module: object): unknown[] {
+    return Reflect.getMetadata(MODULE_METADATA.PROVIDERS, module) as unknown[];
+}
+
+describe('NEST_WORKERS_OFF — consumer bị loại khỏi providers lúc nạp module', () => {
+    it('review-aggregation', async () => {
+        for (const [value, present] of [
+            ['', true],
+            ['review-aggregation', false],
+            ['product-view', true],
+        ] as const) {
+            await withWorkersOff(value, () => {
+                const { ReviewModule } = jest.requireActual<typeof import('src/modules/review/review.module')>(
+                    'src/modules/review/review.module',
+                );
+                const { ReviewAggregationConsumer } = jest.requireActual<
+                    typeof import('src/modules/review/consumers/review-aggregation.consumer')
+                >('src/modules/review/consumers/review-aggregation.consumer');
+                const { ReviewAggregationService } = jest.requireActual<
+                    typeof import('src/modules/review/services/review-aggregation.service')
+                >('src/modules/review/services/review-aggregation.service');
+                expect(providersOf(ReviewModule).includes(ReviewAggregationConsumer)).toBe(present);
+                expect(providersOf(ReviewModule)).toContain(ReviewAggregationService);
+            });
+        }
+    });
+
+    it('product-view', async () => {
+        for (const [value, present] of [
+            ['', true],
+            ['product-view', false],
+            ['review-aggregation', true],
+        ] as const) {
+            await withWorkersOff(value, () => {
+                const { ProductViewModule } = jest.requireActual<
+                    typeof import('src/modules/product-view/product-view.module')
+                >('src/modules/product-view/product-view.module');
+                const { ProductViewConsumer } = jest.requireActual<
+                    typeof import('src/modules/product-view/consumers/product-view.consumer')
+                >('src/modules/product-view/consumers/product-view.consumer');
+                const { ProductViewService } = jest.requireActual<
+                    typeof import('src/modules/product-view/product-view.service')
+                >('src/modules/product-view/product-view.service');
+                expect(providersOf(ProductViewModule).includes(ProductViewConsumer)).toBe(present);
+                expect(providersOf(ProductViewModule)).toContain(ProductViewService);
+            });
+        }
+    });
+
+    it('search-sync và search-category-moved tắt độc lập', async () => {
+        for (const [value, sync, moved] of [
+            ['', true, true],
+            ['search-sync', false, true],
+            ['search-category-moved', true, false],
+            ['search-sync,search-category-moved', false, false],
+        ] as const) {
+            await withWorkersOff(value, () => {
+                const { SearchModule } = jest.requireActual<typeof import('src/modules/search/search.module')>(
+                    'src/modules/search/search.module',
+                );
+                const { SearchSyncConsumer } = jest.requireActual<
+                    typeof import('src/modules/search/consumers/search-sync.consumer')
+                >('src/modules/search/consumers/search-sync.consumer');
+                const { SearchCategoryMovedConsumer } = jest.requireActual<
+                    typeof import('src/modules/search/consumers/search-category-moved.consumer')
+                >('src/modules/search/consumers/search-category-moved.consumer');
+                const { SearchSyncService } = jest.requireActual<
+                    typeof import('src/modules/search/services/search-sync.service')
+                >('src/modules/search/services/search-sync.service');
+                expect(providersOf(SearchModule).includes(SearchSyncConsumer)).toBe(sync);
+                expect(providersOf(SearchModule).includes(SearchCategoryMovedConsumer)).toBe(moved);
+                expect(providersOf(SearchModule)).toContain(SearchSyncService);
+            });
+        }
+    });
+});
+
+describe('NEST_WORKERS_OFF — cron / outbox publisher return trước truy vấn đầu tiên', () => {
+    it('outbox-publisher', async () => {
+        for (const [value, runs] of [
+            ['', true],
+            ['outbox-publisher', false],
+            ['outbox-cleanup', true],
+        ] as const) {
+            await withWorkersOff(value, async () => {
+                const { OutboxPublisherService } = jest.requireActual<
+                    typeof import('src/modules/outbox/outbox-publisher.service')
+                >('src/modules/outbox/outbox-publisher.service');
+                const prisma = mockDeep<PrismaService>();
+                prisma.$transaction.mockResolvedValue({ published: 0, failed: 0 });
+                const svc = new OutboxPublisherService(
+                    prisma,
+                    mockDeep<AmqpConnection>(),
+                    mockDeep<ResilientCallService>(),
+                    mockDeep<DrainTracker>(),
+                );
+                await svc.publishPending();
+                expect(prisma.$transaction).toHaveBeenCalledTimes(runs ? 1 : 0);
+            });
+        }
+    });
+
+    it('outbox-cleanup', async () => {
+        for (const [value, runs] of [
+            ['', true],
+            ['outbox-cleanup', false],
+            ['outbox-publisher', true],
+        ] as const) {
+            await withWorkersOff(value, async () => {
+                const { OutboxCleanupService } = jest.requireActual<
+                    typeof import('src/modules/outbox/outbox-cleanup.service')
+                >('src/modules/outbox/outbox-cleanup.service');
+                const prisma = mockDeep<PrismaService>();
+                await new OutboxCleanupService(prisma).cleanup();
+                expect(prisma.$transaction).toHaveBeenCalledTimes(runs ? 1 : 0);
+            });
+        }
+    });
+
+    it('idempotency-cleanup', async () => {
+        for (const [value, runs] of [
+            ['', true],
+            ['idempotency-cleanup', false],
+            ['outbox-cleanup', true],
+        ] as const) {
+            await withWorkersOff(value, async () => {
+                const { IdempotencyCleanupService } = jest.requireActual<
+                    typeof import('src/modules/idempotency/idempotency-cleanup.service')
+                >('src/modules/idempotency/idempotency-cleanup.service');
+                const prisma = mockDeep<PrismaService>();
+                await new IdempotencyCleanupService(prisma).cleanup();
+                expect(prisma.$transaction).toHaveBeenCalledTimes(runs ? 1 : 0);
+            });
+        }
+    });
+
+    it('search-log-partition', async () => {
+        for (const [value, runs] of [
+            ['', true],
+            ['search-log-partition', false],
+            ['search-popular', true],
+        ] as const) {
+            await withWorkersOff(value, async () => {
+                const { SearchLogPartitionService } = jest.requireActual<
+                    typeof import('src/modules/search/services/search-log-partition.service')
+                >('src/modules/search/services/search-log-partition.service');
+                const prisma = mockDeep<PrismaService>();
+                prisma.$queryRaw.mockResolvedValue([] as never);
+                await new SearchLogPartitionService(prisma).rotatePartitions();
+                expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(runs ? 1 : 0);
+                expect(prisma.$queryRaw).toHaveBeenCalledTimes(runs ? 1 : 0);
+            });
+        }
+    });
+
+    it('search-popular: nhịp cron tắt, GET /search/popular vẫn làm mới khi cache trống', async () => {
+        for (const [value, runs] of [
+            ['', true],
+            ['search-popular', false],
+            ['search-log-partition', true],
+        ] as const) {
+            await withWorkersOff(value, async () => {
+                const { SearchPopularService } = jest.requireActual<
+                    typeof import('src/modules/search/services/search-popular.service')
+                >('src/modules/search/services/search-popular.service');
+                const prisma = mockDeep<PrismaService>();
+                prisma.$queryRaw.mockResolvedValue([] as never);
+                const redis = redisWithClient();
+                const svc = new SearchPopularService(redis, prisma, mockDeep<SearchMetrics>());
+
+                await svc.refreshPopularTick();
+                expect(prisma.$queryRaw).toHaveBeenCalledTimes(runs ? 1 : 0);
+
+                // Đường route (cache-first, làm mới khi trống) không thuộc worker.
+                prisma.$queryRaw.mockClear();
+                await svc.getPopular();
+                expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+            });
+        }
+    });
+
+    it('file-gc: tắt thì không lấy khoá Redis', async () => {
+        for (const [value, runs] of [
+            ['', true],
+            ['file-gc', false],
+            ['outbox-publisher', true],
+        ] as const) {
+            await withWorkersOff(value, async () => {
+                const { FileGarbageCollectorService } = jest.requireActual<
+                    typeof import('src/core/storage/file-garbage-collector.service')
+                >('src/core/storage/file-garbage-collector.service');
+                const prisma = mockDeep<PrismaService>();
+                const redis = redisWithClient();
+                await new FileGarbageCollectorService(prisma, redis, mockDeep<MinioService>()).sweep();
+                // Khoá bận (set trả undefined) ⇒ nhánh bật dừng ngay sau khi thử khoá.
+                expect(redis.getClient).toHaveBeenCalledTimes(runs ? 1 : 0);
+                expect(prisma.fileObject.findMany).not.toHaveBeenCalled();
+            });
+        }
+    });
+});

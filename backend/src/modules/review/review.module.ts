@@ -12,6 +12,7 @@ import { ProfanityService } from './services/profanity.service';
 import { ReviewReportService } from './services/review-report.service';
 import { ReviewAdminService } from './services/review-admin.service';
 import { ReviewVoteService } from './services/review-vote.service';
+import { isWorkerOff } from 'src/common/workers-off';
 
 /**
  * ReviewModule — phase 5.5 product reviews.
@@ -29,7 +30,8 @@ import { ReviewVoteService } from './services/review-vote.service';
  *   - ReviewService (CRUD slice 1 + emit outbox)
  *   - ReviewAggregationService (pure math, dùng bởi consumer)
  *   - ReviewEventDispatcher (typed wrapper outbox writer)
- *   - ReviewAggregationConsumer (@RabbitSubscribe — Golevelup auto-discover)
+ *   - ReviewAggregationConsumer (@RabbitSubscribe — Golevelup auto-discover);
+ *     NEST_WORKERS_OFF=review-aggregation ⇒ loại khỏi providers, không subscribe queue
  */
 @Module({
     imports: [OutboxModule],
@@ -44,7 +46,7 @@ import { ReviewVoteService } from './services/review-vote.service';
         ReviewService,
         ReviewAggregationService,
         ReviewEventDispatcher,
-        ReviewAggregationConsumer,
+        ...(isWorkerOff('review-aggregation') ? [] : [ReviewAggregationConsumer]),
         ProfanityService,
         ReviewReportService,
         ReviewAdminService,

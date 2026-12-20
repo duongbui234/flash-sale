@@ -1,4 +1,5 @@
 import * as Joi from 'joi';
+import { WORKER_NAMES, unknownWorkerNames } from '../common/workers-off';
 
 export const envValidationSchema = Joi.object({
     // App
@@ -121,4 +122,17 @@ export const envValidationSchema = Joi.object({
     LOG_ES_BUFFER_LIMIT: Joi.number().integer().min(1).optional(),
     OTEL_EXPORTER_OTLP_ENDPOINT: Joi.string().uri().optional().allow(''),
     OTEL_DEV_TRACES: Joi.string().valid('0', '1').optional().default('0'),
+
+    // Strangler sang Go — tắt từng worker chạy ngầm (common/workers-off.ts).
+    // Danh sách tên cách nhau dấu phẩy, mặc định rỗng; tên lạ ⇒ app không khởi động.
+    NEST_WORKERS_OFF: Joi.string()
+        .allow('')
+        .default('')
+        .custom((value: string) => {
+            const unknown = unknownWorkerNames(value);
+            if (unknown.length > 0) {
+                throw new Error(`unknown worker: ${unknown.join(', ')} (valid: ${WORKER_NAMES.join(', ')})`);
+            }
+            return value;
+        }),
 });

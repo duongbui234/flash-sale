@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { RedisService } from '@core/cache/redis.service';
 import { PrismaService } from '@core/database/prisma.service';
 import { SearchMetrics } from '../metrics/search-metrics';
+import { isWorkerOff } from 'src/common/workers-off';
 
 export interface PopularQuery {
     query: string;
@@ -39,7 +40,17 @@ export class SearchPopularService {
         private readonly metrics: SearchMetrics,
     ) {}
 
+    /**
+     * Nhịp cron. Tách khỏi refreshPopular() vì getPopular() (route /search/popular)
+     * cũng gọi refreshPopular() khi cache trống — NEST_WORKERS_OFF=search-popular chỉ
+     * tắt nhịp cron, không đổi hành vi route.
+     */
     @Cron('0 2 * * *', { timeZone: 'Asia/Ho_Chi_Minh' })
+    async refreshPopularTick(): Promise<void> {
+        if (isWorkerOff('search-popular')) return;
+        await this.refreshPopular();
+    }
+
     async refreshPopular(): Promise<void> {
         const client = this.redis.getClient();
         try {

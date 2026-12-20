@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from 'src/core/database/prisma.service';
+import { isWorkerOff } from 'src/common/workers-off';
 
 // ============================================================================
 // OutboxCleanup — DELETE outbox events PUBLISHED > 7 days để bảng không phình.
@@ -26,6 +27,7 @@ export class OutboxCleanupService {
 
     @Cron(CronExpression.EVERY_HOUR, { name: 'outbox-cleanup' })
     async cleanup(): Promise<void> {
+        if (isWorkerOff('outbox-cleanup')) return;
         try {
             await this.prisma.$transaction(async (tx) => {
                 // pg_try_advisory_xact_lock(hashtext('key'))

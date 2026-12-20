@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '@core/database/prisma.service';
+import { isWorkerOff } from 'src/common/workers-off';
 
 /**
  * Phase 11 Slice 7 — monthly partition rotation for search.search_log.
@@ -24,6 +25,7 @@ export class SearchLogPartitionService {
     // 01:00 ICT ngày 1 mỗi tháng — low traffic window.
     @Cron('0 1 1 * *', { timeZone: 'Asia/Ho_Chi_Minh' })
     async rotatePartitions(): Promise<void> {
+        if (isWorkerOff('search-log-partition')) return;
         await this.ensureNextMonthPartition();
         await this.dropPartitionsOlderThan(90);
     }

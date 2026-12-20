@@ -5,6 +5,7 @@ import { context, propagation, ROOT_CONTEXT } from '@opentelemetry/api';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { ResilientCallService } from '../../resilience/resilient-call.service';
 import { DrainTracker } from '../../lifecycle/drain-tracker.service';
+import { isWorkerOff } from '../../common/workers-off';
 import { FLASH_SALE_EVENTS_EXCHANGE } from '../flash-sale/constants/flash-sale-events';
 import { ORDERS_EVENTS_EXCHANGE } from '../order/constants/order-events';
 import { PRODUCT_EVENTS_EXCHANGE } from '../product/constants/product-events';
@@ -114,6 +115,7 @@ export class OutboxPublisherService {
      */
     @Cron(CronExpression.EVERY_SECOND, { name: 'outbox-publish' })
     async publishPending(): Promise<void> {
+        if (isWorkerOff('outbox-publisher')) return;
         if (this.shouldStop) return;
         try {
             const startTime = Date.now();

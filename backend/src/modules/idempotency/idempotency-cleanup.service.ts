@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from 'src/core/database/prisma.service';
+import { isWorkerOff } from 'src/common/workers-off';
 
 // ============================================================================
 // IdempotencyCleanup — DELETE rows hết hạn (>24h) mỗi giờ.
@@ -17,6 +18,7 @@ export class IdempotencyCleanupService {
 
     @Cron(CronExpression.EVERY_HOUR, { name: 'idempotency-cleanup' })
     async cleanup(): Promise<void> {
+        if (isWorkerOff('idempotency-cleanup')) return;
         try {
             await this.prisma.$transaction(async (tx) => {
                 const [lockResult] = await tx.$queryRaw<[{ locked: boolean }]>`

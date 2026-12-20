@@ -21,6 +21,7 @@ import { SearchLogService } from './services/search-log.service';
 import { SearchLogPartitionService } from './services/search-log-partition.service';
 import { SearchSyncConsumer } from './consumers/search-sync.consumer';
 import { SearchCategoryMovedConsumer } from './consumers/search-category-moved.consumer';
+import { isWorkerOff } from 'src/common/workers-off';
 
 // MessagingModule là @Global() → AmqpConnection + ProcessedEventService inject sẵn,
 // không cần import. RedisModule + PrismaModule cũng @Global() — SuggestService /
@@ -30,6 +31,8 @@ import { SearchCategoryMovedConsumer } from './consumers/search-category-moved.c
 //   - Slice 3: Sync pipeline (consumer + DLQ + backfill).
 //   - Slice 4: Read-path (SearchService + SuggestService + PopularService + SearchController).
 //   - Slice 7: Analytics (SearchLogService fire-and-forget + SearchLogPartitionService monthly cron).
+//
+// NEST_WORKERS_OFF: search-sync / search-category-moved ⇒ consumer tương ứng bị loại khỏi providers.
 @Module({
     imports: [ProductViewModule, OutboxModule],
     controllers: [SearchAdminController, SearchController],
@@ -42,8 +45,8 @@ import { SearchCategoryMovedConsumer } from './consumers/search-category-moved.c
         SearchSyncService,
         SearchBackfillService,
         SearchDlqService,
-        SearchSyncConsumer,
-        SearchCategoryMovedConsumer,
+        ...(isWorkerOff('search-sync') ? [] : [SearchSyncConsumer]),
+        ...(isWorkerOff('search-category-moved') ? [] : [SearchCategoryMovedConsumer]),
         SearchService,
         SearchSuggestService,
         SearchPopularService,

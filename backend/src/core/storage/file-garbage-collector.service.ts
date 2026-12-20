@@ -4,6 +4,7 @@ import { PrismaService } from '../database/prisma.service';
 import { RedisService } from '../cache/redis.service';
 import { MinioService } from './minio.service';
 import { FileStatus } from 'src/generated/prisma/enums';
+import { isWorkerOff } from 'src/common/workers-off';
 
 const LOCK_KEY = 'cron:file-garbage-collector';
 const LOCK_TTL_SECONDS = 600; // 10 phút
@@ -37,6 +38,7 @@ export class FileGarbageCollectorService {
      */
     @Cron(CronExpression.EVERY_HOUR)
     async sweep(): Promise<void> {
+        if (isWorkerOff('file-gc')) return;
         const acquired = await this.redis.getClient().set(LOCK_KEY, '1', 'EX', LOCK_TTL_SECONDS, 'NX');
         if (!acquired) {
             this.logger.debug('Lock occupied, skip tick');
