@@ -25,6 +25,13 @@ describe('NEST_WORKERS_OFF — Joi (config/env.validation.ts)', () => {
         expect(schema.validate(WORKER_NAMES.join(',')).error).toBeUndefined();
         expect(schema.validate(' search-popular , file-gc,').error).toBeUndefined();
     });
+
+    it('nhận 4 tên worker giao dịch (SP4b), vẫn chặn tên gần giống', () => {
+        for (const name of ['stock-reservation', 'order-expiry', 'payment-expiry', 'order-auto-complete']) {
+            expect(schema.validate(name).error).toBeUndefined();
+        }
+        expect(schema.validate('order-expiry,payment-expire').error?.message).toContain('payment-expire');
+    });
 });
 
 describe('workers-off', () => {
@@ -34,9 +41,15 @@ describe('workers-off', () => {
         else process.env.NEST_WORKERS_OFF = original;
     });
 
-    it('10 tên trùng khớp internal/platform/worker bên Go', () => {
+    // SP4a: 10 tên trùng internal/platform/worker bên Go. SP4b: thêm 3 cron giao dịch (Go khai ở lát 3/4
+    // cùng worker thật) và stock-reservation (chỉ có ở Nest tới SP5).
+    it('14 tên: 10 của SP4a + 4 worker giao dịch của SP4b', () => {
         expect([...WORKER_NAMES].sort()).toEqual(
             [
+                'order-auto-complete',
+                'order-expiry',
+                'payment-expiry',
+                'stock-reservation',
                 'file-gc',
                 'idempotency-cleanup',
                 'outbox-cleanup',

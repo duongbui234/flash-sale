@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { OrderStatus } from 'src/generated/prisma/client';
 import { OrderService } from './order.service';
+import { isWorkerOff } from 'src/common/workers-off';
 
 // ============================================================================
 // OrderExpiryService — auto-cancel PENDING orders quá 15 phút.
@@ -35,6 +36,7 @@ export class OrderExpiryService {
      */
     @Cron(CronExpression.EVERY_MINUTE, { name: 'order-expiry' })
     async expirePendingOrders(): Promise<void> {
+        if (isWorkerOff('order-expiry')) return;
         try {
             // Compute cutoff timestamp ở app side. Pass Date qua Prisma bind → cast TIMESTAMP đúng.
             // KHÔNG dùng `INTERVAL '$1 minutes'` trong raw SQL — Postgres không parse được parameter

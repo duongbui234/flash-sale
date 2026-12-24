@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { randomUUID } from 'crypto';
 
 import { RedisService } from 'src/core/cache/redis.service';
+import { isWorkerOff } from 'src/common/workers-off';
 import { PaymentService } from './payment.service';
 import { PaymentConfig } from './payment.config';
 
@@ -22,6 +23,7 @@ export class PaymentExpiryService {
 
     @Cron(CronExpression.EVERY_MINUTE)
     async tick(): Promise<void> {
+        if (isWorkerOff('payment-expiry')) return;
         const acquired = await this.acquireLock();
         if (!acquired) {
             this.logger.debug('Lock held by another instance, skip tick');

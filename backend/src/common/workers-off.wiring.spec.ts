@@ -8,8 +8,11 @@ import type { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import type { ResilientCallService } from 'src/resilience/resilient-call.service';
 import type { DrainTracker } from 'src/lifecycle/drain-tracker.service';
 import type { SearchMetrics } from 'src/modules/search/metrics/search-metrics';
+import type { OrderService } from 'src/modules/order/order.service';
+import type { PaymentService } from 'src/modules/payment/payment.service';
+import type { PaymentConfig } from 'src/modules/payment/payment.config';
 
-// Nhánh bật/tắt của 10 worker theo NEST_WORKERS_OFF (spec SP4 §7.1):
+// Nhánh bật/tắt của 14 worker theo NEST_WORKERS_OFF (10 của SP4a, 4 giao dịch của SP4b §5.8) (spec SP4 §7.1):
 //   - consumer: module không còn provider consumer;
 //   - cron / outbox publisher: nhịp `return` trước truy vấn (hay khoá) đầu tiên.
 // isWorkerOff đọc env một lần ⇒ mỗi ca nạp lại module trong isolateModulesAsync
@@ -115,6 +118,88 @@ describe('NEST_WORKERS_OFF — consumer bị loại khỏi providers lúc nạp 
                 expect(providersOf(SearchModule).includes(SearchSyncConsumer)).toBe(sync);
                 expect(providersOf(SearchModule).includes(SearchCategoryMovedConsumer)).toBe(moved);
                 expect(providersOf(SearchModule)).toContain(SearchSyncService);
+            });
+        }
+    });
+});
+
+describe('NEST_WORKERS_OFF — stock-reservation (SP4b)', () => {
+    it('consumer bị loại khỏi providers của MessagingModule', async () => {
+        for (const [value, present] of [
+            ['', true],
+            ['stock-reservation', false],
+            ['order-expiry', true],
+        ] as const) {
+            await withWorkersOff(value, () => {
+                const { MessagingModule } = jest.requireActual<typeof import('src/modules/messaging/messaging.module')>(
+                    'src/modules/messaging/messaging.module',
+                );
+                const { StockReservationConsumer } = jest.requireActual<
+                    typeof import('src/modules/messaging/consumers/stock-reservation.consumer')
+                >('src/modules/messaging/consumers/stock-reservation.consumer');
+                const { ProcessedEventService } = jest.requireActual<
+                    typeof import('src/modules/messaging/consumers/processed-event.service')
+                >('src/modules/messaging/consumers/processed-event.service');
+                expect(providersOf(MessagingModule).includes(StockReservationConsumer)).toBe(present);
+                expect(providersOf(MessagingModule)).toContain(ProcessedEventService);
+            });
+        }
+    });
+});
+
+describe('NEST_WORKERS_OFF — cron giao dịch không truy vấn DB, không gọi Redis set (SP4b)', () => {
+    it('order-expiry', async () => {
+        for (const [value, runs] of [
+            ['', true],
+            ['order-expiry', false],
+            ['payment-expiry', true],
+        ] as const) {
+            await withWorkersOff(value, async () => {
+                const { OrderExpiryService } = jest.requireActual<
+                    typeof import('src/modules/order/order-expiry.service')
+                >('src/modules/order/order-expiry.service');
+                const prisma = mockDeep<PrismaService>();
+                prisma.$transaction.mockResolvedValue({ found: 0, success: 0 });
+                await new OrderExpiryService(prisma, mockDeep<OrderService>()).expirePendingOrders();
+                expect(prisma.$transaction).toHaveBeenCalledTimes(runs ? 1 : 0);
+            });
+        }
+    });
+
+    it('payment-expiry', async () => {
+        for (const [value, runs] of [
+            ['', true],
+            ['payment-expiry', false],
+            ['order-expiry', true],
+        ] as const) {
+            await withWorkersOff(value, async () => {
+                const { PaymentExpiryService } = jest.requireActual<
+                    typeof import('src/modules/payment/payment-expiry.service')
+                >('src/modules/payment/payment-expiry.service');
+                const redis = redisWithClient();
+                const paymentService = mockDeep<PaymentService>();
+                await new PaymentExpiryService(redis, paymentService, mockDeep<PaymentConfig>()).tick();
+                expect(redis.getClient().set).toHaveBeenCalledTimes(runs ? 1 : 0);
+                expect(paymentService.findStalePayments).not.toHaveBeenCalled(); // khoá bận ở nhánh bật
+            });
+        }
+    });
+
+    it('order-auto-complete', async () => {
+        for (const [value, runs] of [
+            ['', true],
+            ['order-auto-complete', false],
+            ['order-expiry', true],
+        ] as const) {
+            await withWorkersOff(value, async () => {
+                const { OrderAutoCompleteService } = jest.requireActual<
+                    typeof import('src/modules/order/order-auto-complete.service')
+                >('src/modules/order/order-auto-complete.service');
+                const prisma = mockDeep<PrismaService>();
+                const redis = redisWithClient();
+                await new OrderAutoCompleteService(mockDeep<OrderService>(), prisma, redis).processBatch();
+                expect(redis.getClient().set).toHaveBeenCalledTimes(runs ? 1 : 0);
+                expect(prisma.order.findMany).not.toHaveBeenCalled(); // khoá bận ở nhánh bật
             });
         }
     });

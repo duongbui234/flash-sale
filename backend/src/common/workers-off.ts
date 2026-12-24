@@ -26,6 +26,11 @@ export const WORKER_NAMES = [
     'search-log-partition',
     'search-popular',
     'file-gc',
+    // SP4b — worker giao dịch. stock-reservation chỉ có ở Nest tới SP5.
+    'stock-reservation',
+    'order-expiry',
+    'payment-expiry',
+    'order-auto-complete',
 ] as const;
 
 export type WorkerName = (typeof WORKER_NAMES)[number];

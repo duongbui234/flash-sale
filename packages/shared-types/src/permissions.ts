@@ -65,6 +65,9 @@ export const PERMISSION_DEFS = {
             key: 'payment:audit',
             description: 'Access raw VNPay request/response payloads (PII risk)',
         },
+        // NB-047: quyền đọc payment của mọi người (admin), tách khỏi payment:read của người mua.
+        // Đặt cuối khối: id DB cấp theo thứ tự upsert lúc boot, id các key cũ không đổi.
+        READ_ALL: { key: 'payment:read-all', description: 'View all payments (admin)' },
     },
     REFUND: {
         MANAGE: {
@@ -254,6 +257,8 @@ export const ROLE_PERMISSIONS = {
         PERMISSIONS.CART.DELETE,
         PERMISSIONS.ORDER.READ,
         PERMISSIONS.ORDER.CREATE,
+        // NB-048: người mua huỷ đơn, xác nhận đã nhận, yêu cầu hoàn; confirm/ship vẫn chỉ seller (kiểm ở controller).
+        PERMISSIONS.ORDER.UPDATE,
         PERMISSIONS.PAYMENT.READ,
         PERMISSIONS.PAYMENT.CREATE,
         PERMISSIONS.FLASH_SALE.JOIN,

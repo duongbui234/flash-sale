@@ -10,6 +10,7 @@ import { IdempotencyInterceptor } from '@modules/idempotency/idempotency.interce
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
 import type { Request } from 'express';
+import { canActivateAs } from '@modules/authz/testing/code-role-guard';
 
 const allowAllGuard: CanActivate = { canActivate: () => true };
 const passthroughInterceptor: NestInterceptor = { intercept: (_ctx, next) => next.handle() };
@@ -172,6 +173,13 @@ describe('PaymentController', () => {
             paymentService.getPaymentForUser.mockResolvedValue(payment);
             const result = await controller.getPayment('pay-1', makeRequest() as Request);
             expect(result.paidAt).toBe('2026-06-05T10:00:00.000Z');
+        });
+    });
+
+    // NB-047: tách quyền admin không được làm hỏng trang thanh toán của người mua.
+    describe.each(['listProviders', 'getPayment'] as const)('quyền %s', (handler) => {
+        it.each(['USER', 'SELLER'])('%s vẫn qua guard (payment:read)', async (role) => {
+            await expect(canActivateAs(PaymentController, handler, role)).resolves.toBe(true);
         });
     });
 });

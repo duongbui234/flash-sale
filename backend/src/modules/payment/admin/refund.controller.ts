@@ -63,7 +63,7 @@ export class RefundController {
     }
 
     @Get()
-    @RequirePermissions('payment:read')
+    @RequirePermissions('payment:read-all')
     @RateLimit({ max: 30, windowMs: 60_000 })
     @ApiOperation({ summary: 'List payments với filters (admin only)' })
     async listPayments(@Query() filter: AdminPaymentFilterDto) {
@@ -71,7 +71,7 @@ export class RefundController {
     }
 
     @Get(':id/transactions')
-    @RequirePermissions('payment:read')
+    @RequirePermissions('payment:read-all')
     @ApiOperation({ summary: 'Audit trail — tất cả PaymentTransaction của 1 Payment' })
     async getTransactions(@Param('id', ParseUUIDPipe) id: string) {
         return this.paymentService.getTransactionsForAdmin(id);

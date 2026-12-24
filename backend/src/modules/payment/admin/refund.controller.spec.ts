@@ -10,6 +10,10 @@ import { PaymentService } from '../payment.service';
 import { AuditService } from 'src/core/audit/audit.service';
 import type { Request } from 'express';
 import type { AdminPaymentFilterDto } from '../dto/admin-payment-filter.dto';
+import { Reflector } from '@nestjs/core';
+import { ForbiddenException } from '@nestjs/common';
+import { REQUIRE_PERMISSIONS_KEY } from '@modules/authz/decorators/check-policies.decorator';
+import { canActivateAs } from '@modules/authz/testing/code-role-guard';
 
 const allowAllGuard: CanActivate = { canActivate: () => true };
 
@@ -111,6 +115,22 @@ describe('RefundController', () => {
             const result = await controller.getTransactions('pay-uuid-1');
             expect(result).toBe(txns);
             expect(paymentService.getTransactionsForAdmin).toHaveBeenCalledWith('pay-uuid-1');
+        });
+    });
+
+    // NB-047: hai route đọc của admin gác bằng payment:read-all; USER và SELLER (giữ payment:read) bị chặn.
+    describe.each(['listPayments', 'getTransactions'] as const)('quyền %s (NB-047)', (handler) => {
+        it('khai @RequirePermissions(payment:read-all)', () => {
+            const perms = new Reflector().get<string[]>(REQUIRE_PERMISSIONS_KEY, RefundController.prototype[handler]);
+            expect(perms).toEqual(['payment:read-all']);
+        });
+
+        it.each(['USER', 'SELLER'])('%s ⇒ 403', async (role) => {
+            await expect(canActivateAs(RefundController, handler, role)).rejects.toThrow(ForbiddenException);
+        });
+
+        it('ADMIN ⇒ qua', async () => {
+            await expect(canActivateAs(RefundController, handler, 'ADMIN')).resolves.toBe(true);
         });
     });
 });

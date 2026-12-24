@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterAll, jest } from '@jest/globals';
+import Redis from 'ioredis';
 import { Test } from '@nestjs/testing';
 import { mockDeep, DeepMockProxy } from 'jest-mock-extended';
 import { OrderStatus } from 'src/generated/prisma/client';
@@ -6,6 +7,8 @@ import { PrismaService } from 'src/core/database/prisma.service';
 import { RedisService } from 'src/core/cache/redis.service';
 import { OrderService } from './order.service';
 import { OrderAutoCompleteService } from './order-auto-complete.service';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // ── Test Suite ────────────────────────────────────────────────────────────────
 
@@ -24,6 +27,7 @@ describe('OrderAutoCompleteService', () => {
         redisClient = {
             set: jest.fn(),
             del: jest.fn(),
+            eval: jest.fn(),
         };
         (redis.getClient as any).mockReturnValue(redisClient);
 
@@ -39,6 +43,18 @@ describe('OrderAutoCompleteService', () => {
         service = module.get(OrderAutoCompleteService);
     });
 
+    /** Nhả khoá bằng Lua so-giá-trị-rồi-xoá với đúng token đã SET, không DEL thẳng. */
+    function expectReleasedWithOwnToken(): void {
+        const token = redisClient.set.mock.calls[0][1];
+        expect(redisClient.del).not.toHaveBeenCalled();
+        expect(redisClient.eval).toHaveBeenCalledWith(
+            expect.stringContaining('GET'),
+            1,
+            'cron:order-auto-complete',
+            token,
+        );
+    }
+
     // ─── processBatch ────────────────────────────────────────────────────────
 
     describe('processBatch', () => {
@@ -51,6 +67,7 @@ describe('OrderAutoCompleteService', () => {
             expect(prisma.order.findMany).not.toHaveBeenCalled();
             expect(orderService.transition).not.toHaveBeenCalled();
             expect(redisClient.del).not.toHaveBeenCalled();
+            expect(redisClient.eval).not.toHaveBeenCalled();
         });
 
         it('acquires lock with correct key and TTL', async () => {
@@ -60,7 +77,14 @@ describe('OrderAutoCompleteService', () => {
 
             await service.processBatch();
 
-            expect(redisClient.set).toHaveBeenCalledWith('cron:order-auto-complete', '1', 'EX', 300, 'NX');
+            // Giá trị khoá là token UUID riêng của instance (spec SP4b §5.9), TTL giữ 300s.
+            expect(redisClient.set).toHaveBeenCalledWith(
+                'cron:order-auto-complete',
+                expect.stringMatching(UUID_RE),
+                'EX',
+                300,
+                'NX',
+            );
         });
 
         it('returns early and logs debug when no candidates found', async () => {
@@ -71,7 +95,7 @@ describe('OrderAutoCompleteService', () => {
             await service.processBatch();
 
             expect(orderService.transition).not.toHaveBeenCalled();
-            expect(redisClient.del).toHaveBeenCalledWith('cron:order-auto-complete');
+            expectReleasedWithOwnToken();
         });
 
         it('auto-completes each candidate order', async () => {
@@ -133,7 +157,15 @@ describe('OrderAutoCompleteService', () => {
             // processBatch propagates the error (try/finally ensures lock release but not swallow)
             await expect(service.processBatch()).rejects.toThrow('DB error');
 
-            expect(redisClient.del).toHaveBeenCalledWith('cron:order-auto-complete');
+            expectReleasedWithOwnToken();
+        });
+
+        it('lỗi Redis khi nhả khoá không làm nhịp ném lỗi (khoá tự hết hạn theo TTL)', async () => {
+            redisClient.set.mockResolvedValue('OK');
+            redisClient.eval.mockRejectedValue(new Error('Redis unavailable'));
+            prisma.order.findMany.mockResolvedValue([]);
+
+            await expect(service.processBatch()).resolves.toBeUndefined();
         });
 
         it('logs warning and continues when individual order transition fails', async () => {
@@ -158,7 +190,60 @@ describe('OrderAutoCompleteService', () => {
             // Both transitions attempted
             expect(orderService.transition).toHaveBeenCalledTimes(2);
             // Lock released
-            expect(redisClient.del).toHaveBeenCalledWith('cron:order-auto-complete');
+            expectReleasedWithOwnToken();
         });
+    });
+});
+
+// Redis thật ở localhost:6379 (như lua/flash_purchase.spec.ts): khoá hết hạn giữa nhịp, instance khác
+// lấy khoá ⇒ nhịp cũ nhả khoá không được xoá khoá của bên kia (spec SP4b §5.9).
+describe('OrderAutoCompleteService — khoá Redis thật', () => {
+    const LOCK_KEY = 'cron:order-auto-complete';
+    const client = new Redis({
+        host: process.env.REDIS_HOST ?? 'localhost',
+        port: Number(process.env.REDIS_PORT ?? 6379),
+        lazyConnect: true,
+    });
+
+    afterAll(async () => {
+        await client.del(LOCK_KEY);
+        await client.quit();
+    });
+
+    function makeService(prisma: DeepMockProxy<PrismaService>): OrderAutoCompleteService {
+        const redis = mockDeep<RedisService>();
+        redis.getClient.mockReturnValue(client);
+        return new OrderAutoCompleteService(mockDeep<OrderService>(), prisma, redis);
+    }
+
+    it('nhả khoá không xoá khoá của bên khác', async () => {
+        await client.del(LOCK_KEY);
+        const prisma = mockDeep<PrismaService>();
+        prisma.order.findMany.mockImplementation((async () => {
+            // Giữa nhịp: khoá của nhịp này hết hạn, instance khác SET khoá mới.
+            await client.set(LOCK_KEY, 'other-instance-token', 'EX', 300);
+            return [];
+        }) as never);
+
+        await makeService(prisma).processBatch();
+
+        expect(await client.get(LOCK_KEY)).toBe('other-instance-token');
+    });
+
+    it('khoá của chính nhịp: giá trị UUID, TTL 300s, nhả xong thì xoá', async () => {
+        await client.del(LOCK_KEY);
+        const prisma = mockDeep<PrismaService>();
+        let seen: { value: string | null; ttl: number } | undefined;
+        prisma.order.findMany.mockImplementation((async () => {
+            seen = { value: await client.get(LOCK_KEY), ttl: await client.ttl(LOCK_KEY) };
+            return [];
+        }) as never);
+
+        await makeService(prisma).processBatch();
+
+        expect(seen?.value).toMatch(UUID_RE);
+        expect(seen?.ttl).toBeGreaterThan(290);
+        expect(seen?.ttl).toBeLessThanOrEqual(300);
+        expect(await client.exists(LOCK_KEY)).toBe(0);
     });
 });

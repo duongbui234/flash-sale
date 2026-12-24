@@ -60,7 +60,7 @@ export class CheckoutService {
      */
     async checkout(userId: string, dto: CheckoutDto, idempotencyKey: string): Promise<CheckoutResult> {
         // ── Step 1: Idempotency check ──
-        const cached = await this.findExistingByIdempotencyKey(idempotencyKey);
+        const cached = await this.findExistingByIdempotencyKey(userId, idempotencyKey);
         if (cached) {
             this.logger.log(`Idempotency hit for key=${idempotencyKey} → returning cached result`);
             return cached;
@@ -190,7 +190,7 @@ export class CheckoutService {
                         shippingAddress: dto.shippingAddress as unknown as Prisma.InputJsonValue,
                         status: OrderStatus.PENDING,
                         appliedCoupon: dto.couponCode ?? null,
-                        idempotencyKey: `${idempotencyKey}_${group.shopId}`,
+                        idempotencyKey: `${userId}:${idempotencyKey}_${group.shopId}`,
                         items: {
                             createMany: {
                                 data: group.items.map((i) => ({
@@ -309,14 +309,20 @@ export class CheckoutService {
     }
 
     /**
-     * Tìm orders đã tạo từ idempotency key cũ (replay sau retry).
-     * Multi-shop: orders có key `${idempotencyKey}_{shopId}` → query qua startsWith.
+     * Tìm orders đã tạo từ idempotency key cũ (replay sau retry) của CHÍNH user này.
+     * Multi-shop: orders có key `${userId}:${idempotencyKey}_{shopId}` → query qua startsWith.
+     * Đơn tạo trước khi key gắn userId (dạng cũ `${idempotencyKey}_{shopId}`) không còn được
+     * trả lại theo key: chấp nhận (spec SP4b §5.1).
      */
-    private async findExistingByIdempotencyKey(idempotencyKey: string): Promise<CheckoutResult | null> {
-        const orders = await this.prisma.order.findMany({
-            where: { idempotencyKey: { startsWith: `${idempotencyKey}_` } },
+    private async findExistingByIdempotencyKey(userId: string, idempotencyKey: string): Promise<CheckoutResult | null> {
+        const prefix = `${userId}:${idempotencyKey}_`;
+        const candidates = await this.prisma.order.findMany({
+            where: { idempotencyKey: { startsWith: prefix } },
             include: { items: true },
         });
+        // Prisma dịch startsWith thành LIKE mà không thoát `%`/`_` trong key, và so tiền tố thôi cũng
+        // để key `a` khớp đơn của key `a_x` (`u:a_x_<shop>` bắt đầu bằng `u:a_`) ⇒ so khớp đúng cả chuỗi.
+        const orders = candidates.filter((o) => o.idempotencyKey === `${prefix}${o.shopId}`);
         if (orders.length === 0) return null;
 
         const groupId = orders[0].groupId;

@@ -5,6 +5,7 @@ import { RABBITMQ_EXCHANGES, RABBITMQ_QUEUES } from './topology';
 import { ProcessedEventService } from './consumers/processed-event.service';
 import { StockReservationConsumer } from './consumers/stock-reservation.consumer';
 import { FlashSaleModule } from '../flash-sale/flash-sale.module';
+import { isWorkerOff } from 'src/common/workers-off';
 
 // ============================================================================
 // MessagingModule — hạ tầng AMQP toàn project.
@@ -14,6 +15,8 @@ import { FlashSaleModule } from '../flash-sale/flash-sale.module';
 //
 // enableControllerDiscovery: true — Golevelup tự scan @RabbitSubscribe decorators
 // trên các provider trong toàn app, đăng ký consumer tự động lúc bootstrap.
+//
+// NEST_WORKERS_OFF=stock-reservation ⇒ consumer bị loại khỏi providers, không subscribe queue.
 // ============================================================================
 
 @Global()
@@ -52,7 +55,7 @@ import { FlashSaleModule } from '../flash-sale/flash-sale.module';
             }),
         }),
     ],
-    providers: [ProcessedEventService, StockReservationConsumer],
+    providers: [ProcessedEventService, ...(isWorkerOff('stock-reservation') ? [] : [StockReservationConsumer])],
     exports: [RabbitMQModule, ProcessedEventService],
 })
 export class MessagingModule {}

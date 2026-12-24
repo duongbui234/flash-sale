@@ -16,6 +16,7 @@ import { OrderService } from './order.service';
 import { OrderStatsService } from './order-stats.service';
 import { OrderController } from './order.controller';
 import { OrderListScope, encodeCursor, decodeCursor } from './dto/order-list-query.dto';
+import { canActivateAs } from '@modules/authz/testing/code-role-guard';
 
 // Stub guards that are applied at class level
 const allowAllGuard: CanActivate = { canActivate: () => true };
@@ -494,6 +495,51 @@ describe('OrderController', () => {
         it('decodeCursor returns null for invalid input', () => {
             expect(decodeCursor('!!invalid!!')).toBeNull();
             expect(decodeCursor('')).toBeNull();
+        });
+    });
+
+    // ─── NB-048: USER có order:update ───────────────────────────────────────
+
+    describe('quyền order:update của USER (NB-048)', () => {
+        it.each(['cancel', 'confirmDelivered'] as const)('USER qua guard của %s', async (handler) => {
+            await expect(canActivateAs(OrderController, handler, 'USER')).resolves.toBe(true);
+        });
+
+        // Guard giờ cho USER qua; confirm/ship vẫn chỉ seller của đơn hoặc admin (kiểm ở controller).
+        describe.each([
+            [
+                'confirm',
+                (c: OrderController, user: { id: string; role: string }) => c.confirm('order-1', makeReq(user)),
+            ],
+            [
+                'ship',
+                (c: OrderController, user: { id: string; role: string }) => c.ship('order-1', {} as any, makeReq(user)),
+            ],
+        ] as const)('%s', (handler, call) => {
+            it('USER không phải seller của đơn ⇒ 403 ORDER_SELLER_ONLY', async () => {
+                const user = { id: 'buyer-9', role: 'USER' };
+                await expect(canActivateAs(OrderController, handler, user.role)).resolves.toBe(true);
+                orderService.getOrder.mockResolvedValue(makeOrder({ userId: 'buyer-9' }) as any);
+                orderService.getShopOwner.mockResolvedValue({ ownerId: 'seller-1' });
+
+                const err = await call(controller, user).catch((e: unknown) => e);
+                expect(err).toBeInstanceOf(ForbiddenException);
+                expect((err as ForbiddenException).getResponse()).toMatchObject({ code: 'ORDER_SELLER_ONLY' });
+                expect(orderService.transition).not.toHaveBeenCalled();
+            });
+
+            it('seller của đơn ⇒ qua', async () => {
+                const user = { id: 'seller-1', role: 'SELLER' };
+                await expect(canActivateAs(OrderController, handler, user.role)).resolves.toBe(true);
+                orderService.getOrder.mockResolvedValue(makeOrder() as any);
+                orderService.getShopOwner.mockResolvedValue({ ownerId: 'seller-1' });
+                orderService.transition.mockResolvedValue({} as any);
+
+                await expect(call(controller, user)).resolves.toBeDefined();
+                expect(orderService.transition).toHaveBeenCalledWith(
+                    expect.objectContaining({ changedBy: 'seller-1' }),
+                );
+            });
         });
     });
 });
