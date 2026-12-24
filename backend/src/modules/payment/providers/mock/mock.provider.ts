@@ -21,6 +21,8 @@ import type { MockConfirmJobData } from './mock.types';
 @Injectable()
 export class MockProvider implements IPaymentProvider {
     readonly name = PaymentProviderEnum.MOCK;
+    /** Hoàn giả không gọi mạng. */
+    readonly refundTimeoutMs = 0;
     private readonly logger = new Logger(MockProvider.name);
     private readonly signer: MockSigner;
 
@@ -78,9 +80,10 @@ export class MockProvider implements IPaymentProvider {
     }
 
     refund(request: RefundRequest): Promise<RefundResult> {
-        // Mock luôn success — Phase 12 sẽ thêm fail simulation
+        // Mock luôn success như trước (MOCK_PAYMENT_FAIL_RATE chỉ áp cho xác nhận thanh toán, không áp cho hoàn).
         this.logger.log(`Mock refund: paymentId=${request.paymentId} amount=${request.amount.toString()}`);
         return Promise.resolve({
+            outcome: 'SUCCEEDED',
             success: true,
             providerRefundId: `MOCK-RFND-${randomUUID().slice(0, 8).toUpperCase()}`,
             rawResponse: {

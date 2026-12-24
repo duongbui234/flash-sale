@@ -41,6 +41,28 @@ describe('PaymentProviderRegistry', () => {
         expect(() => registry.get('NONEXISTENT' as any)).toThrow(UnsupportedPaymentProviderException);
     });
 
+    it('maxRefundTimeoutMs = timeout refund lớn nhất của các provider; không provider ⇒ 0', async () => {
+        const module = await Test.createTestingModule({
+            providers: [
+                PaymentProviderRegistry,
+                {
+                    provide: PAYMENT_PROVIDER,
+                    useValue: [
+                        { ...mockVNPay, refundTimeoutMs: 30_000 },
+                        { name: PaymentProviderEnum.MOMO, refundTimeoutMs: 15_000 },
+                        { ...mockMock, refundTimeoutMs: 0 },
+                    ],
+                },
+            ],
+        }).compile();
+        expect(module.get(PaymentProviderRegistry).maxRefundTimeoutMs()).toBe(30_000);
+
+        const empty = await Test.createTestingModule({
+            providers: [PaymentProviderRegistry, { provide: PAYMENT_PROVIDER, useValue: [] }],
+        }).compile();
+        expect(empty.get(PaymentProviderRegistry).maxRefundTimeoutMs()).toBe(0);
+    });
+
     it('throws when no providers registered', async () => {
         const module = await Test.createTestingModule({
             providers: [PaymentProviderRegistry, { provide: PAYMENT_PROVIDER, useValue: [] }],

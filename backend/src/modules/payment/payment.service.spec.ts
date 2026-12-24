@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, jest, afterEach } from '@jest/globals
 import { Test } from '@nestjs/testing';
 import { mockDeep, DeepMockProxy } from 'jest-mock-extended';
 import {
+    BadGatewayException,
     BadRequestException,
     ConflictException,
     ForbiddenException,
@@ -11,6 +12,7 @@ import {
 import { EventBus } from '@nestjs/cqrs';
 import { Prisma, PaymentStatus, OrderStatus } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
+import { AuditService } from 'src/core/audit/audit.service';
 import { PaymentService } from './payment.service';
 import { PaymentRepository } from './payment.repository';
 import { PaymentProviderRegistry } from './providers/payment-provider.registry';
@@ -83,7 +85,9 @@ describe('PaymentService', () => {
     let config: Partial<PaymentConfig>;
     let eventBus: DeepMockProxy<EventBus>;
     let voucherService: DeepMockProxy<VoucherService>;
+    let auditService: DeepMockProxy<AuditService>;
     let lateSuccessInc: jest.Mock<(labels: { provider: string; reason: string }) => void>;
+    let refundUnknownInc: jest.Mock<(labels: { provider: string }) => void>;
 
     let mockProvider: any;
 
@@ -98,7 +102,9 @@ describe('PaymentService', () => {
         config = { timeoutMs: 15 * 60 * 1000, timeoutMinutes: 15, expiryBatchSize: 10, expiryLockTtlSeconds: 60 };
         eventBus = mockDeep<EventBus>();
         voucherService = mockDeep<VoucherService>();
+        auditService = mockDeep<AuditService>();
         lateSuccessInc = jest.fn<(labels: { provider: string; reason: string }) => void>();
+        refundUnknownInc = jest.fn<(labels: { provider: string }) => void>();
 
         // jest.fn<() => any> avoids 'never' inference in strict-mode jest-mock-extended
         const createPaymentMock = jest.fn<() => any>();
@@ -116,6 +122,7 @@ describe('PaymentService', () => {
 
         registry.get.mockReturnValue(mockProvider);
         registry.available.mockReturnValue(['VNPAY', 'MOMO', 'MOCK'] as any);
+        registry.maxRefundTimeoutMs.mockReturnValue(15_000);
 
         // Setup prisma.$transaction to execute callback inline
         prisma.$transaction.mockImplementation((cbOrArray: unknown) => {
@@ -136,7 +143,11 @@ describe('PaymentService', () => {
                 { provide: PaymentConfig, useValue: config },
                 { provide: EventBus, useValue: eventBus },
                 { provide: VoucherService, useValue: voucherService },
-                { provide: PaymentMetrics, useValue: { lateSuccess: { inc: lateSuccessInc } } },
+                { provide: AuditService, useValue: auditService },
+                {
+                    provide: PaymentMetrics,
+                    useValue: { lateSuccess: { inc: lateSuccessInc }, refundUnknownOutcome: { inc: refundUnknownInc } },
+                },
             ],
         }).compile();
 
@@ -419,6 +430,43 @@ describe('PaymentService', () => {
                 expect(params.get('vnp_ExpireDate')).not.toBe(VNPaySigner.formatVNDate(new Date(T + 15 * 60_000)));
                 expect(result.expiredAt).toEqual(expiredAt);
                 expect(prisma.payment.create).not.toHaveBeenCalled();
+            });
+
+            it('payment mới: provider nhận createdAt = payments.created_at (vnp_CreateDate)', async () => {
+                const createdAt = new Date(T - 1_000);
+                prisma.order.findMany.mockResolvedValue([makeOrder({ createdAt: new Date(T) })] as any);
+                prisma.payment.create.mockImplementation(((args: { data: { expiredAt: Date } }) =>
+                    Promise.resolve(makePayment({ expiredAt: args.data.expiredAt, createdAt }))) as any);
+
+                await service.createPayment(baseInput);
+
+                expect(mockProvider.createPayment.mock.calls[0][0].createdAt).toEqual(createdAt);
+            });
+
+            it('replay PENDING giữ ngày: URL VNPay dựng lại có vnp_CreateDate = created_at của payment', async () => {
+                const createdAt = new Date(T - 3 * 60_000 - 7_000);
+                prisma.order.findMany.mockResolvedValue([makeOrder({ createdAt: new Date(T - 5 * 60_000) })] as any);
+                repo.findPendingByGroupId.mockResolvedValue(
+                    makePayment({ createdAt, expiredAt: new Date(T + 4 * 60_000) }),
+                );
+                const vnpay = new VNPayProvider(
+                    {
+                        tmnCode: 'VNPAYTESTCODE',
+                        hashSecret: 'test-hash-secret-for-vnpay',
+                        baseUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+                        ipnUrl: '',
+                        locale: 'vn',
+                    } as VNPayConfig,
+                    {} as any,
+                    {} as CircuitBreakerService,
+                );
+                registry.get.mockReturnValue(vnpay);
+
+                const result = await service.createPayment(baseInput);
+
+                const params = new URL(result.paymentUrl).searchParams;
+                expect(params.get('vnp_CreateDate')).toBe(VNPaySigner.formatVNDate(createdAt));
+                expect(params.get('vnp_CreateDate')).not.toBe(VNPaySigner.formatVNDate(new Date(T)));
             });
 
             it('replay payment cũ (trước bản sửa) có expired_at vượt hạn đơn ⇒ URL kẹp về hạn đơn', async () => {
@@ -869,26 +917,143 @@ describe('PaymentService', () => {
             clientIp: '10.0.0.1',
         };
 
-        const completedPayment = makePayment({
-            status: PaymentStatus.COMPLETED,
-            providerTxnId: 'txn-abc',
-            refundedAmount: new Prisma.Decimal('0'),
-        });
+        type Txn = {
+            id: string;
+            paymentId: string;
+            type: string;
+            status: string;
+            amount: Prisma.Decimal;
+            providerRef?: string | null;
+            rawRequest?: Record<string, unknown> | null;
+            rawResponse?: Record<string, unknown> | null;
+            createdAt: Date;
+            [k: string]: unknown;
+        };
+        type Ord = { id: string; status: string; version: number; totalPrice: Prisma.Decimal };
 
-        beforeEach(() => {
-            repo.findById.mockResolvedValue(completedPayment);
-            prisma.order.findMany.mockResolvedValue([makeOrder({ status: 'PAID' })] as any);
-            prisma.paymentTransaction.create.mockResolvedValue({ id: 'refund-txn-1' } as any);
-            prisma.paymentTransaction.update.mockResolvedValue({} as any);
-            prisma.payment.updateMany.mockResolvedValue({ count: 1 });
-            orderService.transition.mockResolvedValue(undefined as any);
+        /**
+         * Bộ nhớ giả cho payment + payment_transactions + orders: các lệnh Prisma mà refund dùng đọc/ghi vào đây,
+         * nên test kiểm được trạng thái cuối (refunded_amount, REFUND PENDING/SUCCESS/FAILED, trạng thái đơn).
+         */
+        type Req = { id: string; orderId: string; status: string };
+        let state: { payment: any; txns: Txn[]; orders: Ord[]; requests: Req[] };
+        let txnSeq: number;
+
+        const matches = (row: Record<string, unknown>, where: Record<string, unknown>) =>
+            Object.entries(where).every(([k, v]) =>
+                v !== null && typeof v === 'object' && 'in' in v
+                    ? (v as { in: unknown[] }).in.includes(row[k])
+                    : row[k] === v,
+            );
+
+        function applyDecimalOp(current: Prisma.Decimal, op: unknown): Prisma.Decimal {
+            if (op && typeof op === 'object' && 'increment' in op) {
+                return current.plus((op as { increment: Prisma.Decimal }).increment);
+            }
+            if (op && typeof op === 'object' && 'decrement' in op) {
+                return current.minus((op as { decrement: Prisma.Decimal }).decrement);
+            }
+            return new Prisma.Decimal(op as Prisma.Decimal);
+        }
+
+        /** mockImplementation trả Promise mà không cần hàm async (luật require-await). */
+        const asPromise = (fn: (args: any) => unknown) => ((args: any) => Promise.resolve(fn(args))) as any;
+
+        function setupState(init: { payment: any; orders: Ord[]; txns?: Txn[]; requests?: Req[] }) {
+            state = {
+                payment: { ...init.payment },
+                orders: init.orders.map((o) => ({ ...o })),
+                txns: init.txns ?? [],
+                requests: init.requests ?? [],
+            };
+            txnSeq = 0;
+
+            repo.findById.mockImplementation(asPromise(() => ({ ...state.payment })));
+            prisma.payment.findUniqueOrThrow.mockImplementation(asPromise(() => ({ ...state.payment })));
+            prisma.payment.updateMany.mockImplementation(
+                asPromise((args: any) => {
+                    const w = args.where;
+                    const p = state.payment;
+                    if (w.id !== p.id) return { count: 0 };
+                    if (w.version !== undefined && w.version !== p.version) return { count: 0 };
+                    if (w.status !== undefined && w.status !== p.status) return { count: 0 };
+                    const d = args.data;
+                    if (d.refundedAmount !== undefined)
+                        p.refundedAmount = applyDecimalOp(p.refundedAmount, d.refundedAmount);
+                    if (d.status !== undefined) p.status = d.status;
+                    if (d.refundedAt !== undefined) p.refundedAt = d.refundedAt;
+                    if (d.metadata !== undefined) p.metadata = d.metadata;
+                    if (d.version?.increment) p.version += d.version.increment;
+                    return { count: 1 };
+                }),
+            );
+
+            prisma.paymentTransaction.findFirst.mockImplementation(
+                asPromise((args: any) => {
+                    const rows = state.txns.filter((t) => matches(t, args.where));
+                    const dir = args.orderBy?.createdAt;
+                    rows.sort((a, b) =>
+                        dir === 'desc'
+                            ? b.createdAt.getTime() - a.createdAt.getTime()
+                            : a.createdAt.getTime() - b.createdAt.getTime(),
+                    );
+                    return rows[0] ?? null;
+                }),
+            );
+            prisma.paymentTransaction.findMany.mockImplementation(
+                asPromise((args: any) => state.txns.filter((t) => matches(t, args.where))),
+            );
+            prisma.paymentTransaction.create.mockImplementation(
+                asPromise((args: any) => {
+                    const row: Txn = { id: `refund-txn-${++txnSeq}`, createdAt: new Date(), ...args.data };
+                    state.txns.push(row);
+                    return row;
+                }),
+            );
+            prisma.paymentTransaction.updateMany.mockImplementation(
+                asPromise((args: any) => {
+                    const rows = state.txns.filter((t) => matches(t, args.where));
+                    rows.forEach((r) => Object.assign(r, args.data));
+                    return { count: rows.length };
+                }),
+            );
+
+            prisma.order.findMany.mockImplementation(asPromise(() => state.orders.map((o) => ({ ...o }))));
+            prisma.refundRequest.findMany.mockImplementation(
+                asPromise((args: any) => state.requests.filter((r) => matches(r, args.where))),
+            );
+            orderService.transition.mockImplementation(
+                asPromise((args: any) => {
+                    const o = state.orders.find((x) => x.id === args.orderId);
+                    if (o) o.status = args.toStatus;
+                    return {};
+                }),
+            );
             voucherService.release.mockResolvedValue(undefined);
             mockProvider.refund.mockResolvedValue({
+                outcome: 'SUCCEEDED',
                 success: true,
                 providerRefundId: 'prov-rfnd-1',
                 rawResponse: {},
             });
+        }
+
+        const order = (id: string, status: string, total: string): Ord => ({
+            id,
+            status,
+            version: 1,
+            totalPrice: new Prisma.Decimal(total),
         });
+        const completed = (overrides: Record<string, unknown> = {}) =>
+            makePayment({ status: PaymentStatus.COMPLETED, providerTxnId: 'txn-abc', ...overrides });
+        const refundTxns = () => state.txns.filter((t) => t.type === 'REFUND');
+        const errorCode = (err: unknown) => (err as { getResponse(): { code?: string } }).getResponse().code;
+
+        beforeEach(() => {
+            setupState({ payment: completed(), orders: [order('order-1', 'PAID', '100000')] });
+        });
+
+        // ── Kiểm tra đầu vào (giữ như trước) ──
 
         it('throws NotFoundException when payment not found', async () => {
             repo.findById.mockResolvedValue(null);
@@ -896,73 +1061,60 @@ describe('PaymentService', () => {
         });
 
         it('throws BadRequestException when payment is not COMPLETED', async () => {
-            repo.findById.mockResolvedValue(makePayment({ status: PaymentStatus.PENDING }));
+            setupState({ payment: makePayment({ status: PaymentStatus.PENDING }), orders: [] });
             await expect(service.refund(baseInput)).rejects.toThrow(BadRequestException);
         });
 
-        it('throws BadRequestException when already refunded', async () => {
-            repo.findById.mockResolvedValue(
-                makePayment({ status: PaymentStatus.COMPLETED, refundedAmount: new Prisma.Decimal('100000') }),
-            );
-            await expect(service.refund(baseInput)).rejects.toThrow(BadRequestException);
+        it('throws BadRequestException ALREADY_REFUNDED when nothing remains to refund', async () => {
+            setupState({ payment: completed({ refundedAmount: new Prisma.Decimal('100000') }), orders: [] });
+            const err = await service.refund(baseInput).catch((e: unknown) => e);
+            expect(err).toBeInstanceOf(BadRequestException);
+            expect(errorCode(err)).toBe('ALREADY_REFUNDED');
+            expect(mockProvider.refund).not.toHaveBeenCalled();
         });
 
         it('throws BadRequestException when missing providerTxnId', async () => {
-            repo.findById.mockResolvedValue(
-                makePayment({
-                    status: PaymentStatus.COMPLETED,
-                    providerTxnId: null,
-                    refundedAmount: new Prisma.Decimal('0'),
-                }),
-            );
+            setupState({ payment: completed({ providerTxnId: null }), orders: [order('order-1', 'PAID', '100000')] });
             await expect(service.refund(baseInput)).rejects.toThrow(BadRequestException);
         });
 
         it('throws BadRequestException for shipped orders without allowFulfilledOrders', async () => {
-            prisma.order.findMany.mockResolvedValue([makeOrder({ status: 'SHIPPED' })] as any);
+            setupState({ payment: completed(), orders: [order('order-1', 'SHIPPED', '100000')] });
             await expect(service.refund(baseInput)).rejects.toThrow(BadRequestException);
         });
 
         it('succeeds for shipped orders when allowFulfilledOrders=true', async () => {
-            const shippedOrder = makeOrder({ id: 'order-1', status: OrderStatus.DELIVERED });
-            prisma.order.findMany.mockResolvedValue([shippedOrder] as any);
-            const result = await service.refund({
-                ...baseInput,
-                allowFulfilledOrders: true,
-                targetOrderId: 'order-1',
-            });
+            setupState({ payment: completed(), orders: [order('order-1', OrderStatus.DELIVERED, '100000')] });
+            const result = await service.refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'order-1' });
             expect(result.success).toBe(true);
         });
 
         it('throws BadRequestException when targetOrderId not in group (allowFulfilledOrders=true)', async () => {
-            prisma.order.findMany.mockResolvedValue([makeOrder({ id: 'order-other', status: 'PAID' })] as any);
+            setupState({ payment: completed(), orders: [order('order-other', 'PAID', '100000')] });
             await expect(
                 service.refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'not-in-group' }),
             ).rejects.toThrow(BadRequestException);
         });
 
         it('throws BadRequestException when target order not fulfilled', async () => {
-            prisma.order.findMany.mockResolvedValue([makeOrder({ id: 'order-1', status: 'PAID' })] as any);
+            setupState({ payment: completed(), orders: [order('order-1', 'PAID', '100000')] });
             await expect(
                 service.refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'order-1' }),
             ).rejects.toThrow(BadRequestException);
+            expect(mockProvider.refund).not.toHaveBeenCalled();
         });
+
+        // ── Thành công ──
 
         it('returns success result on successful refund', async () => {
             const result = await service.refund(baseInput);
             expect(result.success).toBe(true);
             expect(result.refundTransactionId).toBe('refund-txn-1');
             expect(result.providerRefundId).toBe('prov-rfnd-1');
-        });
-
-        it('throws RefundFailedException when provider refund fails', async () => {
-            mockProvider.refund.mockResolvedValue({
-                success: false,
-                errorCode: 'PROVIDER_FAIL',
-                errorMessage: 'Provider error',
-                rawResponse: {},
-            });
-            await expect(service.refund(baseInput)).rejects.toThrow(RefundFailedException);
+            expect(result.amount).toBe('100000');
+            expect(refundTxns()[0].status).toBe('SUCCESS');
+            expect(state.payment.status).toBe(PaymentStatus.REFUNDED);
+            expect(state.payment.refundedAmount.toString()).toBe('100000');
         });
 
         it('emits PaymentRefundedEvent after successful refund', async () => {
@@ -970,51 +1122,894 @@ describe('PaymentService', () => {
             expect(eventBus.publish).toHaveBeenCalled();
         });
 
-        it('releases vouchers on full refund (no targetOrderId)', async () => {
+        it("hoàn toàn bộ một lần ⇒ fullRefund (VNPay '02'), voucher nhả", async () => {
             await service.refund(baseInput);
-            expect(voucherService.release).toHaveBeenCalled();
-        });
-
-        it('does NOT release vouchers on targeted refund (targetOrderId set)', async () => {
-            const deliveredOrder = makeOrder({ id: 'order-1', status: OrderStatus.DELIVERED });
-            prisma.order.findMany.mockResolvedValue([deliveredOrder] as any);
-            await service.refund({
-                ...baseInput,
-                allowFulfilledOrders: true,
-                targetOrderId: 'order-1',
-            });
-            expect(voucherService.release).not.toHaveBeenCalled();
+            expect(mockProvider.refund).toHaveBeenCalledWith(
+                expect.objectContaining({ fullRefund: true, amount: new Prisma.Decimal('100000') }),
+            );
+            expect(voucherService.release).toHaveBeenCalledTimes(1);
         });
 
         it('refunds only targetOrderId orders when specified', async () => {
-            const orders = [
-                makeOrder({ id: 'order-1', status: OrderStatus.DELIVERED }),
-                makeOrder({ id: 'order-2', status: 'PAID' }),
-            ];
-            prisma.order.findMany.mockResolvedValue(orders as any);
+            setupState({
+                payment: completed(),
+                orders: [order('order-1', OrderStatus.DELIVERED, '60000'), order('order-2', 'PAID', '40000')],
+            });
+            await service.refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'order-1' });
+            expect(orderService.transition).toHaveBeenCalledTimes(1);
+            expect(orderService.transition).toHaveBeenCalledWith(
+                expect.objectContaining({ orderId: 'order-1', toStatus: 'REFUNDED' }),
+            );
+        });
+
+        it('refunds every PAID order when no targetOrderId (CANCELLED giữ nguyên)', async () => {
+            setupState({
+                payment: completed(),
+                orders: [
+                    order('order-paid-1', 'PAID', '50000'),
+                    order('order-paid-2', 'PAID', '50000'),
+                    order('order-cancelled', 'CANCELLED', '0'),
+                ],
+            });
+            await service.refund(baseInput);
+            expect(orderService.transition).toHaveBeenCalledTimes(2);
+            expect(state.orders.map((o) => o.status)).toEqual(['REFUNDED', 'REFUNDED', 'CANCELLED']);
+        });
+
+        it('nhóm có đơn PROCESSING (không chuyển sang REFUNDED được) ⇒ 400 REFUND_ORDER_NOT_REFUNDABLE, không giữ tiền, không gọi cổng', async () => {
+            setupState({
+                payment: completed(),
+                orders: [order('order-paid', 'PAID', '50000'), order('order-processing', 'PROCESSING', '50000')],
+            });
+
+            const err = await service.refund(baseInput).catch((e: unknown) => e);
+
+            expect(err).toBeInstanceOf(BadRequestException);
+            expect((err as BadRequestException).getResponse()).toEqual(
+                expect.objectContaining({ code: 'REFUND_ORDER_NOT_REFUNDABLE', orderIds: ['order-processing'] }),
+            );
+            expect(mockProvider.refund).not.toHaveBeenCalled();
+            expect(refundTxns()).toHaveLength(0);
+            expect(state.payment.refundedAmount.toString()).toBe('0');
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('ghi REFUND PENDING trước khi gọi cổng, kèm refundRequestId và targetOrderId trong rawRequest', async () => {
+            setupState({ payment: completed(), orders: [order('order-1', OrderStatus.DELIVERED, '100000')] });
+            mockProvider.refund.mockImplementation(() => {
+                const pending = refundTxns()[0];
+                expect(pending.status).toBe('PENDING');
+                expect(state.payment.refundedAmount.toString()).toBe('100000');
+                return Promise.resolve({ outcome: 'SUCCEEDED', success: true, providerRefundId: 'p', rawResponse: {} });
+            });
+
             await service.refund({
                 ...baseInput,
                 allowFulfilledOrders: true,
                 targetOrderId: 'order-1',
+                refundRequestId: 'rr-1',
             });
-            // Only order-1 should be transitioned
-            expect(orderService.transition).toHaveBeenCalledTimes(1);
-            expect(orderService.transition).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'order-1' }));
+
+            expect(refundTxns()[0].rawRequest).toEqual(
+                expect.objectContaining({ refundRequestId: 'rr-1', targetOrderId: 'order-1', amount: '100000' }),
+            );
         });
 
-        it('refunds PAID+PROCESSING orders when no targetOrderId', async () => {
-            prisma.order.findMany.mockResolvedValue([
-                makeOrder({ id: 'order-paid', status: 'PAID' }),
-                makeOrder({ id: 'order-processing', status: 'PROCESSING' }),
-                makeOrder({ id: 'order-cancelled', status: 'CANCELLED' }),
-            ] as any);
-            await service.refund(baseInput);
-            expect(orderService.transition).toHaveBeenCalledTimes(2);
+        // ── Hoàn từng đơn, cộng dồn (spec SP4b §5.4) ──
+
+        describe('nhóm 2 đơn', () => {
+            beforeEach(() => {
+                setupState({
+                    payment: completed(),
+                    orders: [
+                        order('order-A', OrderStatus.DELIVERED, '60000'),
+                        order('order-B', OrderStatus.DELIVERED, '40000'),
+                    ],
+                });
+            });
+
+            it("hoàn A ⇒ payment COMPLETED, refunded_amount = A, voucher chưa nhả, VNPay '03'", async () => {
+                const result = await service.refund({
+                    ...baseInput,
+                    allowFulfilledOrders: true,
+                    targetOrderId: 'order-A',
+                });
+
+                expect(result.amount).toBe('60000');
+                expect(state.payment.status).toBe(PaymentStatus.COMPLETED);
+                expect(state.payment.refundedAmount.toString()).toBe('60000');
+                expect(voucherService.release).not.toHaveBeenCalled();
+                expect(mockProvider.refund).toHaveBeenCalledWith(
+                    expect.objectContaining({ fullRefund: false, amount: new Prisma.Decimal('60000') }),
+                );
+                expect(state.orders.find((o) => o.id === 'order-A')!.status).toBe('REFUNDED');
+                expect(state.orders.find((o) => o.id === 'order-B')!.status).toBe(OrderStatus.DELIVERED);
+            });
+
+            it("hoàn lần hai đủ tiền ⇒ REFUNDED, voucher nhả đúng 1 lần, '03' (phần còn lại không phải toàn bộ)", async () => {
+                await service.refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'order-A' });
+                await service.refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'order-B' });
+
+                expect(state.payment.status).toBe(PaymentStatus.REFUNDED);
+                expect(state.payment.refundedAmount.toString()).toBe('100000');
+                expect(voucherService.release).toHaveBeenCalledTimes(1);
+                expect(mockProvider.refund).toHaveBeenNthCalledWith(
+                    2,
+                    expect.objectContaining({ fullRefund: false, amount: new Prisma.Decimal('40000') }),
+                );
+            });
+
+            it('hoàn lại đơn đã hoàn ⇒ 400 ALREADY_REFUNDED, không gọi cổng', async () => {
+                await service.refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'order-A' });
+                state.orders.find((o) => o.id === 'order-A')!.status = OrderStatus.DELIVERED; // dù trạng thái đơn bị đổi
+                mockProvider.refund.mockClear();
+
+                const err = await service
+                    .refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'order-A' })
+                    .catch((e: unknown) => e);
+
+                expect(errorCode(err)).toBe('ALREADY_REFUNDED');
+                expect(mockProvider.refund).not.toHaveBeenCalled();
+            });
+
+            it('số hoàn vượt phần còn lại ⇒ 400 REFUND_AMOUNT_EXCEEDED, không gọi cổng', async () => {
+                state.payment.refundedAmount = new Prisma.Decimal('70000');
+                const err = await service
+                    .refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'order-A' })
+                    .catch((e: unknown) => e);
+                expect(err).toBeInstanceOf(BadRequestException);
+                expect(errorCode(err)).toBe('REFUND_AMOUNT_EXCEEDED');
+                expect(mockProvider.refund).not.toHaveBeenCalled();
+            });
         });
 
-        it('throws ConcurrentModificationException when updateMany returns count=0 in refund tx', async () => {
-            prisma.payment.updateMany.mockResolvedValue({ count: 0 });
+        it('đơn đích CANCELLED ⇒ giữ CANCELLED, không gọi transition (không ném INVALID_ORDER_TRANSITION)', async () => {
+            setupState({
+                payment: completed(),
+                orders: [order('order-A', OrderStatus.CANCELLED, '60000'), order('order-B', 'PAID', '40000')],
+            });
+
+            const result = await service.refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'order-A' });
+
+            expect(result.amount).toBe('60000');
+            expect(orderService.transition).not.toHaveBeenCalled();
+            expect(state.orders.find((o) => o.id === 'order-A')!.status).toBe(OrderStatus.CANCELLED);
+            expect(state.payment.status).toBe(PaymentStatus.COMPLETED);
+        });
+
+        // ── Ba kết cục (spec SP4b §5.3) ──
+
+        it('UNKNOWN ⇒ REFUND PENDING, refunded_amount giữ, 502 REFUND_OUTCOME_UNKNOWN, metric; lượt sau 409 REFUND_IN_PROGRESS, provider không gọi lần 2', async () => {
+            mockProvider.refund.mockResolvedValue({
+                outcome: 'UNKNOWN',
+                success: false,
+                errorCode: 'NETWORK_ERROR',
+                errorMessage: 'timeout',
+                rawResponse: { error: 'timeout' },
+            });
+
+            const first = await service.refund(baseInput).catch((e: unknown) => e);
+
+            expect(first).toBeInstanceOf(BadGatewayException);
+            expect(errorCode(first)).toBe('REFUND_OUTCOME_UNKNOWN');
+            expect(refundTxns()).toHaveLength(1);
+            expect(refundTxns()[0].status).toBe('PENDING');
+            expect(refundTxns()[0].providerCode).toBe('NETWORK_ERROR');
+            expect(state.payment.refundedAmount.toString()).toBe('100000');
+            expect(state.payment.status).toBe(PaymentStatus.COMPLETED);
+            expect(refundUnknownInc).toHaveBeenCalledWith({ provider: 'VNPAY' });
+            expect(voucherService.release).not.toHaveBeenCalled();
+            expect(eventBus.publish).not.toHaveBeenCalled();
+
+            const second = await service.refund(baseInput).catch((e: unknown) => e);
+
+            expect(second).toBeInstanceOf(ConflictException);
+            expect(errorCode(second)).toBe('REFUND_IN_PROGRESS');
+            expect(mockProvider.refund).toHaveBeenCalledTimes(1);
+            expect(refundTxns()).toHaveLength(1);
+        });
+
+        it('provider ném lỗi (trái hợp đồng) ⇒ coi như UNKNOWN, giữ PENDING', async () => {
+            mockProvider.refund.mockRejectedValue(new Error('boom'));
+            const err = await service.refund(baseInput).catch((e: unknown) => e);
+            expect(errorCode(err)).toBe('REFUND_OUTCOME_UNKNOWN');
+            expect(refundTxns()[0].status).toBe('PENDING');
+            expect(state.payment.refundedAmount.toString()).toBe('100000');
+        });
+
+        it('DECLINED ⇒ REFUND FAILED, refunded_amount trả về cũ, 422 RefundFailedException', async () => {
+            mockProvider.refund.mockResolvedValue({
+                outcome: 'DECLINED',
+                success: false,
+                errorCode: '95',
+                errorMessage: 'VNPay refund failed: code=95',
+                rawResponse: { vnp_ResponseCode: '95' },
+            });
+
+            await expect(service.refund(baseInput)).rejects.toThrow(RefundFailedException);
+
+            expect(refundTxns()[0].status).toBe('FAILED');
+            expect(refundTxns()[0].providerCode).toBe('95');
+            expect(state.payment.refundedAmount.toString()).toBe('0');
+            expect(state.payment.status).toBe(PaymentStatus.COMPLETED);
+            expect(orderService.transition).not.toHaveBeenCalled();
+            expect(voucherService.release).not.toHaveBeenCalled();
+        });
+
+        it('DECLINED rồi duyệt lại ⇒ gọi cổng được lần nữa', async () => {
+            mockProvider.refund.mockResolvedValueOnce({
+                outcome: 'DECLINED',
+                success: false,
+                errorCode: '03',
+                rawResponse: {},
+            });
+            await expect(service.refund(baseInput)).rejects.toThrow(RefundFailedException);
+            const result = await service.refund(baseInput);
+            expect(result.success).toBe(true);
+            expect(mockProvider.refund).toHaveBeenCalledTimes(2);
+        });
+
+        it('thua CAS lúc giành quyền ⇒ 409 REFUND_IN_PROGRESS, không ghi PENDING, không gọi cổng', async () => {
+            repo.findById.mockResolvedValue({ ...state.payment, version: 0 }); // đọc bản cũ
+            const err = await service.refund(baseInput).catch((e: unknown) => e);
+            expect(err).toBeInstanceOf(ConflictException);
+            expect(errorCode(err)).toBe('REFUND_IN_PROGRESS');
+            expect(refundTxns()).toHaveLength(0);
+            expect(mockProvider.refund).not.toHaveBeenCalled();
+        });
+
+        it('payment có REFUND PENDING ⇒ 409 REFUND_IN_PROGRESS trước mọi kiểm tra số tiền', async () => {
+            state.txns.push({
+                id: 'old-pending',
+                paymentId: 'pay-1',
+                type: 'REFUND',
+                status: 'PENDING',
+                amount: new Prisma.Decimal('100000'),
+                createdAt: new Date(),
+            });
+            state.payment.refundedAmount = new Prisma.Decimal('100000');
+            const err = await service.refund(baseInput).catch((e: unknown) => e);
+            expect(errorCode(err)).toBe('REFUND_IN_PROGRESS');
+            expect(mockProvider.refund).not.toHaveBeenCalled();
+        });
+
+        it('throws ConcurrentModificationException when the final payment update loses its CAS', async () => {
+            const realUpdate = prisma.payment.updateMany.getMockImplementation()!;
+            let calls = 0;
+            prisma.payment.updateMany.mockImplementation(((args: any) => {
+                calls += 1;
+                return calls === 2 ? Promise.resolve({ count: 0 }) : realUpdate(args);
+            }) as any);
             await expect(service.refund(baseInput)).rejects.toThrow(ConcurrentModificationException);
+        });
+
+        // ── Ngày gốc VNPay (spec SP4b §5.3) ──
+
+        it('originalCreatedAt = payments.created_at khi không đọc được URL CHARGE', async () => {
+            const createdAt = new Date('2026-12-20T01:02:03.000Z');
+            setupState({ payment: completed({ createdAt }), orders: [order('order-1', 'PAID', '100000')] });
+            await service.refund(baseInput);
+            expect(mockProvider.refund).toHaveBeenCalledWith(expect.objectContaining({ originalCreatedAt: createdAt }));
+        });
+
+        it('đọc ngày gốc hỏng (lỗi DB) ⇒ chưa gửi gì: DECLINED, REFUND FAILED, nhả số đã giữ, 422, không gọi cổng', async () => {
+            setupState({ payment: completed(), orders: [order('order-1', 'PAID', '100000')] });
+            const readTxn = prisma.paymentTransaction.findFirst.getMockImplementation()!;
+            prisma.paymentTransaction.findFirst.mockImplementation(((args: any) =>
+                args.where.type === 'CHARGE'
+                    ? Promise.reject(new Error('connection terminated'))
+                    : readTxn(args)) as any);
+
+            const err = await service.refund(baseInput).catch((e: unknown) => e);
+
+            expect(err).toBeInstanceOf(RefundFailedException);
+            expect(mockProvider.refund).not.toHaveBeenCalled();
+            expect(refundTxns()).toHaveLength(1);
+            expect(refundTxns()[0].status).toBe('FAILED');
+            expect(refundTxns()[0].providerCode).toBe('REFUND_NOT_SENT');
+            expect(state.payment.refundedAmount.toString()).toBe('0');
+            expect(state.payment.status).toBe(PaymentStatus.COMPLETED);
+            expect(refundUnknownInc).not.toHaveBeenCalled();
+        });
+
+        it('payment VNPay trước bản sửa: originalCreatedAt = vnp_CreateDate trong paymentUrl của dòng CHARGE', async () => {
+            setupState({
+                payment: completed({ createdAt: new Date('2026-12-20T01:02:03.000Z') }),
+                orders: [order('order-1', 'PAID', '100000')],
+                txns: [
+                    {
+                        id: 'charge-1',
+                        paymentId: 'pay-1',
+                        type: 'CHARGE',
+                        status: 'SUCCESS',
+                        amount: new Prisma.Decimal('100000'),
+                        rawResponse: {
+                            paymentUrl:
+                                'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_Amount=10000000&vnp_CreateDate=20261220080159&vnp_TxnRef=pay-1',
+                        },
+                        createdAt: new Date('2026-12-20T01:02:04.000Z'),
+                    },
+                ],
+            });
+            await service.refund(baseInput);
+            // 08:01:59 giờ VN = 01:01:59 UTC
+            expect(mockProvider.refund).toHaveBeenCalledWith(
+                expect.objectContaining({ originalCreatedAt: new Date('2026-12-20T01:01:59.000Z') }),
+            );
+        });
+
+        it('lượt khác ghi REFUND PENDING ngay trước tx giành quyền ⇒ 409 REFUND_IN_PROGRESS, không gọi cổng', async () => {
+            const realFindFirst = prisma.paymentTransaction.findFirst.getMockImplementation()!;
+            let pendingChecks = 0;
+            prisma.paymentTransaction.findFirst.mockImplementation(((args: any) => {
+                if (args.where.type === 'REFUND' && args.where.status === 'PENDING') {
+                    pendingChecks += 1;
+                    return Promise.resolve(pendingChecks === 1 ? null : { id: 'other-pending' });
+                }
+                return realFindFirst(args);
+            }) as any);
+
+            const err = await service.refund(baseInput).catch((e: unknown) => e);
+
+            expect(errorCode(err)).toBe('REFUND_IN_PROGRESS');
+            expect(state.payment.refundedAmount.toString()).toBe('0');
+            expect(mockProvider.refund).not.toHaveBeenCalled();
+        });
+
+        it('payment MoMo ⇒ originalCreatedAt = created_at, không đọc dòng CHARGE', async () => {
+            const createdAt = new Date('2026-12-21T05:00:00.000Z');
+            setupState({
+                payment: completed({ provider: 'MOMO', createdAt }),
+                orders: [order('order-1', 'PAID', '100000')],
+            });
+            await service.refund(baseInput);
+            expect(mockProvider.refund).toHaveBeenCalledWith(expect.objectContaining({ originalCreatedAt: createdAt }));
+            expect(prisma.paymentTransaction.findFirst).not.toHaveBeenCalledWith(
+                expect.objectContaining({ where: expect.objectContaining({ type: 'CHARGE' }) }),
+            );
+        });
+
+        it.each([
+            ['paymentUrl không phải URL', 'not a url'],
+            ['URL không có vnp_CreateDate', 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_TxnRef=pay-1'],
+            [
+                'vnp_CreateDate sai định dạng',
+                'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_CreateDate=2026-12-20',
+            ],
+        ])('dòng CHARGE có %s ⇒ originalCreatedAt = created_at', async (_label, paymentUrl) => {
+            const createdAt = new Date('2026-12-20T01:02:03.000Z');
+            setupState({
+                payment: completed({ createdAt }),
+                orders: [order('order-1', 'PAID', '100000')],
+                txns: [
+                    {
+                        id: 'charge-1',
+                        paymentId: 'pay-1',
+                        type: 'CHARGE',
+                        status: 'SUCCESS',
+                        amount: new Prisma.Decimal('100000'),
+                        rawResponse: { paymentUrl },
+                        createdAt,
+                    },
+                ],
+            });
+            await service.refund(baseInput);
+            expect(mockProvider.refund).toHaveBeenCalledWith(expect.objectContaining({ originalCreatedAt: createdAt }));
+        });
+
+        // ── needsRefund (spec SP4b §5.2) ──
+
+        const webhookSuccess = (providerRef: string): Txn => ({
+            id: 'wh-1',
+            paymentId: 'pay-1',
+            type: 'WEBHOOK',
+            status: 'SUCCESS',
+            amount: new Prisma.Decimal('100000'),
+            providerRef,
+            createdAt: new Date(),
+        });
+
+        it('payment EXPIRED + needsRefund ⇒ #21 hoàn đủ, mã giao dịch lấy từ dòng WEBHOOK, kết thúc REFUNDED, needsRefund = false', async () => {
+            setupState({
+                payment: makePayment({
+                    status: PaymentStatus.EXPIRED,
+                    providerTxnId: null,
+                    metadata: { returnUrl: 'https://example.com/return', needsRefund: true },
+                }),
+                orders: [order('order-1', OrderStatus.CANCELLED, '100000')],
+                txns: [webhookSuccess('vnp-late-1')],
+            });
+
+            const result = await service.refund(baseInput);
+
+            expect(result.amount).toBe('100000');
+            expect(mockProvider.refund).toHaveBeenCalledWith(
+                expect.objectContaining({ providerTxnId: 'vnp-late-1', fullRefund: true }),
+            );
+            expect(state.payment.status).toBe(PaymentStatus.REFUNDED);
+            expect(state.payment.metadata).toEqual(
+                expect.objectContaining({ needsRefund: false, returnUrl: 'https://example.com/return' }),
+            );
+            expect(orderService.transition).not.toHaveBeenCalled();
+        });
+
+        it('payment FAILED + needsRefund ⇒ #21 hoàn được', async () => {
+            setupState({
+                payment: makePayment({ status: PaymentStatus.FAILED, metadata: { needsRefund: true } }),
+                orders: [order('order-1', OrderStatus.CANCELLED, '100000')],
+                txns: [webhookSuccess('vnp-late-2')],
+            });
+            await service.refund(baseInput);
+            expect(state.payment.status).toBe(PaymentStatus.REFUNDED);
+        });
+
+        it('payment EXPIRED không cờ ⇒ 400 CANNOT_REFUND như cũ, không gọi cổng', async () => {
+            setupState({
+                payment: makePayment({ status: PaymentStatus.EXPIRED }),
+                orders: [order('order-1', OrderStatus.CANCELLED, '100000')],
+                txns: [webhookSuccess('vnp-late-3')],
+            });
+            const err = await service.refund(baseInput).catch((e: unknown) => e);
+            expect(err).toBeInstanceOf(BadRequestException);
+            expect(errorCode(err)).toBe('CANNOT_REFUND');
+            expect(mockProvider.refund).not.toHaveBeenCalled();
+        });
+
+        it('payment COMPLETED + needsRefund, nhóm lẫn (đơn CANCELLED + đơn PAID), không đơn đích ⇒ chỉ hoàn tổng đơn CANCELLED, đơn PAID giữ nguyên, gỡ cờ, payment giữ COMPLETED', async () => {
+            setupState({
+                payment: completed({ metadata: { needsRefund: true } }),
+                orders: [order('order-A', OrderStatus.CANCELLED, '60000'), order('order-B', 'PAID', '40000')],
+            });
+
+            const result = await service.refund(baseInput);
+
+            expect(result.amount).toBe('60000');
+            expect(mockProvider.refund).toHaveBeenCalledWith(
+                expect.objectContaining({ amount: new Prisma.Decimal('60000'), fullRefund: false }),
+            );
+            expect(orderService.transition).not.toHaveBeenCalled();
+            expect(state.orders.find((o) => o.id === 'order-B')!.status).toBe('PAID');
+            expect(state.payment.status).toBe(PaymentStatus.COMPLETED);
+            expect(state.payment.refundedAmount.toString()).toBe('60000');
+            expect((state.payment.metadata as Record<string, unknown>).needsRefund).toBe(false);
+            expect(voucherService.release).not.toHaveBeenCalled();
+        });
+
+        it('needsRefund nhóm lẫn: hoàn qua đơn đích CANCELLED cũng gỡ cờ; #21 sau đó không hoàn lại tiền đơn đó', async () => {
+            setupState({
+                payment: completed({ metadata: { needsRefund: true } }),
+                orders: [order('order-A', OrderStatus.CANCELLED, '60000'), order('order-B', 'PAID', '40000')],
+            });
+
+            await service.refund({ ...baseInput, allowFulfilledOrders: true, targetOrderId: 'order-A' });
+            expect((state.payment.metadata as Record<string, unknown>).needsRefund).toBe(false);
+
+            // Cờ đã gỡ ⇒ #21 không đơn đích quay về luật cũ: phần còn lại (đơn PAID).
+            const result = await service.refund(baseInput);
+            expect(result.amount).toBe('40000');
+            expect(state.payment.status).toBe(PaymentStatus.REFUNDED);
+            expect(voucherService.release).toHaveBeenCalledTimes(1);
+        });
+
+        it('needsRefund nhóm lẫn, tiền đơn CANCELLED đã hoàn hết ⇒ #21 không đơn đích 400 ALREADY_REFUNDED', async () => {
+            setupState({
+                payment: completed({ metadata: { needsRefund: true }, refundedAmount: new Prisma.Decimal('60000') }),
+                orders: [order('order-A', OrderStatus.CANCELLED, '60000'), order('order-B', 'PAID', '40000')],
+                txns: [
+                    {
+                        id: 'r-old',
+                        paymentId: 'pay-1',
+                        type: 'REFUND',
+                        status: 'SUCCESS',
+                        amount: new Prisma.Decimal('60000'),
+                        rawRequest: { targetOrderId: 'order-A' },
+                        createdAt: new Date(),
+                    },
+                ],
+            });
+            const err = await service.refund(baseInput).catch((e: unknown) => e);
+            expect(errorCode(err)).toBe('ALREADY_REFUNDED');
+            expect(mockProvider.refund).not.toHaveBeenCalled();
+        });
+
+        it('lượt hoàn phần needsRefund ghi coveredOrderIds = các đơn CANCELLED nó hoàn', async () => {
+            setupState({
+                payment: completed({ metadata: { needsRefund: true } }),
+                orders: [
+                    order('order-X', OrderStatus.CANCELLED, '30000'),
+                    order('order-Y', OrderStatus.CANCELLED, '50000'),
+                    order('order-Z', 'PAID', '20000'),
+                ],
+            });
+            await service.refund(baseInput);
+            expect(refundTxns()[0].rawRequest).toEqual(
+                expect.objectContaining({
+                    needsRefund: true,
+                    coveredOrderIds: ['order-X', 'order-Y'],
+                    amount: '80000',
+                }),
+            );
+        });
+
+        it('isOrderRefunded: đúng với đơn đích đã hoàn và đơn nằm trong coveredOrderIds, sai với đơn khác', async () => {
+            setupState({
+                payment: completed(),
+                orders: [order('order-A', OrderStatus.DELIVERED, '60000'), order('order-B', 'PAID', '40000')],
+                txns: [
+                    {
+                        id: 'r-target',
+                        paymentId: 'pay-1',
+                        type: 'REFUND',
+                        status: 'SUCCESS',
+                        amount: new Prisma.Decimal('60000'),
+                        rawRequest: { targetOrderId: 'order-A' },
+                        createdAt: new Date(),
+                    },
+                    {
+                        id: 'r-scope',
+                        paymentId: 'pay-1',
+                        type: 'REFUND',
+                        status: 'SUCCESS',
+                        amount: new Prisma.Decimal('10000'),
+                        rawRequest: { needsRefund: true, coveredOrderIds: ['order-C'] },
+                        createdAt: new Date(),
+                    },
+                    {
+                        id: 'r-failed',
+                        paymentId: 'pay-1',
+                        type: 'REFUND',
+                        status: 'FAILED',
+                        amount: new Prisma.Decimal('40000'),
+                        rawRequest: { targetOrderId: 'order-B' },
+                        createdAt: new Date(),
+                    },
+                ],
+            });
+            await expect(service.isOrderRefunded('pay-1', 'order-A')).resolves.toBe(true);
+            await expect(service.isOrderRefunded('pay-1', 'order-C')).resolves.toBe(true);
+            await expect(service.isOrderRefunded('pay-1', 'order-B')).resolves.toBe(false);
+        });
+
+        describe('needsRefund nhóm lẫn + đơn huỷ-đã-trả có yêu cầu hoàn PENDING (không hoàn hai lần)', () => {
+            // X: CANCELLED do hết hạn (IPN trễ); Y: huỷ đơn đã trả, có yêu cầu rr-Y PENDING; Z: PAID.
+            const mixedGroup = (requests: Req[]) =>
+                setupState({
+                    payment: completed({ metadata: { needsRefund: true } }),
+                    orders: [
+                        order('order-X', OrderStatus.CANCELLED, '30000'),
+                        order('order-Y', OrderStatus.CANCELLED, '50000'),
+                        order('order-Z', 'PAID', '20000'),
+                    ],
+                    requests,
+                });
+            const approveY = () =>
+                service.refund({
+                    ...baseInput,
+                    allowFulfilledOrders: true,
+                    targetOrderId: 'order-Y',
+                    refundRequestId: 'rr-Y',
+                });
+            const sentAmounts = () =>
+                (mockProvider.refund.mock.calls as Array<[{ amount: Prisma.Decimal }]>).map((c) =>
+                    c[0].amount.toString(),
+                );
+
+            it('#21 không đơn đích trước ⇒ bỏ đơn có yêu cầu PENDING (chỉ hoàn X); duyệt rr-Y sau ⇒ hoàn Y đúng một lần', async () => {
+                mixedGroup([{ id: 'rr-Y', orderId: 'order-Y', status: 'PENDING' }]);
+
+                const first = await service.refund(baseInput);
+                expect(first.amount).toBe('30000');
+                expect(refundTxns()[0].rawRequest).toEqual(expect.objectContaining({ coveredOrderIds: ['order-X'] }));
+                expect((state.payment.metadata as Record<string, unknown>).needsRefund).toBe(false);
+
+                const second = await approveY();
+                expect(second.amount).toBe('50000');
+                expect(sentAmounts()).toEqual(['30000', '50000']);
+                expect(state.payment.refundedAmount.toString()).toBe('80000');
+                expect(state.payment.status).toBe(PaymentStatus.COMPLETED);
+                expect(state.orders.find((o) => o.id === 'order-Z')!.status).toBe('PAID');
+            });
+
+            it('#21 đã hoàn đơn Y trong lượt needsRefund (coveredOrderIds) ⇒ duyệt yêu cầu của Y 400 ALREADY_REFUNDED, cổng không gọi lần hai', async () => {
+                mixedGroup([]); // lúc #21 chạy Y chưa có yêu cầu PENDING ⇒ nằm trong lượt hoàn
+                await service.refund(baseInput);
+                expect(refundTxns()[0].rawRequest).toEqual(
+                    expect.objectContaining({ coveredOrderIds: ['order-X', 'order-Y'] }),
+                );
+                state.requests.push({ id: 'rr-Y', orderId: 'order-Y', status: 'PENDING' });
+
+                const err = await approveY().catch((e: unknown) => e);
+
+                expect(err).toBeInstanceOf(BadRequestException);
+                expect(errorCode(err)).toBe('ALREADY_REFUNDED');
+                expect(mockProvider.refund).toHaveBeenCalledTimes(1);
+                expect(state.payment.refundedAmount.toString()).toBe('80000');
+            });
+
+            it('chiều ngược: duyệt rr-Y trước, #21 sau ⇒ #21 chỉ hoàn X, rồi gỡ cờ', async () => {
+                mixedGroup([{ id: 'rr-Y', orderId: 'order-Y', status: 'PENDING' }]);
+
+                await approveY();
+                expect((state.payment.metadata as Record<string, unknown>).needsRefund).toBe(true);
+                state.requests[0].status = 'APPROVED'; // như RefundService.approve sau khi refund() xong
+
+                const second = await service.refund(baseInput);
+                expect(second.amount).toBe('30000');
+                expect(sentAmounts()).toEqual(['50000', '30000']);
+                expect(state.payment.refundedAmount.toString()).toBe('80000');
+                expect((state.payment.metadata as Record<string, unknown>).needsRefund).toBe(false);
+            });
+        });
+
+        // ── Chốt tay REFUND PENDING (spec SP4b §5.3, route resolve) ──
+
+        describe('resolveRefundTransaction', () => {
+            const unknownResult = {
+                outcome: 'UNKNOWN',
+                success: false,
+                errorCode: 'NETWORK_ERROR',
+                rawResponse: { error: 'timeout' },
+            };
+
+            /** Lùi createdAt quá cửa sổ "cổng có thể còn chạy" (timeout refund lớn nhất 15 s + 30 s). */
+            const ageOut = (txn: Txn) => {
+                txn.createdAt = new Date(Date.now() - 46_000);
+            };
+
+            /** Tạo một REFUND PENDING thật qua refund() với cổng trả UNKNOWN, đã quá cửa sổ chờ. */
+            async function leavePending(input: Record<string, unknown> = {}): Promise<Txn> {
+                mockProvider.refund.mockResolvedValueOnce(unknownResult);
+                await expect(service.refund({ ...baseInput, ...input })).rejects.toThrow(BadGatewayException);
+                const txn = refundTxns()[0];
+                ageOut(txn);
+                return txn;
+            }
+
+            beforeEach(() => {
+                prisma.refundRequest.updateMany.mockResolvedValue({ count: 1 });
+                prisma.refundRequest.findUniqueOrThrow.mockResolvedValue({
+                    id: 'rr-1',
+                    orderId: 'order-1',
+                    userId: 'user-1',
+                } as any);
+            });
+
+            it('resolve SUCCESS ⇒ REFUND SUCCESS, payment REFUNDED + voucher nhả, yêu cầu APPROVED + outbox refund.approved', async () => {
+                setupState({ payment: completed(), orders: [order('order-1', OrderStatus.CANCELLED, '100000')] });
+                const txn = await leavePending({
+                    allowFulfilledOrders: true,
+                    targetOrderId: 'order-1',
+                    refundRequestId: 'rr-1',
+                });
+
+                const result = await service.resolveRefundTransaction({
+                    paymentId: 'pay-1',
+                    txnId: txn.id,
+                    result: 'SUCCESS',
+                    note: 'Đã thấy trên merchant',
+                    adminUserId: 'admin-2',
+                });
+
+                expect(result).toEqual(
+                    expect.objectContaining({ result: 'SUCCESS', amount: '100000', refundRequestId: 'rr-1' }),
+                );
+                expect(txn.status).toBe('SUCCESS');
+                expect((txn.rawResponse as any).resolution).toEqual(
+                    expect.objectContaining({
+                        result: 'SUCCESS',
+                        note: 'Đã thấy trên merchant',
+                        resolvedBy: 'admin-2',
+                    }),
+                );
+                expect(state.payment.status).toBe(PaymentStatus.REFUNDED);
+                expect(voucherService.release).toHaveBeenCalledTimes(1);
+                expect(orderService.transition).not.toHaveBeenCalled(); // đơn CANCELLED giữ nguyên
+                expect(prisma.refundRequest.updateMany).toHaveBeenCalledWith({
+                    where: { id: 'rr-1', status: 'PENDING' },
+                    data: expect.objectContaining({
+                        status: 'APPROVED',
+                        adminUserId: 'admin-2',
+                        paymentId: 'pay-1',
+                        refundedAmount: new Prisma.Decimal('100000'),
+                        providerRefundId: null,
+                    }),
+                });
+                expect(outboxWriter.writeEvent).toHaveBeenCalledWith(
+                    prisma,
+                    expect.objectContaining({
+                        eventType: 'refund.approved',
+                        aggregateId: 'rr-1',
+                        payload: expect.objectContaining({
+                            refundRequestId: 'rr-1',
+                            paymentId: 'pay-1',
+                            amount: '100000',
+                        }),
+                    }),
+                );
+                expect(mockProvider.refund).toHaveBeenCalledTimes(1); // route không gọi cổng
+                expect(auditService.log).toHaveBeenCalledTimes(1);
+                expect(auditService.log).toHaveBeenCalledWith({
+                    userId: 'admin-2',
+                    action: 'refund.approved',
+                    entityType: 'RefundRequest',
+                    entityId: 'rr-1',
+                    oldValue: { status: 'PENDING' },
+                    newValue: { status: 'APPROVED', amount: '100000' },
+                });
+            });
+
+            it('resolve SUCCESS mà yêu cầu liên kết không còn PENDING ⇒ không outbox, không audit refund.approved', async () => {
+                setupState({ payment: completed(), orders: [order('order-1', OrderStatus.CANCELLED, '100000')] });
+                const txn = await leavePending({
+                    allowFulfilledOrders: true,
+                    targetOrderId: 'order-1',
+                    refundRequestId: 'rr-1',
+                });
+                prisma.refundRequest.updateMany.mockResolvedValue({ count: 0 });
+
+                await service.resolveRefundTransaction({
+                    paymentId: 'pay-1',
+                    txnId: txn.id,
+                    result: 'SUCCESS',
+                    note: 'x',
+                    adminUserId: 'admin-2',
+                });
+
+                expect(txn.status).toBe('SUCCESS');
+                expect(outboxWriter.writeEvent).not.toHaveBeenCalled();
+                expect(auditService.log).not.toHaveBeenCalled();
+            });
+
+            it('REFUND PENDING còn trong cửa sổ timeout refund lớn nhất + 30 s ⇒ 409 REFUND_TXN_IN_FLIGHT, không đổi gì', async () => {
+                setupState({ payment: completed(), orders: [order('order-1', 'PAID', '100000')] });
+                mockProvider.refund.mockResolvedValueOnce(unknownResult);
+                await expect(service.refund(baseInput)).rejects.toThrow(BadGatewayException);
+                const txn = refundTxns()[0];
+                const resolve = () =>
+                    service.resolveRefundTransaction({
+                        paymentId: 'pay-1',
+                        txnId: txn.id,
+                        result: 'FAILED',
+                        note: 'chốt sớm',
+                        adminUserId: 'a',
+                    });
+
+                // Cửa sổ lấy từ cấu hình provider: timeout 120 s ⇒ txn 60 s tuổi vẫn còn trong cửa sổ.
+                registry.maxRefundTimeoutMs.mockReturnValue(120_000);
+                txn.createdAt = new Date(Date.now() - 60_000);
+                let err = await resolve().catch((e: unknown) => e);
+                expect(err).toBeInstanceOf(ConflictException);
+                expect(errorCode(err)).toBe('REFUND_TXN_IN_FLIGHT');
+
+                // Timeout 15 s: 44 s tuổi vẫn chặn, 46 s tuổi chốt được.
+                registry.maxRefundTimeoutMs.mockReturnValue(15_000);
+                txn.createdAt = new Date(Date.now() - 44_000);
+                err = await resolve().catch((e: unknown) => e);
+                expect(errorCode(err)).toBe('REFUND_TXN_IN_FLIGHT');
+                expect(txn.status).toBe('PENDING');
+                expect(state.payment.refundedAmount.toString()).toBe('100000');
+
+                txn.createdAt = new Date(Date.now() - 46_000);
+                await resolve();
+                expect(txn.status).toBe('FAILED');
+                expect(state.payment.refundedAmount.toString()).toBe('0');
+            });
+
+            it('resolve FAILED ⇒ REFUND FAILED, nhả số đã giữ, yêu cầu giữ PENDING, duyệt lại gọi cổng được', async () => {
+                setupState({ payment: completed(), orders: [order('order-1', 'PAID', '100000')] });
+                const txn = await leavePending({ refundRequestId: 'rr-1' });
+                expect(state.payment.refundedAmount.toString()).toBe('100000');
+
+                await service.resolveRefundTransaction({
+                    paymentId: 'pay-1',
+                    txnId: txn.id,
+                    result: 'FAILED',
+                    note: 'Merchant không có giao dịch hoàn',
+                    adminUserId: 'admin-2',
+                });
+
+                expect(txn.status).toBe('FAILED');
+                expect(state.payment.refundedAmount.toString()).toBe('0');
+                expect(prisma.refundRequest.updateMany).not.toHaveBeenCalled();
+                expect(outboxWriter.writeEvent).not.toHaveBeenCalled();
+                expect(auditService.log).not.toHaveBeenCalled();
+
+                const again = await service.refund(baseInput);
+                expect(again.success).toBe(true);
+                expect(mockProvider.refund).toHaveBeenCalledTimes(2);
+            });
+
+            it('resolve một REFUND đã SUCCESS ⇒ 409 REFUND_TXN_NOT_PENDING, không đổi gì', async () => {
+                await service.refund(baseInput);
+                const txn = refundTxns()[0];
+                const err = await service
+                    .resolveRefundTransaction({
+                        paymentId: 'pay-1',
+                        txnId: txn.id,
+                        result: 'FAILED',
+                        note: 'x',
+                        adminUserId: 'a',
+                    })
+                    .catch((e: unknown) => e);
+                expect(err).toBeInstanceOf(ConflictException);
+                expect(errorCode(err)).toBe('REFUND_TXN_NOT_PENDING');
+                expect(state.payment.refundedAmount.toString()).toBe('100000');
+            });
+
+            it('cổng trả DECLINED sau khi admin đã chốt SUCCESS ⇒ 409, không nhả lần hai', async () => {
+                setupState({ payment: completed(), orders: [order('order-1', 'PAID', '100000')] });
+                let release!: (r: unknown) => void;
+                mockProvider.refund.mockReturnValueOnce(new Promise((r) => (release = r)));
+                const inFlight = service.refund(baseInput).catch((e: unknown) => e);
+                await new Promise((r) => setImmediate(r));
+                const txn = refundTxns()[0];
+                ageOut(txn); // giả định đồng hồ đã qua cửa sổ mà lượt gọi cổng vẫn treo
+                await service.resolveRefundTransaction({
+                    paymentId: 'pay-1',
+                    txnId: txn.id,
+                    result: 'SUCCESS',
+                    note: 'đã thấy trên merchant',
+                    adminUserId: 'a',
+                });
+                release({ outcome: 'DECLINED', success: false, errorCode: '03', rawResponse: {} });
+
+                const err = await inFlight;
+                expect(errorCode(err)).toBe('REFUND_TXN_NOT_PENDING');
+                expect(txn.status).toBe('SUCCESS');
+                expect(state.payment.refundedAmount.toString()).toBe('100000');
+                expect(state.payment.status).toBe(PaymentStatus.REFUNDED);
+            });
+
+            it('payment không tồn tại ⇒ 404', async () => {
+                repo.findById.mockResolvedValue(null);
+                await expect(
+                    service.resolveRefundTransaction({
+                        paymentId: 'nope',
+                        txnId: 't',
+                        result: 'SUCCESS',
+                        note: 'x',
+                        adminUserId: 'a',
+                    }),
+                ).rejects.toThrow(NotFoundException);
+            });
+
+            it('giao dịch không thuộc payment ⇒ 404 REFUND_TXN_NOT_FOUND', async () => {
+                const err = await service
+                    .resolveRefundTransaction({
+                        paymentId: 'pay-1',
+                        txnId: 'nope',
+                        result: 'SUCCESS',
+                        note: 'x',
+                        adminUserId: 'a',
+                    })
+                    .catch((e: unknown) => e);
+                expect(err).toBeInstanceOf(NotFoundException);
+                expect(errorCode(err)).toBe('REFUND_TXN_NOT_FOUND');
+            });
+
+            it('cổng trả lời trễ sau khi admin đã chốt ⇒ 409, không áp kết quả lần hai', async () => {
+                setupState({ payment: completed(), orders: [order('order-1', 'PAID', '100000')] });
+                let release!: (r: unknown) => void;
+                mockProvider.refund.mockReturnValueOnce(new Promise((r) => (release = r)));
+                const inFlight = service.refund(baseInput).catch((e: unknown) => e);
+                await new Promise((r) => setImmediate(r));
+                const txn = refundTxns()[0];
+                ageOut(txn); // giả định đồng hồ đã qua cửa sổ mà lượt gọi cổng vẫn treo
+                await service.resolveRefundTransaction({
+                    paymentId: 'pay-1',
+                    txnId: txn.id,
+                    result: 'FAILED',
+                    note: 'chốt trước',
+                    adminUserId: 'a',
+                });
+                release({ outcome: 'SUCCEEDED', success: true, providerRefundId: 'late', rawResponse: {} });
+
+                const err = await inFlight;
+                expect(errorCode(err)).toBe('REFUND_TXN_NOT_PENDING');
+                expect(txn.status).toBe('FAILED');
+                expect(state.payment.refundedAmount.toString()).toBe('0');
+                expect(state.payment.status).toBe(PaymentStatus.COMPLETED);
+            });
         });
     });
 

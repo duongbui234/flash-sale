@@ -42,6 +42,7 @@ const baseRequest: CreatePaymentRequest = {
     returnUrl: 'https://example.com/return',
     locale: 'vn',
     expiresAt: new Date('2026-12-24T03:10:00.000Z'),
+    createdAt: new Date('2026-12-24T02:55:07.000Z'),
 };
 
 describe('VNPayProvider', () => {
@@ -49,6 +50,11 @@ describe('VNPayProvider', () => {
         it('is VNPAY', () => {
             const { provider } = makeProvider();
             expect(provider.name).toBe('VNPAY');
+        });
+
+        it('refundTimeoutMs = timeout HTTP của API (VNPAY_API_TIMEOUT_MS)', () => {
+            const { provider } = makeProvider();
+            expect(provider.refundTimeoutMs).toBe(5000);
         });
     });
 
@@ -105,6 +111,21 @@ describe('VNPayProvider', () => {
             // 03:10 UTC = 10:10 giờ VN
             expect(params.get('vnp_ExpireDate')).toBe('20261224101000');
             expect(result.expiresAt).toEqual(expiresAt);
+        });
+
+        it('vnp_CreateDate = request.createdAt (payments.created_at), không lấy giờ dựng URL', async () => {
+            const { provider } = makeProvider();
+            const first = await provider.createPayment(baseRequest);
+            // Dựng lại vài phút sau (nhánh trả lại PENDING) vẫn giữ đúng ngày gốc.
+            jest.useFakeTimers({ now: new Date('2026-12-24T03:05:00.000Z') });
+            try {
+                const rebuilt = await provider.createPayment(baseRequest);
+                // 02:55:07 UTC = 09:55:07 giờ VN
+                expect(new URL(first.paymentUrl).searchParams.get('vnp_CreateDate')).toBe('20261224095507');
+                expect(new URL(rebuilt.paymentUrl).searchParams.get('vnp_CreateDate')).toBe('20261224095507');
+            } finally {
+                jest.useRealTimers();
+            }
         });
     });
 
@@ -184,7 +205,13 @@ describe('VNPayProvider', () => {
             reason: 'Customer request',
             clientIpAddress: '10.0.0.1',
             initiatedBy: 'admin-1',
+            fullRefund: true,
+            originalCreatedAt: new Date('2026-12-20T01:02:03.000Z'),
         };
+
+        function sentBody(httpService: { post: jest.Mock }): Record<string, string> {
+            return httpService.post.mock.calls[0][1] as Record<string, string>;
+        }
 
         it('returns success=true when provider returns 00', async () => {
             const { provider, httpService } = makeProvider();
@@ -192,6 +219,7 @@ describe('VNPayProvider', () => {
                 of({ data: { vnp_ResponseCode: '00', vnp_TransactionNo: 'refund-txn-1' } }),
             );
             const result = await provider.refund(refundRequest);
+            expect(result.outcome).toBe('SUCCEEDED');
             expect(result.success).toBe(true);
             expect(result.providerRefundId).toBe('refund-txn-1');
             expect(result.errorCode).toBeUndefined();
@@ -201,6 +229,7 @@ describe('VNPayProvider', () => {
             const { provider, httpService } = makeProvider();
             httpService.post.mockReturnValue(of({ data: { vnp_ResponseCode: '99', vnp_TransactionNo: '' } }));
             const result = await provider.refund(refundRequest);
+            expect(result.outcome).toBe('UNKNOWN');
             expect(result.success).toBe(false);
             expect(result.errorCode).toBe('99');
             expect(result.providerRefundId).toBeUndefined();
@@ -210,6 +239,7 @@ describe('VNPayProvider', () => {
             const { provider, httpService } = makeProvider();
             httpService.post.mockReturnValue(throwError(() => new Error('Network timeout')));
             const result = await provider.refund(refundRequest);
+            expect(result.outcome).toBe('UNKNOWN');
             expect(result.success).toBe(false);
             expect(result.errorCode).toBe('NETWORK_ERROR');
             expect(result.errorMessage).toBe('Network timeout');
@@ -219,8 +249,73 @@ describe('VNPayProvider', () => {
             const { provider, httpService } = makeProvider();
             httpService.post.mockReturnValue(of({ data: {} }));
             const result = await provider.refund(refundRequest);
+            expect(result.outcome).toBe('UNKNOWN');
             expect(result.success).toBe(false);
             expect(result.errorCode).toBe('');
+        });
+
+        it.each(['02', '03', '91', '95', '97'])('mã %s ⇒ DECLINED (từ chối rõ ràng)', async (code) => {
+            const { provider, httpService } = makeProvider();
+            httpService.post.mockReturnValue(of({ data: { vnp_ResponseCode: code } }));
+            const result = await provider.refund(refundRequest);
+            expect(result.outcome).toBe('DECLINED');
+            expect(result.success).toBe(false);
+            expect(result.errorCode).toBe(code);
+        });
+
+        it('mã 94 (VNPAY đang xử lý yêu cầu trước) ⇒ UNKNOWN', async () => {
+            const { provider, httpService } = makeProvider();
+            httpService.post.mockReturnValue(of({ data: { vnp_ResponseCode: '94' } }));
+            const result = await provider.refund(refundRequest);
+            expect(result.outcome).toBe('UNKNOWN');
+            expect(result.success).toBe(false);
+        });
+
+        it('HTTP không 2xx (axios ném) ⇒ UNKNOWN', async () => {
+            const { provider, httpService } = makeProvider();
+            httpService.post.mockReturnValue(throwError(() => new Error('Request failed with status code 502')));
+            const result = await provider.refund(refundRequest);
+            expect(result.outcome).toBe('UNKNOWN');
+            expect(result.errorCode).toBe('NETWORK_ERROR');
+        });
+
+        it('thân trả về không phải object ⇒ UNKNOWN', async () => {
+            const { provider, httpService } = makeProvider();
+            httpService.post.mockReturnValue(of({ data: '<html>gateway</html>' }));
+            const result = await provider.refund(refundRequest);
+            expect(result.outcome).toBe('UNKNOWN');
+        });
+
+        it('breaker đang mở (request chưa gửi) ⇒ DECLINED, không gọi HTTP', async () => {
+            const { provider, httpService, cb } = makeProvider();
+            const open = Object.assign(new Error('Breaker is open'), { code: 'EOPENBREAKER' });
+            (cb.fire as unknown as jest.Mock).mockImplementation(() => Promise.reject(open));
+            const result = await provider.refund(refundRequest);
+            expect(result.outcome).toBe('DECLINED');
+            expect(result.errorCode).toBe('CIRCUIT_OPEN');
+            expect(httpService.post).not.toHaveBeenCalled();
+        });
+
+        it("hoàn đủ ⇒ vnp_TransactionType '02'; hoàn một phần ⇒ '03'", async () => {
+            const full = makeProvider();
+            full.httpService.post.mockReturnValue(of({ data: { vnp_ResponseCode: '00' } }));
+            await full.provider.refund(refundRequest);
+            expect(sentBody(full.httpService).vnp_TransactionType).toBe('02');
+
+            const partial = makeProvider();
+            partial.httpService.post.mockReturnValue(of({ data: { vnp_ResponseCode: '00' } }));
+            await partial.provider.refund({ ...refundRequest, fullRefund: false, amount: new Prisma.Decimal('40000') });
+            expect(sentBody(partial.httpService).vnp_TransactionType).toBe('03');
+            expect(sentBody(partial.httpService).vnp_Amount).toBe('4000000');
+        });
+
+        it('vnp_TransactionDate = originalCreatedAt (giờ VN), không phải giờ gọi hoàn', async () => {
+            const { provider, httpService } = makeProvider();
+            httpService.post.mockReturnValue(of({ data: { vnp_ResponseCode: '00' } }));
+            await provider.refund(refundRequest);
+            // 01:02:03 UTC = 08:02:03 giờ VN
+            expect(sentBody(httpService).vnp_TransactionDate).toBe('20261220080203');
+            expect(sentBody(httpService).vnp_CreateDate).not.toBe('20261220080203');
         });
     });
 

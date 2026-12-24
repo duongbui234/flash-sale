@@ -11,6 +11,7 @@ import { OrderRepository } from './order.repository';
 import { OrderStatsService } from './order-stats.service';
 import { OrderService } from './order.service';
 import { OrderTransitionedEvent } from './events/order-transitioned.event';
+import { AuditService } from 'src/core/audit/audit.service';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -48,6 +49,7 @@ describe('OrderService', () => {
     let stockService: DeepMockProxy<StockService>;
     let eventBus: DeepMockProxy<EventBus>;
     let orderStatsService: DeepMockProxy<OrderStatsService>;
+    let auditService: DeepMockProxy<AuditService>;
 
     beforeEach(async () => {
         prisma = mockDeep<PrismaService>();
@@ -56,6 +58,7 @@ describe('OrderService', () => {
         stockService = mockDeep<StockService>();
         eventBus = mockDeep<EventBus>();
         orderStatsService = mockDeep<OrderStatsService>();
+        auditService = mockDeep<AuditService>();
 
         const module = await Test.createTestingModule({
             providers: [
@@ -66,6 +69,7 @@ describe('OrderService', () => {
                 { provide: StockService, useValue: stockService },
                 { provide: EventBus, useValue: eventBus },
                 { provide: OrderStatsService, useValue: orderStatsService },
+                { provide: AuditService, useValue: auditService },
             ],
         }).compile();
 
@@ -252,6 +256,124 @@ describe('OrderService', () => {
                 });
 
                 expect(stockService.confirmSold).not.toHaveBeenCalled();
+            });
+        });
+
+        // Spec SP4b §5.5 (QĐ4b-3): huỷ đơn đã trả ⇒ tự tạo yêu cầu hoàn chờ admin duyệt, trong cùng tx.
+        describe('huỷ đơn đã trả tạo yêu cầu hoàn', () => {
+            beforeEach(() => {
+                prisma.order.updateMany.mockResolvedValue({ count: 1 });
+                prisma.orderStatusHistory.create.mockResolvedValue({} as any);
+                outboxWriter.writeEvent.mockResolvedValue(undefined);
+                prisma.shop.findUnique.mockResolvedValue({ ownerId: 'owner-1' } as any);
+                orderStatsService.invalidateSellerStats.mockResolvedValue(undefined);
+                prisma.order.findUnique.mockResolvedValue({ groupId: 'grp-1' } as any);
+                prisma.payment.findFirst.mockResolvedValue({ id: 'pay-1' } as any);
+                prisma.refundRequest.findFirst.mockResolvedValue(null);
+                prisma.refundRequest.create.mockResolvedValue({ id: 'rr-1' } as any);
+            });
+
+            it.each([OrderStatus.PAID, OrderStatus.PROCESSING])(
+                'admin huỷ đơn %s ⇒ CANCELLED + 1 yêu cầu PENDING, userId = người mua, lý do = lý do huỷ, audit người huỷ',
+                async (from) => {
+                    repo.findOneInTx.mockResolvedValue(makeOrderRow({ status: from, userId: 'buyer-1' }));
+
+                    await service.transition({
+                        orderId: 'order-1',
+                        toStatus: OrderStatus.CANCELLED,
+                        changedBy: 'admin-1',
+                        reason: 'Hết hàng',
+                    });
+
+                    expect(prisma.refundRequest.create).toHaveBeenCalledTimes(1);
+                    expect(prisma.refundRequest.create).toHaveBeenCalledWith({
+                        data: {
+                            orderId: 'order-1',
+                            userId: 'buyer-1',
+                            reasonCode: 'OTHER',
+                            reasonText: 'Hết hàng',
+                            paymentId: 'pay-1',
+                        },
+                    });
+                    expect(prisma.payment.findFirst).toHaveBeenCalledWith(
+                        expect.objectContaining({ where: { groupId: 'grp-1', userId: 'buyer-1' } }),
+                    );
+                    expect(auditService.log).toHaveBeenCalledWith(
+                        expect.objectContaining({
+                            userId: 'admin-1',
+                            action: 'refund.requested',
+                            entityType: 'RefundRequest',
+                            entityId: 'rr-1',
+                            newValue: expect.objectContaining({
+                                orderId: 'order-1',
+                                source: 'order.cancelled',
+                                cancelledBy: 'admin-1',
+                            }),
+                        }),
+                    );
+                },
+            );
+
+            it('đơn đã có yêu cầu PENDING ⇒ không tạo trùng, không lỗi', async () => {
+                repo.findOneInTx.mockResolvedValue(makeOrderRow({ status: OrderStatus.PAID }));
+                prisma.refundRequest.findFirst.mockResolvedValue({ id: 'rr-old' } as any);
+
+                const result = await service.transition({
+                    orderId: 'order-1',
+                    toStatus: OrderStatus.CANCELLED,
+                    changedBy: 'user-1',
+                });
+
+                expect(result.toStatus).toBe(OrderStatus.CANCELLED);
+                expect(prisma.refundRequest.create).not.toHaveBeenCalled();
+                expect(auditService.log).not.toHaveBeenCalled();
+            });
+
+            it('đơn không còn người mua (user đã xoá) ⇒ huỷ được, không tạo yêu cầu', async () => {
+                repo.findOneInTx.mockResolvedValue(makeOrderRow({ status: OrderStatus.PAID, userId: null }));
+
+                const result = await service.transition({
+                    orderId: 'order-1',
+                    toStatus: OrderStatus.CANCELLED,
+                    changedBy: 'admin-1',
+                });
+
+                expect(result.toStatus).toBe(OrderStatus.CANCELLED);
+                expect(prisma.refundRequest.create).not.toHaveBeenCalled();
+            });
+
+            it('huỷ đơn PENDING ⇒ không tạo yêu cầu (chưa có tiền)', async () => {
+                repo.findOneInTx.mockResolvedValue(makeOrderRow({ status: OrderStatus.PENDING }));
+
+                await service.transition({ orderId: 'order-1', toStatus: OrderStatus.CANCELLED, changedBy: 'user-1' });
+
+                expect(prisma.refundRequest.create).not.toHaveBeenCalled();
+                expect(prisma.refundRequest.findFirst).not.toHaveBeenCalled();
+            });
+
+            it('không có lý do ⇒ reasonText mặc định', async () => {
+                repo.findOneInTx.mockResolvedValue(makeOrderRow({ status: OrderStatus.PAID }));
+
+                await service.transition({ orderId: 'order-1', toStatus: OrderStatus.CANCELLED, changedBy: 'user-1' });
+
+                expect(prisma.refundRequest.create).toHaveBeenCalledWith({
+                    data: expect.objectContaining({ reasonText: 'order-cancelled' }),
+                });
+            });
+
+            it('yêu cầu được tạo trong tx của caller (outer tx)', async () => {
+                const tx = mockDeep<any>();
+                repo.findOneInTx.mockResolvedValue(makeOrderRow({ status: OrderStatus.PAID }));
+                tx.order.updateMany.mockResolvedValue({ count: 1 });
+                tx.order.findUnique.mockResolvedValue({ groupId: 'grp-1' });
+                tx.payment.findFirst.mockResolvedValue({ id: 'pay-1' });
+                tx.refundRequest.findFirst.mockResolvedValue(null);
+                tx.refundRequest.create.mockResolvedValue({ id: 'rr-1' });
+
+                await service.transition({ orderId: 'order-1', toStatus: OrderStatus.CANCELLED, changedBy: 'u', tx });
+
+                expect(tx.refundRequest.create).toHaveBeenCalledTimes(1);
+                expect(prisma.refundRequest.create).not.toHaveBeenCalled();
             });
         });
 

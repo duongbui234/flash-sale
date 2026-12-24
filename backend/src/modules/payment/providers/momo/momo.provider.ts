@@ -17,6 +17,7 @@ import {
 import { MoMoConfig } from './momo.config';
 import { MoMoSigner } from './momo.signer';
 import { getMoMoErrorMessage, isSuccessCode, MOMO_RESPONSE_CODE_MAP } from './momo-response-codes';
+import { classifyMomoRefund, isCircuitOpenError } from '../refund-outcome';
 import type {
     MoMoCreatePaymentRequest,
     MoMoCreatePaymentResponse,
@@ -37,6 +38,7 @@ const PROVIDER_EXPIRY_MS = 15 * 60 * 1000;
 @Injectable()
 export class MoMoProvider implements IPaymentProvider {
     readonly name = PaymentProviderEnum.MOMO;
+    readonly refundTimeoutMs = REFUND_TIMEOUT_MS;
     private readonly logger = new Logger(MoMoProvider.name);
 
     constructor(
@@ -167,7 +169,9 @@ export class MoMoProvider implements IPaymentProvider {
         const transId = Number(request.providerTxnId);
         if (!Number.isFinite(transId)) {
             this.logger.error(`MoMo refund: invalid providerTxnId=${request.providerTxnId}`);
+            // Kiểm tra cục bộ hỏng, chưa gửi gì ⇒ từ chối rõ ràng.
             return {
+                outcome: 'DECLINED',
                 success: false,
                 errorCode: 'INVALID_TXN_ID',
                 errorMessage: `providerTxnId không phải số hợp lệ: ${request.providerTxnId}`,
@@ -212,19 +216,43 @@ export class MoMoProvider implements IPaymentProvider {
                 );
                 return httpResponse.data;
             });
-            const success = data.resultCode === 0;
+            const resultCode =
+                data !== null && typeof data === 'object' && typeof data.resultCode === 'number'
+                    ? data.resultCode
+                    : undefined;
+            const outcome = classifyMomoRefund(resultCode);
+            const success = outcome === 'SUCCEEDED';
+            const rawResponse: Record<string, unknown> =
+                data !== null && typeof data === 'object' ? data : { body: data };
 
             return {
+                outcome,
                 success,
                 providerRefundId: success && data.transId !== undefined ? String(data.transId) : undefined,
-                errorCode: success ? undefined : String(data.resultCode),
-                errorMessage: success ? undefined : (data.message ?? getMoMoErrorMessage(data.resultCode)),
-                rawResponse: data as unknown as Record<string, unknown>,
+                errorCode: success ? undefined : String(resultCode ?? ''),
+                errorMessage: success
+                    ? undefined
+                    : resultCode === undefined
+                      ? 'MoMo refund: không đọc được resultCode'
+                      : (data.message ?? getMoMoErrorMessage(resultCode)),
+                rawResponse,
             };
         } catch (error) {
             const err = error as Error;
+            if (isCircuitOpenError(error)) {
+                // Breaker mở: request chưa gửi ⇒ cổng chưa nhận gì, từ chối rõ ràng.
+                this.logger.warn(`MoMo refund not sent, circuit open: ${err.message}`);
+                return {
+                    outcome: 'DECLINED',
+                    success: false,
+                    errorCode: 'CIRCUIT_OPEN',
+                    errorMessage: err.message,
+                    rawResponse: { error: err.message },
+                };
+            }
             this.logger.error(`MoMo refund API failed: ${err.message}`, err.stack);
             return {
+                outcome: 'UNKNOWN',
                 success: false,
                 errorCode: 'HTTP_ERROR',
                 errorMessage: err.message,

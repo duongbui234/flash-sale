@@ -14,6 +14,9 @@ import { Reflector } from '@nestjs/core';
 import { ForbiddenException } from '@nestjs/common';
 import { REQUIRE_PERMISSIONS_KEY } from '@modules/authz/decorators/check-policies.decorator';
 import { canActivateAs } from '@modules/authz/testing/code-role-guard';
+import { RATE_LIMIT_KEY } from 'src/common/decorators/rate-limit.decorator';
+import { ValidationPipe, BadRequestException } from '@nestjs/common';
+import { ResolveRefundDto } from '../dto/resolve-refund.dto';
 
 const allowAllGuard: CanActivate = { canActivate: () => true };
 
@@ -115,6 +118,88 @@ describe('RefundController', () => {
             const result = await controller.getTransactions('pay-uuid-1');
             expect(result).toBe(txns);
             expect(paymentService.getTransactionsForAdmin).toHaveBeenCalledWith('pay-uuid-1');
+        });
+    });
+
+    // Spec SP4b §5.3: admin chốt tay một REFUND PENDING.
+    describe('resolveRefundTransaction', () => {
+        const resolved = {
+            refundTransactionId: 'txn-1',
+            result: 'SUCCESS' as const,
+            amount: '100000',
+            paymentStatus: 'REFUNDED' as const,
+            refundRequestId: 'rr-1',
+        };
+
+        it('gọi paymentService.resolveRefundTransaction và ghi audit payment.refund.resolve', async () => {
+            paymentService.resolveRefundTransaction.mockResolvedValue(resolved);
+            const result = await controller.resolveRefundTransaction(
+                'pay-uuid-1',
+                'txn-1',
+                { result: 'SUCCESS', note: 'Đã thấy tiền hoàn trên trang merchant' },
+                makeRequest('admin-9') as Request,
+            );
+            expect(paymentService.resolveRefundTransaction).toHaveBeenCalledWith({
+                paymentId: 'pay-uuid-1',
+                txnId: 'txn-1',
+                result: 'SUCCESS',
+                note: 'Đã thấy tiền hoàn trên trang merchant',
+                adminUserId: 'admin-9',
+            });
+            expect(result).toBe(resolved);
+            expect(auditService.log).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    userId: 'admin-9',
+                    action: 'payment.refund.resolve',
+                    entityType: 'Payment',
+                    entityId: 'pay-uuid-1',
+                    newValue: expect.objectContaining({ refundTransactionId: 'txn-1', result: 'SUCCESS' }),
+                }),
+            );
+        });
+
+        it('khai @RequirePermissions(refund:manage), RequireRecentAuthGuard và rate limit như #21', () => {
+            const handler = RefundController.prototype.resolveRefundTransaction;
+            const reflector = new Reflector();
+            expect(reflector.get<string[]>(REQUIRE_PERMISSIONS_KEY, handler)).toEqual(['refund:manage']);
+            expect(Reflect.getMetadata('__guards__', handler)).toContain(RequireRecentAuthGuard);
+            expect(reflector.get(RATE_LIMIT_KEY, handler)).toEqual(
+                reflector.get(RATE_LIMIT_KEY, RefundController.prototype.refund),
+            );
+        });
+
+        it.each(['USER', 'SELLER'])('%s gọi resolve ⇒ 403', async (role) => {
+            await expect(canActivateAs(RefundController, 'resolveRefundTransaction', role)).rejects.toThrow(
+                ForbiddenException,
+            );
+        });
+
+        it('ADMIN ⇒ qua', async () => {
+            await expect(canActivateAs(RefundController, 'resolveRefundTransaction', 'ADMIN')).resolves.toBe(true);
+        });
+
+        describe('ResolveRefundDto', () => {
+            const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+            const validate = (body: unknown) =>
+                pipe.transform(body, { type: 'body', metatype: ResolveRefundDto, data: '' });
+
+            it.each([
+                { result: 'SUCCESS', note: 'ok' },
+                { result: 'FAILED', note: 'x'.repeat(500) },
+            ])('nhận %o', async (body) => {
+                await expect(validate(body)).resolves.toEqual(body);
+            });
+
+            it.each([
+                { result: 'PENDING', note: 'ok' },
+                { result: 'SUCCESS', note: '' },
+                { result: 'SUCCESS', note: 'x'.repeat(501) },
+                { result: 'SUCCESS' },
+                { note: 'ok' },
+                { result: 'SUCCESS', note: 5 },
+            ])('từ chối %o', async (body) => {
+                await expect(validate(body)).rejects.toThrow(BadRequestException);
+            });
         });
     });
 

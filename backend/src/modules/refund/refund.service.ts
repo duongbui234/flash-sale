@@ -41,7 +41,8 @@ export class RefundService {
         if (payment.status !== PaymentStatus.COMPLETED) {
             throw new ConflictException('Payment chưa hoàn tất');
         }
-        if (!payment.refundedAmount.equals(0)) {
+        // Hoàn từng đơn cộng dồn (spec SP4b §5.4): nhóm đã hoàn đơn khác vẫn mở yêu cầu được; chỉ chặn đơn đã hoàn.
+        if (await this.paymentService.isOrderRefunded(payment.id, orderId)) {
             throw new ConflictException('Payment group đã được hoàn tiền');
         }
 
@@ -105,6 +106,18 @@ export class RefundService {
     }
 
     async cancel(userId: string, id: string) {
+        // Yêu cầu tự tạo khi huỷ đơn đã trả (spec SP4b §5.5): huỷ nó thì tiền kẹt, nên người mua không huỷ được.
+        const own = await this.prisma.refundRequest.findFirst({
+            where: { id, userId },
+            select: { id: true, status: true, order: { select: { status: true } } },
+        });
+        if (own?.status === RefundRequestStatus.PENDING && own.order.status === OrderStatus.CANCELLED) {
+            throw new ConflictException({
+                code: 'REFUND_REQUEST_LOCKED',
+                message: 'Yêu cầu hoàn của đơn đã huỷ đang chờ admin xử lý, không thể huỷ',
+            });
+        }
+
         const result = await this.prisma.refundRequest.updateMany({
             where: { id, userId, status: RefundRequestStatus.PENDING },
             data: { status: RefundRequestStatus.CANCELLED, processedAt: new Date() },
@@ -135,16 +148,23 @@ export class RefundService {
             throw new ConflictException('Yêu cầu không tồn tại hoặc đã được xử lý');
         }
 
-        this.assertOrderEligible(req.order);
+        // Đơn CANCELLED có yêu cầu hoàn = huỷ đơn đã trả (spec SP4b §5.5): bỏ cửa sổ 7 ngày, cần payment COMPLETED.
+        const cancelledPaidOrder = req.order.status === OrderStatus.CANCELLED;
+        if (!cancelledPaidOrder) this.assertOrderEligible(req.order);
 
         const payment = await this.findRefundablePayment(req.order.groupId, req.userId);
         if (!payment || payment.id !== req.paymentId) {
             throw new ConflictException('Payment không còn hợp lệ để hoàn tiền');
         }
-        if (!payment.refundedAmount.equals(0)) {
+        if (payment.status === PaymentStatus.REFUNDED) {
             throw new ConflictException('Payment group đã được hoàn tiền');
         }
+        if (cancelledPaidOrder && payment.status !== PaymentStatus.COMPLETED) {
+            throw new ConflictException('Payment chưa hoàn tất');
+        }
+        // Hoàn từng đơn cộng dồn (spec SP4b §5.4): payment đã hoàn đơn khác vẫn duyệt được; refund() kiểm số còn lại.
 
+        // UNKNOWN ⇒ 502 REFUND_OUTCOME_UNKNOWN, DECLINED ⇒ RefundFailedException: yêu cầu giữ PENDING.
         const result = await this.paymentService.refund({
             paymentId: payment.id,
             adminUserId,
@@ -152,6 +172,7 @@ export class RefundService {
             clientIp,
             allowFulfilledOrders: true,
             targetOrderId: req.orderId,
+            refundRequestId: id,
         });
 
         const updated = await this.prisma.$transaction(async (tx) => {

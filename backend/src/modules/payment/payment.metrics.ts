@@ -18,4 +18,15 @@ export class PaymentMetrics {
         labelNames: ['provider', 'reason'] as const,
         registers: [register],
     });
+
+    /**
+     * Gọi cổng hoàn tiền mà kết quả không rõ (spec SP4b §5.3, QĐ4b-12): REFUND giữ PENDING, số đã giữ giữ nguyên,
+     * admin xác minh trên trang merchant rồi chốt tay bằng route resolve.
+     */
+    readonly refundUnknownOutcome = new Counter({
+        name: 'refund_unknown_outcome_total',
+        help: 'Provider refund calls whose outcome is unknown; the REFUND transaction stays PENDING for manual resolution',
+        labelNames: ['provider'] as const,
+        registers: [register],
+    });
 }

@@ -30,6 +30,16 @@ export class PaymentProviderRegistry {
         return provider;
     }
 
+    /** Timeout refund lớn nhất trong các provider đã đăng ký (ms) — giới hạn một lượt gọi hoàn còn chạy. */
+    maxRefundTimeoutMs(): number {
+        let max = 0;
+        for (const provider of this.providers.values()) {
+            const timeout = Number(provider.refundTimeoutMs);
+            if (Number.isFinite(timeout) && timeout > max) max = timeout;
+        }
+        return max;
+    }
+
     /** List all registered providers — useful for /payments/providers endpoint */
     available(): PaymentProviderEnum[] {
         return [...this.providers.keys()];

@@ -1,5 +1,6 @@
 import { Prisma } from 'src/generated/prisma/client';
 import { PaymentProvider as PaymentProviderEnum } from 'src/generated/prisma/client';
+import type { RefundOutcome } from './refund-outcome';
 
 // ─── Request DTOs (input to provider) ─────────────────────────
 
@@ -21,14 +22,23 @@ export interface CreatePaymentRequest {
      * VNPay gửi làm `vnp_ExpireDate`; MoMo không gửi trường hạn (chỉ đặt hạn cục bộ).
      */
     expiresAt: Date;
+    /**
+     * `payments.created_at` — VNPay gửi làm `vnp_CreateDate` cho mọi URL của một payment (cả khi dựng lại),
+     * để lúc hoàn `vnp_TransactionDate` khớp lượt `pay` gốc (spec SP4b §5.3).
+     */
+    createdAt: Date;
 }
 
 export interface RefundRequest {
     paymentId: string;
     /** vnp_TransactionNo từ webhook gốc — provider cần để locate payment cũ */
     providerTxnId: string;
-    /** Phase 8 luôn = payment.amount (full only). Phase 12 partial. */
+    /** Số tiền hoàn lần này: `totalPrice` của đơn đích, hay phần còn lại của payment (spec SP4b §5.4). */
     amount: Prisma.Decimal;
+    /** true khi lần hoàn này bằng toàn bộ payment (VNPay `vnp_TransactionType` '02'), false ⇒ một phần ('03'). */
+    fullRefund: boolean;
+    /** Ngày tạo lượt thanh toán gốc — VNPay gửi làm `vnp_TransactionDate`; MoMo không dùng. */
+    originalCreatedAt: Date;
     /** Audit trail: "Buyer dispute, item bể vỡ" */
     reason: string;
     clientIpAddress: string;
@@ -65,6 +75,9 @@ export interface WebhookVerificationResult {
 }
 
 export interface RefundResult {
+    /** Ba kết cục (spec SP4b §5.3): chỉ DECLINED được nhả số đã giữ, UNKNOWN giữ REFUND PENDING. */
+    outcome: RefundOutcome;
+    /** Giữ cho tương thích: `outcome === 'SUCCEEDED'`. */
     success: boolean;
     /** Provider's refund transaction ID */
     providerRefundId?: string;
@@ -85,6 +98,12 @@ export interface IPaymentProvider {
     readonly name: PaymentProviderEnum;
 
     /**
+     * Thời gian tối đa (ms) một lượt gọi hoàn tiền còn có thể đang chạy (timeout HTTP của API refund).
+     * Route chốt tay dùng nó để không chốt một REFUND PENDING khi lượt gọi cổng có thể chưa xong (spec SP4b §5.3).
+     */
+    readonly refundTimeoutMs: number;
+
+    /**
      * Tạo URL thanh toán cho user redirect.
      * @throws Provider error nếu API fail (caller phải catch + compensate).
      */
@@ -97,9 +116,9 @@ export interface IPaymentProvider {
     verifyWebhook(payload: Record<string, string>): WebhookVerificationResult;
 
     /**
-     * Hoàn tiền cho 1 payment đã COMPLETED.
-     * Idempotent ở provider level: gọi 2 lần với cùng providerTxnId → kết quả giống nhau.
-     * @throws KHÔNG throw — luôn return RefundResult với success: false nếu fail.
+     * Hoàn tiền (toàn phần hay một phần) cho 1 payment.
+     * @throws KHÔNG throw — luôn return RefundResult: timeout/lỗi mạng/HTTP/thân lạ ⇒ outcome UNKNOWN,
+     * request chưa gửi (breaker mở, kiểm tra cục bộ hỏng) ⇒ DECLINED.
      */
     refund(request: RefundRequest): Promise<RefundResult>;
 

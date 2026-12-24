@@ -1,4 +1,5 @@
 import {
+    BadGatewayException,
     Injectable,
     Logger,
     NotFoundException,
@@ -14,6 +15,7 @@ import {
     PaymentProvider as PaymentProviderEnum,
     PaymentStatus,
     Prisma,
+    RefundRequestStatus,
 } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 
@@ -21,11 +23,15 @@ import { PaymentRepository, AdminPaymentFilter } from './payment.repository';
 import { PaymentConfig } from './payment.config';
 import { PaymentProviderRegistry } from './providers/payment-provider.registry';
 import { PaymentProviderInfoDto } from './dto/payment-provider-info.dto';
-import { WebhookVerificationResult } from './providers/payment-provider.interface';
+import { RefundRequest, RefundResult, WebhookVerificationResult } from './providers/payment-provider.interface';
 import { PaymentMetrics } from './payment.metrics';
+import { AuditService } from 'src/core/audit/audit.service';
 import { OrderService } from '@modules/order/order.service';
+import { canTransition } from '@modules/order/order-state-machine';
 import { ORDER_PENDING_HOLD_MS } from '@modules/order/constants/order-hold';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
+import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggregate-types';
+import { REFUND_ROUTING_KEYS } from '@modules/refund/constants/refund-events';
 import { VoucherService } from '@modules/voucher/voucher.service';
 
 import { ConcurrentModificationException } from './exceptions/concurrent-modification.exception';
@@ -72,11 +78,16 @@ export interface RefundPaymentInput {
      */
     allowFulfilledOrders?: boolean;
     /**
-     * Optional order to mark REFUNDED when full group payment is refunded for
-     * the Phase 8.10 full-order MVP. Money movement remains payment-level.
+     * Đơn đích: hoàn đúng `totalPrice` của đơn này, cộng dồn trên payment (spec SP4b §5.4).
+     * Không có ⇒ hoàn phần còn lại (hay phần needsRefund, §5.2).
      */
     targetOrderId?: string;
+    /** Yêu cầu hoàn đi kèm (#34, huỷ đơn đã trả) — ghi vào `raw_request` của giao dịch REFUND. */
+    refundRequestId?: string;
 }
+
+/** Biên an toàn sau timeout refund lớn nhất trước khi cho chốt tay một REFUND PENDING (spec SP4b §5.3). */
+const REFUND_RESOLVE_GRACE_MS = 30_000;
 
 @Injectable()
 export class PaymentService {
@@ -92,6 +103,7 @@ export class PaymentService {
         private readonly eventBus: EventBus,
         private readonly voucherService: VoucherService,
         private readonly metrics: PaymentMetrics,
+        private readonly auditService: AuditService,
     ) {}
 
     // ═══════════════════════════════════════════════════════════════
@@ -173,6 +185,8 @@ export class PaymentService {
                 locale: dto.locale,
                 // URL dựng lại giữ hạn đã lưu, không lấy hạn mới. min() kẹp cả payment tạo trước bản sửa.
                 expiresAt: new Date(Math.min(existing.expiredAt.getTime(), orderDeadlineMs)),
+                // vnp_CreateDate giữ ngày tạo payment để lúc hoàn gửi lại đúng ngày gốc (spec SP4b §5.3).
+                createdAt: existing.createdAt,
             });
             return {
                 paymentId: existing.id,
@@ -223,6 +237,7 @@ export class PaymentService {
                 returnUrl: dto.returnUrl,
                 locale: dto.locale,
                 expiresAt: payment.expiredAt,
+                createdAt: payment.createdAt,
             });
         } catch (err) {
             const error = err as Error;
@@ -466,7 +481,7 @@ export class PaymentService {
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // refund — Admin trigger, full refund, atomic
+    // refund — giành quyền trước khi gọi cổng, hoàn từng đơn cộng dồn (spec SP4b §5.2-§5.4)
     // ═══════════════════════════════════════════════════════════════
 
     async refund(input: RefundPaymentInput): Promise<{
@@ -479,37 +494,60 @@ export class PaymentService {
         const payment = await this.repo.findById(input.paymentId);
         if (!payment) throw new NotFoundException(`Payment ${input.paymentId} not found`);
 
-        if (payment.status !== PaymentStatus.COMPLETED) {
+        // COMPLETED như cũ; EXPIRED/FAILED chỉ khi cổng đã thu tiền trễ (metadata.needsRefund, spec SP4b §5.2).
+        const needsRefund = this.hasNeedsRefund(payment.metadata);
+        const closedWithLateCharge =
+            needsRefund && (payment.status === PaymentStatus.EXPIRED || payment.status === PaymentStatus.FAILED);
+        if (payment.status !== PaymentStatus.COMPLETED && !closedWithLateCharge) {
             throw new BadRequestException({
                 code: 'CANNOT_REFUND',
                 message: `Cannot refund payment with status=${payment.status}`,
             });
         }
-        if (!payment.refundedAmount.equals(0)) {
-            throw new BadRequestException({
-                code: 'ALREADY_REFUNDED',
-                message: 'Payment đã được refund — Phase 8 không support double refund',
-            });
-        }
-        if (!payment.providerTxnId) {
+
+        // Một lượt hoàn đang chờ kết quả (hay kết quả không rõ) ⇒ chặn mọi lượt mới, không gọi cổng.
+        const inFlight = await this.prisma.paymentTransaction.findFirst({
+            where: { paymentId: payment.id, type: 'REFUND', status: 'PENDING' },
+            select: { id: true },
+        });
+        if (inFlight) throw this.refundInProgress(payment.id);
+
+        // Payment EXPIRED/FAILED không ghi providerTxnId lúc IPN trễ: lấy mã giao dịch từ dòng WEBHOOK SUCCESS.
+        const providerTxnId = closedWithLateCharge
+            ? await this.findLateChargeProviderRef(payment.id)
+            : payment.providerTxnId;
+        if (!providerTxnId) {
             throw new BadRequestException('Missing providerTxnId — cannot trigger refund');
         }
 
-        // Legacy admin override rejects shipped/delivered groups. RefundRequest
-        // workflow explicitly opts into fulfilled-order refund after validation.
         const orders = await this.prisma.order.findMany({
             where: { groupId: payment.groupId },
-            select: { id: true, status: true, version: true },
+            select: { id: true, status: true, version: true, totalPrice: true },
         });
+        const priorRefunds = await this.prisma.paymentTransaction.findMany({
+            where: { paymentId: payment.id, type: 'REFUND', status: { in: ['SUCCESS', 'PENDING'] } },
+            select: { rawRequest: true },
+        });
+
+        // Không đơn đích + needsRefund: chỉ hoàn tiền đã thu cho các đơn không giao (quyết định controller Task 12).
+        const needsRefundScope = needsRefund && !input.targetOrderId;
+
+        // Legacy admin override rejects shipped/delivered groups. RefundRequest
+        // workflow explicitly opts into fulfilled-order refund after validation.
+        // Hoàn phần needsRefund không đụng đơn đã giao nên không cần chặn.
         const shipped = orders.filter((o) => ['SHIPPED', 'DELIVERED', 'COMPLETED'].includes(o.status));
-        if (shipped.length > 0 && !input.allowFulfilledOrders) {
+        if (shipped.length > 0 && !input.allowFulfilledOrders && !needsRefundScope) {
             throw new BadRequestException({
                 code: 'CANNOT_FULL_REFUND',
                 message: `${shipped.length} orders đã ship — cần Return Flow (Phase 12)`,
                 shippedOrderIds: shipped.map((o) => o.id),
             });
         }
-        if (input.allowFulfilledOrders) {
+
+        let amount: Prisma.Decimal;
+        // Lượt hoàn phần needsRefund ghi các đơn CANCELLED nó hoàn, để #34 sau đó không hoàn lại các đơn này.
+        let coveredOrderIds: string[] = [];
+        if (input.targetOrderId) {
             const target = orders.find((o) => o.id === input.targetOrderId);
             if (!target) {
                 throw new BadRequestException({
@@ -517,128 +555,492 @@ export class PaymentService {
                     message: 'Target order không thuộc payment group',
                 });
             }
-            if (!([OrderStatus.DELIVERED, OrderStatus.COMPLETED] as OrderStatus[]).includes(target.status)) {
+            // Đơn CANCELLED có tiền (huỷ đơn đã trả, IPN trễ) được hoàn theo spec SP4b §5.3/§5.5.
+            if (
+                input.allowFulfilledOrders &&
+                !([OrderStatus.DELIVERED, OrderStatus.COMPLETED, OrderStatus.CANCELLED] as OrderStatus[]).includes(
+                    target.status,
+                )
+            ) {
                 throw new BadRequestException({
                     code: 'REFUND_TARGET_ORDER_NOT_FULFILLED',
                     message: `Target order status=${target.status} không đủ điều kiện refund workflow`,
                 });
             }
+            // Đã hoàn qua đơn đích, hay nằm trong một lượt hoàn phần needsRefund (coveredOrderIds).
+            if (priorRefunds.some((r) => this.refundCoversOrder(r.rawRequest, target.id))) {
+                throw new BadRequestException({ code: 'ALREADY_REFUNDED', message: 'Đơn này đã được hoàn tiền' });
+            }
+            amount = new Prisma.Decimal(target.totalPrice);
+        } else if (needsRefundScope && payment.status === PaymentStatus.COMPLETED) {
+            const owed = await this.cancelledOrdersOwed(this.prisma, orders, priorRefunds);
+            coveredOrderIds = owed.map((o) => o.id);
+            amount = owed.reduce((sum, o) => sum.plus(o.totalPrice), new Prisma.Decimal(0));
+        } else {
+            if (needsRefundScope) {
+                coveredOrderIds = orders.filter((o) => o.status === OrderStatus.CANCELLED).map((o) => o.id);
+            }
+            amount = payment.amount.minus(payment.refundedAmount);
         }
 
-        // Pre-record PaymentTransaction(REFUND, status=PENDING)
-        const refundTxn = await this.prisma.paymentTransaction.create({
-            data: {
-                paymentId: payment.id,
-                type: 'REFUND',
-                status: 'PENDING',
-                amount: payment.amount,
-                rawRequest: {
-                    reason: input.reason,
-                    initiatedBy: input.adminUserId,
-                    amount: payment.amount.toString(),
-                },
+        if (amount.lte(0)) {
+            throw new BadRequestException({ code: 'ALREADY_REFUNDED', message: 'Payment không còn tiền để hoàn' });
+        }
+        if (payment.refundedAmount.plus(amount).gt(payment.amount)) {
+            throw new BadRequestException({
+                code: 'REFUND_AMOUNT_EXCEEDED',
+                message: `Số hoàn ${amount.toString()} vượt phần còn lại ${payment.amount.minus(payment.refundedAmount).toString()}`,
+            });
+        }
+        // Đơn nào không chuyển sang REFUNDED được (vd. PROCESSING) ⇒ từ chối trước khi giữ tiền và gọi cổng,
+        // nếu không cổng hoàn xong mà ghi nhận hỏng, REFUND kẹt PENDING.
+        const notRefundable = this.ordersMovedByRefund(orders, input.targetOrderId, needsRefundScope).filter(
+            (o) => !canTransition(o.status, OrderStatus.REFUNDED),
+        );
+        if (notRefundable.length > 0) {
+            throw new BadRequestException({
+                code: 'REFUND_ORDER_NOT_REFUNDABLE',
+                message: `${notRefundable.length} đơn không chuyển sang REFUNDED được (${notRefundable.map((o) => o.status).join(', ')}) — không thể hoàn tiền`,
+                orderIds: notRefundable.map((o) => o.id),
+            });
+        }
+        const fullRefund = payment.refundedAmount.equals(0) && amount.equals(payment.amount);
+
+        // Tx 1 — giành quyền: CAS theo version + trạng thái, cộng trước số định hoàn, ghi REFUND PENDING.
+        const refundTxn = await this.prisma.$transaction(
+            async (tx) => {
+                const pending = await tx.paymentTransaction.findFirst({
+                    where: { paymentId: payment.id, type: 'REFUND', status: 'PENDING' },
+                    select: { id: true },
+                });
+                if (pending) throw this.refundInProgress(payment.id);
+
+                const claim = await tx.payment.updateMany({
+                    where: { id: payment.id, version: payment.version, status: payment.status },
+                    data: { refundedAmount: { increment: amount }, version: { increment: 1 } },
+                });
+                // Thua CAS = lượt khác vừa giành quyền (hay vừa đổi payment) ⇒ 409, không gọi cổng.
+                if (claim.count === 0) throw this.refundInProgress(payment.id);
+
+                return tx.paymentTransaction.create({
+                    data: {
+                        paymentId: payment.id,
+                        type: 'REFUND',
+                        status: 'PENDING',
+                        amount,
+                        rawRequest: {
+                            reason: input.reason,
+                            initiatedBy: input.adminUserId,
+                            amount: amount.toString(),
+                            ...(input.targetOrderId ? { targetOrderId: input.targetOrderId } : {}),
+                            ...(input.refundRequestId ? { refundRequestId: input.refundRequestId } : {}),
+                            ...(needsRefundScope ? { needsRefund: true, coveredOrderIds } : {}),
+                        },
+                    },
+                });
             },
-        });
+            { isolationLevel: 'ReadCommitted', timeout: 10000 },
+        );
 
         // Provider refund call OUTSIDE tx (slow API, 5-30s)
-        const provider = this.registry.get(payment.provider);
-        const result = await provider.refund({
+        const result = await this.sendProviderRefund(payment, refundTxn.id, {
             paymentId: payment.id,
-            providerTxnId: payment.providerTxnId,
-            amount: payment.amount,
+            providerTxnId,
+            amount,
+            fullRefund,
             reason: input.reason,
             clientIpAddress: input.clientIp,
             initiatedBy: input.adminUserId,
         });
 
-        // $transaction — Update PaymentTransaction + Payment + N Orders
-        await this.prisma.$transaction(async (tx) => {
-            await tx.paymentTransaction.update({
-                where: { id: refundTxn.id },
-                data: {
-                    status: result.success ? 'SUCCESS' : 'FAILED',
-                    providerRef: result.providerRefundId,
-                    providerCode: result.errorCode,
-                    rawResponse: result.rawResponse as Prisma.InputJsonValue,
-                    errorMessage: result.errorMessage,
-                },
+        const providerFields = {
+            providerRef: result.providerRefundId,
+            providerCode: result.errorCode,
+            rawResponse: result.rawResponse as Prisma.InputJsonValue,
+            errorMessage: result.errorMessage,
+        };
+
+        if (result.outcome === 'UNKNOWN') {
+            // Giữ PENDING và số đã giữ; chỉ ghi lại câu trả lời để admin đối chiếu (QĐ4b-12).
+            await this.prisma.paymentTransaction.updateMany({
+                where: { id: refundTxn.id, status: 'PENDING' },
+                data: providerFields,
             });
+            this.logger.error(
+                'REFUND_OUTCOME_UNKNOWN — refund kept PENDING, resolve manually after checking provider',
+                {
+                    paymentId: payment.id,
+                    refundTxnId: refundTxn.id,
+                    provider: String(payment.provider),
+                    amount: amount.toString(),
+                    errorCode: result.errorCode,
+                },
+            );
+            this.metrics.refundUnknownOutcome.inc({ provider: String(payment.provider) });
+            throw new BadGatewayException({
+                code: 'REFUND_OUTCOME_UNKNOWN',
+                message: 'Cổng hoàn tiền không trả kết quả rõ ràng — giao dịch hoàn giữ PENDING, cần chốt tay',
+                refundTransactionId: refundTxn.id,
+            });
+        }
 
-            if (result.success) {
-                const updateResult = await tx.payment.updateMany({
-                    where: {
-                        id: payment.id,
-                        version: payment.version,
-                        status: PaymentStatus.COMPLETED,
-                    },
-                    data: {
-                        status: PaymentStatus.REFUNDED,
-                        refundedAmount: payment.amount,
-                        refundedAt: new Date(),
-                        version: { increment: 1 },
-                    },
-                });
-                if (updateResult.count === 0) {
-                    throw new ConcurrentModificationException(`Payment ${payment.id} modified during refund`);
-                }
-
-                const ordersToRefund = input.targetOrderId
-                    ? orders.filter((o) => o.id === input.targetOrderId)
-                    : orders.filter((o) => ['PAID', 'PROCESSING'].includes(o.status));
-
-                for (const order of ordersToRefund) {
-                    await this.orderService.transition({
-                        orderId: order.id,
-                        toStatus: 'REFUNDED',
-                        changedBy: input.adminUserId,
-                        reason: `Refund: ${input.reason}`,
-                        metadata: {
-                            paymentId: payment.id,
-                            refundTxnId: refundTxn.id,
-                            refundAmount: payment.amount.toString(),
-                        },
-                        tx,
-                    });
-                }
-
-                // Phase 12 — release vouchers on full refund (skip on partial/targeted refund)
-                const isFullRefund = !input.targetOrderId;
-                if (isFullRefund && payment.userId) {
-                    await this.voucherService.release(tx, {
-                        groupId: payment.groupId,
-                        userId: payment.userId,
-                    });
-                }
-            }
-        });
-
-        if (!result.success) {
+        if (result.outcome === 'DECLINED') {
+            await this.prisma.$transaction(
+                (tx) => this.applyRefundDeclined(tx, payment.id, refundTxn.id, amount, providerFields),
+                { isolationLevel: 'ReadCommitted', timeout: 10000 },
+            );
             throw new RefundFailedException(result.errorMessage ?? 'Provider refund failed', result.errorCode);
         }
 
-        // Emit event AFTER commit
-        this.eventBus.publish(
-            new PaymentRefundedEvent({
+        try {
+            await this.prisma.$transaction(
+                (tx) =>
+                    this.applyRefundSucceeded(tx, {
+                        paymentId: payment.id,
+                        refundTxnId: refundTxn.id,
+                        amount,
+                        targetOrderId: input.targetOrderId,
+                        needsRefundScope,
+                        changedBy: input.adminUserId,
+                        reason: input.reason,
+                        txnFields: providerFields,
+                    }),
+                { isolationLevel: 'ReadCommitted', timeout: 10000 },
+            );
+        } catch (error) {
+            // Cổng đã hoàn tiền mà không ghi nhận được (đã chốt tay trước, CAS thua...): cần người kiểm.
+            this.logger.error('REFUND_SETTLE_FAILED — provider refunded but local settlement failed', {
                 paymentId: payment.id,
-                groupId: payment.groupId,
-                userId: payment.userId,
-                amount: payment.amount,
-                refundReason: input.reason,
-                refundedBy: input.adminUserId,
                 refundTxnId: refundTxn.id,
-                providerRefundId: result.providerRefundId ?? null,
-                refundedAt: new Date(),
-                occurredAt: new Date(),
-            }),
-        );
+                providerRefundId: result.providerRefundId,
+                amount: amount.toString(),
+                error: (error as Error).message,
+            });
+            throw error;
+        }
+
+        // Emit event AFTER commit
+        this.publishRefunded(payment, {
+            amount,
+            reason: input.reason,
+            refundedBy: input.adminUserId,
+            refundTxnId: refundTxn.id,
+            providerRefundId: result.providerRefundId ?? null,
+        });
 
         return {
             success: true,
             refundTransactionId: refundTxn.id,
             providerRefundId: result.providerRefundId ?? null,
-            amount: payment.amount.toString(),
+            amount: amount.toString(),
             refundedAt: new Date().toISOString(),
         };
+    }
+
+    /**
+     * Gọi cổng hoàn tiền. Ngày gốc đọc trước khi gửi: đọc hỏng thì request chưa gửi ⇒ DECLINED (nhả số đã giữ),
+     * không phải UNKNOWN. Provider ném lỗi (trái hợp đồng) sau khi đã gửi ⇒ UNKNOWN.
+     */
+    private async sendProviderRefund(
+        payment: Payment,
+        refundTxnId: string,
+        request: Omit<RefundRequest, 'originalCreatedAt'>,
+    ): Promise<RefundResult> {
+        const provider = this.registry.get(payment.provider);
+        let originalCreatedAt: Date;
+        try {
+            originalCreatedAt = await this.originalPaymentDate(payment);
+        } catch (error) {
+            const err = error as Error;
+            this.logger.warn(`Refund not sent, original payment date unavailable: ${err.message}`, {
+                paymentId: payment.id,
+                refundTxnId,
+            });
+            return {
+                outcome: 'DECLINED',
+                success: false,
+                errorCode: 'REFUND_NOT_SENT',
+                errorMessage: `Không đọc được ngày thanh toán gốc, chưa gửi yêu cầu hoàn: ${err.message}`,
+                rawResponse: { error: err.message },
+            };
+        }
+        try {
+            return await provider.refund({ ...request, originalCreatedAt });
+        } catch (error) {
+            const err = error as Error;
+            return {
+                outcome: 'UNKNOWN',
+                success: false,
+                errorCode: 'PROVIDER_THREW',
+                errorMessage: err.message,
+                rawResponse: { error: err.message },
+            };
+        }
+    }
+
+    /**
+     * Admin chốt tay một REFUND đang PENDING sau khi xác minh trên trang merchant (spec SP4b §5.3). Không gọi cổng.
+     * SUCCESS ⇒ như nhánh thành công của refund (và yêu cầu hoàn liên kết sang APPROVED, outbox `refund.approved`);
+     * FAILED ⇒ như nhánh từ chối (nhả số đã giữ), yêu cầu hoàn liên kết giữ PENDING để duyệt lại.
+     */
+    async resolveRefundTransaction(input: {
+        paymentId: string;
+        txnId: string;
+        result: 'SUCCESS' | 'FAILED';
+        note: string;
+        adminUserId: string;
+    }): Promise<{
+        refundTransactionId: string;
+        result: 'SUCCESS' | 'FAILED';
+        amount: string;
+        paymentStatus: PaymentStatus;
+        refundRequestId: string | null;
+    }> {
+        const payment = await this.repo.findById(input.paymentId);
+        if (!payment) throw new NotFoundException(`Payment ${input.paymentId} not found`);
+
+        const txn = await this.prisma.paymentTransaction.findFirst({
+            where: { id: input.txnId, paymentId: input.paymentId, type: 'REFUND' },
+        });
+        if (!txn) {
+            throw new NotFoundException({
+                code: 'REFUND_TXN_NOT_FOUND',
+                message: `Refund transaction ${input.txnId} not found`,
+            });
+        }
+        if (txn.status !== 'PENDING') throw this.refundTxnNotPending(txn.id, txn.status);
+
+        // Lượt gọi cổng của REFUND này có thể còn chạy: chưa cho chốt tay đến hết timeout refund lớn nhất + 30 s.
+        const resolvableAt = txn.createdAt.getTime() + this.registry.maxRefundTimeoutMs() + REFUND_RESOLVE_GRACE_MS;
+        if (Date.now() < resolvableAt) {
+            throw new ConflictException({
+                code: 'REFUND_TXN_IN_FLIGHT',
+                message: `Giao dịch hoàn ${txn.id} có thể còn đang gọi cổng — chỉ chốt tay được từ ${new Date(resolvableAt).toISOString()}`,
+                resolvableAt: new Date(resolvableAt).toISOString(),
+            });
+        }
+
+        const raw = this.asJsonObject(txn.rawRequest);
+        const targetOrderId = typeof raw.targetOrderId === 'string' ? raw.targetOrderId : undefined;
+        const refundRequestId = typeof raw.refundRequestId === 'string' ? raw.refundRequestId : null;
+        const reason = typeof raw.reason === 'string' ? raw.reason : input.note;
+        const resolution = {
+            result: input.result,
+            note: input.note,
+            resolvedBy: input.adminUserId,
+            resolvedAt: new Date().toISOString(),
+        };
+        const txnFields = {
+            rawResponse: { ...this.asJsonObject(txn.rawResponse), resolution } as Prisma.InputJsonValue,
+            ...(input.result === 'FAILED' ? { errorMessage: `Admin chốt FAILED: ${input.note}` } : {}),
+        };
+
+        let approvedRequestId: string | null = null;
+        await this.prisma.$transaction(
+            async (tx) => {
+                if (input.result === 'FAILED') {
+                    await this.applyRefundDeclined(tx, payment.id, txn.id, txn.amount, txnFields);
+                    return;
+                }
+                await this.applyRefundSucceeded(tx, {
+                    paymentId: payment.id,
+                    refundTxnId: txn.id,
+                    amount: txn.amount,
+                    targetOrderId,
+                    needsRefundScope: raw.needsRefund === true,
+                    changedBy: input.adminUserId,
+                    reason,
+                    txnFields,
+                });
+                if (refundRequestId) {
+                    const approved = await tx.refundRequest.updateMany({
+                        where: { id: refundRequestId, status: RefundRequestStatus.PENDING },
+                        data: {
+                            status: RefundRequestStatus.APPROVED,
+                            adminUserId: input.adminUserId,
+                            adminNote: input.note,
+                            paymentId: payment.id,
+                            refundedAmount: txn.amount,
+                            providerRefundId: null,
+                            processedAt: new Date(),
+                        },
+                    });
+                    if (approved.count > 0) {
+                        approvedRequestId = refundRequestId;
+                        const req = await tx.refundRequest.findUniqueOrThrow({ where: { id: refundRequestId } });
+                        await this.outboxWriter.writeEvent(tx, {
+                            aggregateType: OUTBOX_AGGREGATE_TYPES.REFUND_REQUEST,
+                            aggregateId: refundRequestId,
+                            eventType: REFUND_ROUTING_KEYS.APPROVED,
+                            payload: {
+                                refundRequestId,
+                                orderId: req.orderId,
+                                buyerId: req.userId,
+                                paymentId: payment.id,
+                                amount: txn.amount.toString(),
+                            },
+                        });
+                    }
+                }
+            },
+            { isolationLevel: 'ReadCommitted', timeout: 10000 },
+        );
+
+        if (input.result === 'SUCCESS') {
+            this.publishRefunded(payment, {
+                amount: txn.amount,
+                reason,
+                refundedBy: input.adminUserId,
+                refundTxnId: txn.id,
+                providerRefundId: null,
+            });
+        }
+        // Yêu cầu hoàn được duyệt qua route chốt tay: cùng dòng audit như #34.
+        if (approvedRequestId) {
+            this.auditService.log({
+                userId: input.adminUserId,
+                action: 'refund.approved',
+                entityType: 'RefundRequest',
+                entityId: approvedRequestId,
+                oldValue: { status: RefundRequestStatus.PENDING },
+                newValue: { status: RefundRequestStatus.APPROVED, amount: txn.amount.toString() },
+            });
+        }
+
+        const fresh = await this.repo.findById(payment.id);
+        return {
+            refundTransactionId: txn.id,
+            result: input.result,
+            amount: txn.amount.toString(),
+            paymentStatus: fresh?.status ?? payment.status,
+            refundRequestId,
+        };
+    }
+
+    /**
+     * Nhánh thành công: REFUND SUCCESS; đơn đích (hay các đơn PAID/PROCESSING khi hoàn phần còn lại) sang REFUNDED,
+     * đơn CANCELLED giữ nguyên; payment REFUNDED + nhả voucher khi refunded_amount = amount; gỡ needsRefund khi đã
+     * hoàn đủ phần cần hoàn.
+     */
+    private async applyRefundSucceeded(
+        tx: Prisma.TransactionClient,
+        p: {
+            paymentId: string;
+            refundTxnId: string;
+            amount: Prisma.Decimal;
+            targetOrderId?: string;
+            needsRefundScope: boolean;
+            changedBy: string;
+            reason: string;
+            txnFields: Prisma.PaymentTransactionUpdateManyMutationInput;
+        },
+    ): Promise<void> {
+        const settled = await tx.paymentTransaction.updateMany({
+            where: { id: p.refundTxnId, status: 'PENDING' },
+            data: { ...p.txnFields, status: 'SUCCESS' },
+        });
+        if (settled.count === 0) throw this.refundTxnNotPending(p.refundTxnId, 'not PENDING');
+
+        const payment = await tx.payment.findUniqueOrThrow({ where: { id: p.paymentId } });
+
+        const orders = await tx.order.findMany({
+            where: { groupId: payment.groupId },
+            select: { id: true, status: true, version: true, totalPrice: true },
+        });
+        for (const order of this.ordersMovedByRefund(orders, p.targetOrderId, p.needsRefundScope)) {
+            await this.orderService.transition({
+                orderId: order.id,
+                toStatus: 'REFUNDED',
+                changedBy: p.changedBy,
+                reason: `Refund: ${p.reason}`,
+                metadata: {
+                    paymentId: payment.id,
+                    refundTxnId: p.refundTxnId,
+                    refundAmount: p.amount.toString(),
+                },
+                tx,
+            });
+        }
+
+        const fullyRefunded = payment.refundedAmount.gte(payment.amount);
+        let clearNeedsRefund = false;
+        if (this.hasNeedsRefund(payment.metadata)) {
+            if (fullyRefunded) {
+                clearNeedsRefund = true;
+            } else if (payment.status === PaymentStatus.COMPLETED) {
+                const refunds = await tx.paymentTransaction.findMany({
+                    where: { paymentId: payment.id, type: 'REFUND', status: { in: ['SUCCESS', 'PENDING'] } },
+                    select: { rawRequest: true },
+                });
+                clearNeedsRefund = (await this.cancelledOrdersOwed(tx, orders, refunds)).length === 0;
+            }
+        }
+
+        if (fullyRefunded || clearNeedsRefund) {
+            const update = await tx.payment.updateMany({
+                where: { id: payment.id, version: payment.version },
+                data: {
+                    ...(fullyRefunded ? { status: PaymentStatus.REFUNDED, refundedAt: new Date() } : {}),
+                    ...(clearNeedsRefund
+                        ? { metadata: this.withNeedsRefundCleared(payment.metadata, p.refundTxnId) }
+                        : {}),
+                    version: { increment: 1 },
+                },
+            });
+            if (update.count === 0) {
+                throw new ConcurrentModificationException(`Payment ${payment.id} modified during refund`);
+            }
+        }
+
+        // Nhả voucher đúng một lần: chỉ khi cả payment đã hoàn đủ (spec SP4b §5.4).
+        if (fullyRefunded && payment.userId) {
+            await this.voucherService.release(tx, { groupId: payment.groupId, userId: payment.userId });
+        }
+    }
+
+    /** Nhánh từ chối: REFUND FAILED, trừ lại số đã giữ trên payment. */
+    private async applyRefundDeclined(
+        tx: Prisma.TransactionClient,
+        paymentId: string,
+        refundTxnId: string,
+        amount: Prisma.Decimal,
+        txnFields: Prisma.PaymentTransactionUpdateManyMutationInput,
+    ): Promise<void> {
+        const settled = await tx.paymentTransaction.updateMany({
+            where: { id: refundTxnId, status: 'PENDING' },
+            data: { ...txnFields, status: 'FAILED' },
+        });
+        if (settled.count === 0) throw this.refundTxnNotPending(refundTxnId, 'not PENDING');
+        await tx.payment.updateMany({
+            where: { id: paymentId },
+            data: { refundedAmount: { decrement: amount }, version: { increment: 1 } },
+        });
+    }
+
+    private publishRefunded(
+        payment: Payment,
+        e: {
+            amount: Prisma.Decimal;
+            reason: string;
+            refundedBy: string;
+            refundTxnId: string;
+            providerRefundId: string | null;
+        },
+    ): void {
+        this.eventBus.publish(
+            new PaymentRefundedEvent({
+                paymentId: payment.id,
+                groupId: payment.groupId,
+                userId: payment.userId,
+                amount: e.amount,
+                refundReason: e.reason,
+                refundedBy: e.refundedBy,
+                refundTxnId: e.refundTxnId,
+                providerRefundId: e.providerRefundId,
+                refundedAt: new Date(),
+                occurredAt: new Date(),
+            }),
+        );
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -846,6 +1248,131 @@ export class PaymentService {
             reason,
         });
         this.metrics.lateSuccess.inc({ provider: String(providerName), reason });
+    }
+
+    // ─── Refund helpers ───────────────────────────────────────────
+
+    private hasNeedsRefund(metadata: Prisma.JsonValue | null): boolean {
+        return this.asJsonObject(metadata).needsRefund === true;
+    }
+
+    private asJsonObject(value: Prisma.JsonValue | null | undefined): Record<string, Prisma.JsonValue> {
+        return value !== null && value !== undefined && typeof value === 'object' && !Array.isArray(value)
+            ? (value as Record<string, Prisma.JsonValue>)
+            : {};
+    }
+
+    /** Gỡ cờ nhưng giữ vết: `needsRefund = false` cùng lúc và giao dịch đã gỡ (spec SP4b §5.2). */
+    private withNeedsRefundCleared(metadata: Prisma.JsonValue | null, refundTxnId: string): Prisma.InputJsonObject {
+        return {
+            ...(this.asJsonObject(metadata) as Prisma.InputJsonObject),
+            needsRefund: false,
+            needsRefundClearedAt: new Date().toISOString(),
+            needsRefundClearedByTxnId: refundTxnId,
+        };
+    }
+
+    /** Lượt hoàn này đã (hay đang) hoàn đơn: đơn đích của nó, hay nằm trong coveredOrderIds của lượt hoàn needsRefund. */
+    private refundCoversOrder(rawRequest: Prisma.JsonValue | null, orderId: string): boolean {
+        const raw = this.asJsonObject(rawRequest);
+        if (raw.targetOrderId === orderId) return true;
+        return Array.isArray(raw.coveredOrderIds) && raw.coveredOrderIds.includes(orderId);
+    }
+
+    /** Đơn đã có lượt hoàn SUCCESS (hay PENDING) nhắm vào nó — dùng cho yêu cầu hoàn của người mua. */
+    async isOrderRefunded(paymentId: string, orderId: string): Promise<boolean> {
+        const refunds = await this.prisma.paymentTransaction.findMany({
+            where: { paymentId, type: 'REFUND', status: { in: ['SUCCESS', 'PENDING'] } },
+            select: { rawRequest: true },
+        });
+        return refunds.some((r) => this.refundCoversOrder(r.rawRequest, orderId));
+    }
+
+    /**
+     * Các đơn mà nhánh thành công chuyển sang REFUNDED: đơn đích (trừ CANCELLED, giữ nguyên), hay các đơn
+     * PAID/PROCESSING khi hoàn phần còn lại; phần needsRefund không chuyển đơn nào.
+     */
+    private ordersMovedByRefund<T extends { id: string; status: OrderStatus }>(
+        orders: T[],
+        targetOrderId: string | undefined,
+        needsRefundScope: boolean,
+    ): T[] {
+        if (targetOrderId) return orders.filter((o) => o.id === targetOrderId && o.status !== OrderStatus.CANCELLED);
+        if (needsRefundScope) return [];
+        return orders.filter((o) => o.status === OrderStatus.PAID || o.status === OrderStatus.PROCESSING);
+    }
+
+    /**
+     * Các đơn CANCELLED của nhóm mà tiền đã thu (IPN trễ) còn chưa hoàn: bỏ đơn đã có lượt hoàn nhắm vào (đơn đích
+     * hay coveredOrderIds) và đơn có yêu cầu hoàn PENDING (huỷ đơn đã trả, spec SP4b §5.5 — hoàn qua #34).
+     */
+    private async cancelledOrdersOwed<T extends { id: string; status: OrderStatus; totalPrice: Prisma.Decimal }>(
+        client: Prisma.TransactionClient,
+        orders: T[],
+        refunds: Array<{ rawRequest: Prisma.JsonValue | null }>,
+    ): Promise<T[]> {
+        const cancelled = orders.filter(
+            (o) =>
+                o.status === OrderStatus.CANCELLED && !refunds.some((r) => this.refundCoversOrder(r.rawRequest, o.id)),
+        );
+        if (cancelled.length === 0) return [];
+        const requested = await client.refundRequest.findMany({
+            where: { orderId: { in: cancelled.map((o) => o.id) }, status: RefundRequestStatus.PENDING },
+            select: { orderId: true },
+        });
+        const withRequest = new Set(requested.map((r) => r.orderId));
+        return cancelled.filter((o) => !withRequest.has(o.id));
+    }
+
+    /** Mã giao dịch cổng của lần thu trễ (payment EXPIRED/FAILED không ghi providerTxnId lúc IPN). */
+    private async findLateChargeProviderRef(paymentId: string): Promise<string | null> {
+        const webhook = await this.prisma.paymentTransaction.findFirst({
+            where: { paymentId, type: 'WEBHOOK', status: 'SUCCESS' },
+            orderBy: { createdAt: 'desc' },
+            select: { providerRef: true },
+        });
+        return webhook?.providerRef ?? null;
+    }
+
+    /**
+     * Ngày của lượt thanh toán gốc cho `vnp_TransactionDate`. Từ bản sửa, mọi URL VNPay dùng
+     * `vnp_CreateDate = payments.created_at`; payment tạo trước đó lấy `vnp_CreateDate` trong `paymentUrl` của dòng
+     * CHARGE đầu tiên (đúng với URL đầu, spec SP4b §5.3). MoMo không dùng.
+     */
+    private async originalPaymentDate(payment: Payment): Promise<Date> {
+        if (payment.provider !== PaymentProviderEnum.VNPAY) return payment.createdAt;
+        const charge = await this.prisma.paymentTransaction.findFirst({
+            where: { paymentId: payment.id, type: 'CHARGE' },
+            orderBy: { createdAt: 'asc' },
+            select: { rawResponse: true },
+        });
+        const paymentUrl = this.asJsonObject(charge?.rawResponse).paymentUrl;
+        if (typeof paymentUrl !== 'string') return payment.createdAt;
+        let createDate: string | null = null;
+        try {
+            createDate = new URL(paymentUrl).searchParams.get('vnp_CreateDate');
+        } catch {
+            return payment.createdAt;
+        }
+        const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(createDate ?? '');
+        if (!m) return payment.createdAt;
+        // yyyyMMddHHmmss theo GMT+7 ⇒ UTC.
+        const [y, mo, d, h, mi, sec] = m.slice(1).map(Number);
+        return new Date(Date.UTC(y, mo - 1, d, h - 7, mi, sec));
+    }
+
+    private refundInProgress(paymentId: string): ConflictException {
+        return new ConflictException({
+            code: 'REFUND_IN_PROGRESS',
+            message: `Payment ${paymentId} đang có lượt hoàn chờ kết quả hoặc vừa thay đổi — không gọi cổng lần nữa`,
+        });
+    }
+
+    private refundTxnNotPending(txnId: string, status: string): ConflictException {
+        return new ConflictException({
+            code: 'REFUND_TXN_NOT_PENDING',
+            message: `Giao dịch hoàn ${txnId} không còn PENDING (status=${status})`,
+        });
     }
 
     private buildOrderDescription(orders: Array<{ orderNumber: string }>): string {

@@ -5,7 +5,8 @@ import { OUTBOX_AGGREGATE_TYPES } from '@modules/outbox/constants/outbox-aggrega
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { StockService } from '@modules/stock/stock.service';
 import { flashSaleCampaignIdOf } from '@modules/flash-sale/helpers/flash-sale-order-source';
-import { OrderStatus, type Prisma } from 'src/generated/prisma/client';
+import { OrderStatus, RefundReasonCode, RefundRequestStatus, type Prisma } from 'src/generated/prisma/client';
+import { AuditService } from 'src/core/audit/audit.service';
 import { assertTransition } from './order-state-machine';
 import { OrderRepository } from './order.repository';
 import { OrderStatsService } from './order-stats.service';
@@ -45,6 +46,7 @@ export class OrderService {
         private readonly stockService: StockService,
         private readonly eventBus: EventBus,
         private readonly orderStatsService: OrderStatsService,
+        private readonly auditService: AuditService,
     ) {}
 
     /**
@@ -98,6 +100,14 @@ export class OrderService {
                     metadata: (metadata ?? null) as Prisma.InputJsonValue,
                 },
             });
+
+            // 4b. Side effect: huỷ đơn đã trả tiền (PAID, PROCESSING) → tự tạo yêu cầu hoàn PENDING trong cùng tx
+            // để admin duyệt (spec SP4b §5.5, QĐ4b-3). Chủ yêu cầu là người mua, kể cả khi admin/seller huỷ.
+            const refundRequestId =
+                toStatus === OrderStatus.CANCELLED &&
+                (order.status === OrderStatus.PAID || order.status === OrderStatus.PROCESSING)
+                    ? await this.createRefundRequestForCancelledPaidOrder(tx, orderId, order.userId, reason)
+                    : null;
 
             // 5. Side effect: DELIVERED → set deliveredAt atomically trong cùng tx.
             // Nếu tách ra 2 writes ngoài tx, crash giữa 2 bước khiến order DELIVERED
@@ -177,11 +187,28 @@ export class OrderService {
                 toStatus,
                 version: order.version + 1,
                 shopId: order.shopId,
+                refundRequestId,
             };
         };
 
         // Compose vào outer tx nếu caller cung cấp, không thì wrap own tx.
         const result = outerTx ? await exec(outerTx) : await this.prisma.$transaction(exec);
+
+        // Audit sau khi commit: yêu cầu hoàn tự tạo, ghi người huỷ (spec SP4b §5.5).
+        if (result.refundRequestId) {
+            this.auditService.log({
+                userId: changedBy,
+                action: 'refund.requested',
+                entityType: 'RefundRequest',
+                entityId: result.refundRequestId,
+                newValue: {
+                    orderId,
+                    reasonCode: RefundReasonCode.OTHER,
+                    source: 'order.cancelled',
+                    cancelledBy: changedBy,
+                },
+            });
+        }
 
         // Side effect post-commit: invalidate stats cache cho seller — best-effort.
         // Đặt sau tx (cả outer lẫn own) để cache không bị xoá oan nếu tx rollback.
@@ -203,6 +230,47 @@ export class OrderService {
             toStatus: result.toStatus,
             version: result.version,
         };
+    }
+
+    /**
+     * Tạo `refund_requests` PENDING cho đơn đã trả vừa bị huỷ. Bỏ qua nếu đơn đã có yêu cầu PENDING
+     * (unique `(order_id, status)`), hay đơn không còn người mua. Trả id yêu cầu vừa tạo, hay null.
+     */
+    private async createRefundRequestForCancelledPaidOrder(
+        tx: Prisma.TransactionClient,
+        orderId: string,
+        buyerId: string | null,
+        reason: string | undefined,
+    ): Promise<string | null> {
+        if (!buyerId) {
+            this.logger.warn(`Cancelled paid order ${orderId} has no buyer — refund request not created`);
+            return null;
+        }
+        const existing = await tx.refundRequest.findFirst({
+            where: { orderId, status: RefundRequestStatus.PENDING },
+            select: { id: true },
+        });
+        if (existing) return null;
+
+        const meta = await tx.order.findUnique({ where: { id: orderId }, select: { groupId: true } });
+        const payment = meta?.groupId
+            ? await tx.payment.findFirst({
+                  where: { groupId: meta.groupId, userId: buyerId },
+                  orderBy: { createdAt: 'desc' },
+                  select: { id: true },
+              })
+            : null;
+
+        const created = await tx.refundRequest.create({
+            data: {
+                orderId,
+                userId: buyerId,
+                reasonCode: RefundReasonCode.OTHER,
+                reasonText: reason ?? 'order-cancelled',
+                paymentId: payment?.id ?? null,
+            },
+        });
+        return created.id;
     }
 
     // ─── Read methods (delegate sang repo) ──────────────────────────

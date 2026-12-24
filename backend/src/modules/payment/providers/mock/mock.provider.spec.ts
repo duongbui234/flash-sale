@@ -29,6 +29,7 @@ const baseRequest: CreatePaymentRequest = {
     clientIpAddress: '127.0.0.1',
     returnUrl: 'https://frontend.test/payment/return',
     expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+    createdAt: new Date(),
 };
 
 describe('MockProvider', () => {
@@ -36,6 +37,11 @@ describe('MockProvider', () => {
         it('is MOCK', () => {
             const { provider } = makeProvider();
             expect(provider.name).toBe('MOCK');
+        });
+
+        it('refundTimeoutMs = 0 (hoàn giả không gọi mạng)', () => {
+            const { provider } = makeProvider();
+            expect(provider.refundTimeoutMs).toBe(0);
         });
     });
 
@@ -145,8 +151,11 @@ describe('MockProvider', () => {
                 reason: 'test',
                 clientIpAddress: '127.0.0.1',
                 initiatedBy: 'admin-1',
+                fullRefund: true,
+                originalCreatedAt: new Date(),
             });
             expect(result.success).toBe(true);
+            expect(result.outcome).toBe('SUCCEEDED');
         });
 
         it('returns MOCK-RFND-prefixed providerRefundId', async () => {
@@ -158,6 +167,8 @@ describe('MockProvider', () => {
                 reason: 'test',
                 clientIpAddress: '127.0.0.1',
                 initiatedBy: 'admin-1',
+                fullRefund: false,
+                originalCreatedAt: new Date(),
             });
             expect(result.providerRefundId).toMatch(/^MOCK-RFND-[A-F0-9]{8}$/);
         });

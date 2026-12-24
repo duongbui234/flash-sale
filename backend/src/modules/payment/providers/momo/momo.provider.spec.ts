@@ -103,6 +103,7 @@ const makeCreateRequest = (overrides: Partial<CreatePaymentRequest> = {}): Creat
     returnUrl: 'https://app.example.com/payment/return',
     locale: 'vn',
     expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+    createdAt: new Date(),
     ...overrides,
 });
 
@@ -114,6 +115,8 @@ const makeRefundRequest = (overrides: Partial<RefundRequest> = {}): RefundReques
     reason: 'Buyer dispute',
     clientIpAddress: '127.0.0.1',
     initiatedBy: 'admin-uuid',
+    fullRefund: true,
+    originalCreatedAt: new Date('2026-12-20T01:02:03.000Z'),
     ...overrides,
 });
 
@@ -279,6 +282,10 @@ describe('MoMoProvider', () => {
     // ─── refund ───────────────────────────────────────────────────────
 
     describe('refund', () => {
+        it('refundTimeoutMs = timeout HTTP của API refund (15 s)', () => {
+            expect(provider.refundTimeoutMs).toBe(15_000);
+        });
+
         it('happy path — return success=true, providerRefundId', async () => {
             httpService.post.mockReturnValue(
                 of({
@@ -297,6 +304,7 @@ describe('MoMoProvider', () => {
 
             const result = await provider.refund(makeRefundRequest());
 
+            expect(result.outcome).toBe('SUCCEEDED');
             expect(result.success).toBe(true);
             expect(result.providerRefundId).toBe('111222333');
             expect(result.errorCode).toBeUndefined();
@@ -317,6 +325,7 @@ describe('MoMoProvider', () => {
 
             const result = await provider.refund(makeRefundRequest());
 
+            expect(result.outcome).toBe('UNKNOWN');
             expect(result.success).toBe(false);
             expect(result.errorCode).toBe('HTTP_ERROR');
             expect(result.errorMessage).toContain('Network down');
@@ -325,9 +334,64 @@ describe('MoMoProvider', () => {
         it('providerTxnId không phải số → return success=false với INVALID_TXN_ID', async () => {
             const result = await provider.refund(makeRefundRequest({ providerTxnId: 'not-a-number' }));
 
+            // Kiểm tra cục bộ trước khi gửi thất bại: cổng chưa nhận gì ⇒ từ chối rõ ràng.
+            expect(result.outcome).toBe('DECLINED');
             expect(result.success).toBe(false);
             expect(result.errorCode).toBe('INVALID_TXN_ID');
             expect(httpService.post).not.toHaveBeenCalled();
+        });
+
+        const refundResponse = (resultCode: unknown) =>
+            of({ data: { orderId: 'pay-uuid-123', requestId: 'r', amount: 50000, resultCode, message: 'x' } });
+
+        it.each([11, 12, 13, 20, 21, 22, 42, 1080, 1088])('resultCode %s ⇒ DECLINED', async (code) => {
+            httpService.post.mockReturnValue(refundResponse(code) as never);
+            const result = await provider.refund(makeRefundRequest());
+            expect(result.outcome).toBe('DECLINED');
+            expect(result.success).toBe(false);
+            expect(result.errorCode).toBe(String(code));
+        });
+
+        it.each([1081, 1000, 7000, 7002, 8000, 9000, 40, 41, 99])(
+            'resultCode %s ⇒ UNKNOWN (giữ PENDING cho admin kiểm)',
+            async (code) => {
+                httpService.post.mockReturnValue(refundResponse(code) as never);
+                const result = await provider.refund(makeRefundRequest());
+                expect(result.outcome).toBe('UNKNOWN');
+                expect(result.success).toBe(false);
+            },
+        );
+
+        it('thân không đọc được (không có resultCode số) ⇒ UNKNOWN', async () => {
+            httpService.post.mockReturnValue(of({ data: '<html>bad gateway</html>' }) as never);
+            const result = await provider.refund(makeRefundRequest());
+            expect(result.outcome).toBe('UNKNOWN');
+            expect(result.success).toBe(false);
+        });
+
+        it('breaker đang mở (request chưa gửi) ⇒ DECLINED, không gọi HTTP', async () => {
+            const open = Object.assign(new Error('Breaker is open'), { code: 'EOPENBREAKER' });
+            const openCb = { fire: () => Promise.reject(open) };
+            const p = new MoMoProvider(
+                FAKE_CONFIG,
+                signer,
+                httpService as unknown as HttpService,
+                openCb as unknown as ConstructorParameters<typeof MoMoProvider>[3],
+            );
+            const result = await p.refund(makeRefundRequest());
+            expect(result.outcome).toBe('DECLINED');
+            expect(result.errorCode).toBe('CIRCUIT_OPEN');
+            expect(httpService.post).not.toHaveBeenCalled();
+        });
+
+        it('gửi đúng số tiền hoàn một phần', async () => {
+            httpService.post.mockReturnValue(refundResponse(0) as never);
+            await provider.refund(makeRefundRequest({ amount: new Prisma.Decimal(20000), fullRefund: false }));
+            expect(httpService.post).toHaveBeenCalledWith(
+                FAKE_CONFIG.refundEndpoint,
+                expect.objectContaining({ amount: 20000 }),
+                expect.any(Object),
+            );
         });
     });
 

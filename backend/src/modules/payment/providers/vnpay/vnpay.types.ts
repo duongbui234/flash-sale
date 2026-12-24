@@ -23,7 +23,7 @@ export interface VNPayRefundParams {
     vnp_Version: '2.1.0';
     vnp_Command: 'refund';
     vnp_TmnCode: string;
-    vnp_TransactionType: '02'; // 02 = full refund
+    vnp_TransactionType: '02' | '03'; // 02 = hoàn toàn phần, 03 = hoàn một phần
     vnp_TxnRef: string;
     vnp_Amount: string;
     vnp_TransactionNo: string;

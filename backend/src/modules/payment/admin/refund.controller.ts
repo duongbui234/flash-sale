@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 
@@ -12,6 +12,7 @@ import { AuditService } from 'src/core/audit/audit.service';
 import { PaymentService } from '../payment.service';
 import { RefundPaymentDto, RefundResponseDto } from '../dto/refund-payment.dto';
 import { AdminPaymentFilterDto } from '../dto/admin-payment-filter.dto';
+import { ResolveRefundDto } from '../dto/resolve-refund.dto';
 
 interface AuthenticatedUser {
     id: string;
@@ -56,6 +57,47 @@ export class RefundController {
                 amount: result.amount,
                 reason: dto.reason,
                 providerRefundId: result.providerRefundId,
+            },
+        });
+
+        return result;
+    }
+
+    /**
+     * Admin chốt tay một giao dịch REFUND đang PENDING (kết quả cổng không rõ) sau khi xác minh trên trang merchant
+     * (spec SP4b §5.3). Không gọi cổng.
+     */
+    @Patch(':id/refund-transactions/:txnId/resolve')
+    @UseGuards(RequireRecentAuthGuard)
+    @RequirePermissions('refund:manage')
+    @RateLimit({ max: 5, windowMs: 60_000 })
+    @ApiOperation({ summary: 'Chốt tay giao dịch hoàn đang PENDING (SUCCESS | FAILED) — không gọi cổng' })
+    async resolveRefundTransaction(
+        @Param('id', ParseUUIDPipe) id: string,
+        @Param('txnId', ParseUUIDPipe) txnId: string,
+        @Body() dto: ResolveRefundDto,
+        @Req() req: Request,
+    ) {
+        const admin = req.user as AuthenticatedUser;
+        const result = await this.paymentService.resolveRefundTransaction({
+            paymentId: id,
+            txnId,
+            result: dto.result,
+            note: dto.note,
+            adminUserId: admin.id,
+        });
+
+        this.auditService.log({
+            userId: admin.id,
+            action: 'payment.refund.resolve',
+            entityType: 'Payment',
+            entityId: id,
+            newValue: {
+                refundTransactionId: txnId,
+                result: dto.result,
+                note: dto.note,
+                amount: result.amount,
+                refundRequestId: result.refundRequestId,
             },
         });
 

@@ -16,6 +16,7 @@ import {
 } from '../payment-provider.interface';
 import { VNPayConfig } from './vnpay.config';
 import { VNPaySigner } from './vnpay.signer';
+import { classifyVnpayRefund, isCircuitOpenError } from '../refund-outcome';
 import type { VNPayPaymentParams, VNPayRefundParams } from './vnpay.types';
 
 @Injectable()
@@ -23,6 +24,11 @@ export class VNPayProvider implements IPaymentProvider {
     readonly name = PaymentProviderEnum.VNPAY;
     private readonly logger = new Logger(VNPayProvider.name);
     private signer: VNPaySigner | null = null;
+
+    /** API refund dùng chung timeout HTTP `VNPAY_API_TIMEOUT_MS`. */
+    get refundTimeoutMs(): number {
+        return this.config.apiTimeoutMs;
+    }
 
     constructor(
         private readonly config: VNPayConfig,
@@ -39,7 +45,6 @@ export class VNPayProvider implements IPaymentProvider {
     }
 
     createPayment(request: CreatePaymentRequest): Promise<CreatePaymentResult> {
-        const now = new Date();
         // Hạn lấy đúng payments.expired_at đã kẹp theo hạn đơn (spec SP4b §5.2), kể cả khi dựng lại URL.
         const expireDate = request.expiresAt;
 
@@ -58,7 +63,8 @@ export class VNPayProvider implements IPaymentProvider {
             vnp_Amount: vnpAmount,
             vnp_ReturnUrl: request.returnUrl,
             vnp_IpAddr: request.clientIpAddress,
-            vnp_CreateDate: VNPaySigner.formatVNDate(now),
+            // = payments.created_at cho mọi URL của payment (spec SP4b §5.3): lúc hoàn gửi lại đúng ngày này.
+            vnp_CreateDate: VNPaySigner.formatVNDate(request.createdAt),
             vnp_ExpireDate: VNPaySigner.formatVNDate(expireDate),
         };
         if (this.config.ipnUrl) {
@@ -97,11 +103,12 @@ export class VNPayProvider implements IPaymentProvider {
             vnp_Version: '2.1.0',
             vnp_Command: 'refund',
             vnp_TmnCode: this.config.tmnCode,
-            vnp_TransactionType: '02',
+            vnp_TransactionType: request.fullRefund ? '02' : '03',
             vnp_TxnRef: request.paymentId,
             vnp_Amount: request.amount.mul(100).toFixed(0),
             vnp_TransactionNo: request.providerTxnId,
-            vnp_TransactionDate: VNPaySigner.formatVNDate(now),
+            // Phải là vnp_CreateDate của lượt pay gốc (tài liệu VNPay), không phải giờ gọi hoàn.
+            vnp_TransactionDate: VNPaySigner.formatVNDate(request.originalCreatedAt),
             vnp_CreateBy: request.initiatedBy,
             vnp_CreateDate: VNPaySigner.formatVNDate(now),
             vnp_IpAddr: request.clientIpAddress,
@@ -121,23 +128,39 @@ export class VNPayProvider implements IPaymentProvider {
                 );
                 return response.data;
             });
-            const rawCode = result['vnp_ResponseCode'];
-            const rawTxnNo = result['vnp_TransactionNo'];
+            const body: Record<string, unknown> =
+                result !== null && typeof result === 'object' && !Array.isArray(result) ? result : { body: result };
+            const rawCode = body['vnp_ResponseCode'];
+            const rawTxnNo = body['vnp_TransactionNo'];
             const responseCode = typeof rawCode === 'string' || typeof rawCode === 'number' ? String(rawCode) : '';
             const providerTxnId = typeof rawTxnNo === 'string' || typeof rawTxnNo === 'number' ? String(rawTxnNo) : '';
-            const success = responseCode === '00';
+            const outcome = classifyVnpayRefund(responseCode === '' ? undefined : responseCode);
+            const success = outcome === 'SUCCEEDED';
 
             return {
+                outcome,
                 success,
                 providerRefundId: success ? providerTxnId : undefined,
                 errorCode: success ? undefined : responseCode,
                 errorMessage: success ? undefined : `VNPay refund failed: code=${responseCode}`,
-                rawResponse: result,
+                rawResponse: body,
             };
         } catch (error) {
             const err = error as Error;
+            if (isCircuitOpenError(error)) {
+                // Breaker mở: request chưa gửi ⇒ cổng chưa nhận gì, từ chối rõ ràng.
+                this.logger.warn(`VNPay refund not sent, circuit open: ${err.message}`);
+                return {
+                    outcome: 'DECLINED',
+                    success: false,
+                    errorCode: 'CIRCUIT_OPEN',
+                    errorMessage: err.message,
+                    rawResponse: { error: err.message },
+                };
+            }
             this.logger.error(`VNPay refund API failed: ${err.message}`, err.stack);
             return {
+                outcome: 'UNKNOWN',
                 success: false,
                 errorCode: 'NETWORK_ERROR',
                 errorMessage: err.message,
