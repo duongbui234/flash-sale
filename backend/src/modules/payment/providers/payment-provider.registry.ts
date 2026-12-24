@@ -5,16 +5,15 @@ import { PAYMENT_PROVIDER } from './payment-provider.token';
 import { UnsupportedPaymentProviderException } from '../exceptions/unsupported-provider.exception';
 
 /**
- * Registry pattern thay vì Factory — pickup mọi provider đã register
- * vào DI container qua multi-injection. Open/Closed: thêm provider không sửa class.
+ * Registry pattern — nhận mọi provider qua token PAYMENT_PROVIDER (PaymentModule gom bằng một factory).
+ * Open/Closed: thêm provider không sửa class.
  */
 @Injectable()
 export class PaymentProviderRegistry {
     private readonly providers = new Map<PaymentProviderEnum, IPaymentProvider>();
 
     constructor(@Inject(PAYMENT_PROVIDER) providers: IPaymentProvider[] | IPaymentProvider) {
-        // NestJS multi-injection có thể trả về single instance nếu chỉ 1 provider
-        // hoặc undefined nếu không có. Defensive normalize → array.
+        // Factory của PaymentModule trả mảng; vẫn chấp nhận một instance hay undefined. Defensive normalize → array.
         const list = Array.isArray(providers) ? providers : providers ? [providers] : [];
         for (const provider of list) {
             this.providers.set(provider.name, provider);

@@ -1,9 +1,8 @@
 /**
- * NestJS multi-injection token cho payment providers.
+ * Token cho danh sách payment providers (`IPaymentProvider[]`) mà PaymentProviderRegistry inject.
  *
- * Pattern: providers tự register với { provide: PAYMENT_PROVIDER, useExisting: VNPayProvider, multi: true }.
- * PaymentProviderRegistry inject `IPaymentProvider[]` — auto pickup mọi provider đã register.
- *
- * Lợi ích vs Factory: thêm provider không sửa Registry class (Open/Closed principle).
+ * NestJS không có multi-provider: `{ provide: PAYMENT_PROVIDER, useExisting: X, multi: true }` bị bỏ qua `multi`,
+ * provider khai sau cùng đè các provider trước ⇒ registry chỉ có một cổng. PaymentModule gom mọi cổng bằng
+ * một factory (`useFactory` + `inject`); thêm cổng = thêm vào danh sách inject, không sửa Registry class.
  */
 export const PAYMENT_PROVIDER = Symbol('PAYMENT_PROVIDER');

@@ -1,4 +1,4 @@
-import { Module, type Provider } from '@nestjs/common';
+import { Module, type Provider, type Type } from '@nestjs/common';
 import { CqrsModule } from '@nestjs/cqrs';
 import { HttpModule } from '@nestjs/axios';
 import { BullModule } from '@nestjs/bullmq';
@@ -22,6 +22,7 @@ import { RefundController } from './admin/refund.controller';
 
 import { PAYMENT_PROVIDER } from './providers/payment-provider.token';
 import { PaymentProviderRegistry } from './providers/payment-provider.registry';
+import type { IPaymentProvider } from './providers/payment-provider.interface';
 
 import { VNPayProvider } from './providers/vnpay/vnpay.provider';
 import { VNPayConfig } from './providers/vnpay/vnpay.config';
@@ -38,14 +39,21 @@ import { MockConfirmJobProcessor } from './providers/mock/mock-confirm.processor
 
 const isProd = process.env.NODE_ENV === 'production';
 
-const mockProviders: Provider[] = isProd
-    ? []
-    : [
-          MockConfig,
-          MockProvider,
-          MockConfirmJobProcessor,
-          { provide: PAYMENT_PROVIDER, useExisting: MockProvider, multi: true } as Provider,
-      ];
+const mockProviders: Provider[] = isProd ? [] : [MockConfig, MockProvider, MockConfirmJobProcessor];
+
+/**
+ * Danh sách cổng cho PaymentProviderRegistry. NestJS không có multi-provider (`multi: true` bị bỏ qua, provider
+ * khai sau cùng đè các provider trước cùng token) ⇒ gom mọi cổng bằng một factory. Mock chỉ ngoài production.
+ */
+const gatewayTokens: Type<IPaymentProvider>[] = isProd
+    ? [VNPayProvider, MoMoProvider]
+    : [VNPayProvider, MoMoProvider, MockProvider];
+
+const paymentGateways: Provider = {
+    provide: PAYMENT_PROVIDER,
+    useFactory: (...gateways: IPaymentProvider[]): IPaymentProvider[] => gateways,
+    inject: gatewayTokens,
+};
 
 const mockImports = isProd ? [] : [BullModule.registerQueue({ name: MOCK_CONFIRM_QUEUE })];
 
@@ -78,12 +86,11 @@ const mockControllers = isProd ? [] : [MockWebhookController];
         PaymentProviderRegistry,
         VNPayConfig,
         VNPayProvider,
-        { provide: PAYMENT_PROVIDER, useExisting: VNPayProvider, multi: true } as Provider,
         MoMoConfig,
         MoMoSigner,
         MoMoProvider,
-        { provide: PAYMENT_PROVIDER, useExisting: MoMoProvider, multi: true } as Provider,
         ...mockProviders,
+        paymentGateways,
     ],
     exports: [PaymentService],
 })
