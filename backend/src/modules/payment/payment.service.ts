@@ -10,6 +10,7 @@ import {
 import { EventBus } from '@nestjs/cqrs';
 import {
     OrderStatus,
+    Payment,
     PaymentProvider as PaymentProviderEnum,
     PaymentStatus,
     Prisma,
@@ -20,7 +21,10 @@ import { PaymentRepository, AdminPaymentFilter } from './payment.repository';
 import { PaymentConfig } from './payment.config';
 import { PaymentProviderRegistry } from './providers/payment-provider.registry';
 import { PaymentProviderInfoDto } from './dto/payment-provider-info.dto';
+import { WebhookVerificationResult } from './providers/payment-provider.interface';
+import { PaymentMetrics } from './payment.metrics';
 import { OrderService } from '@modules/order/order.service';
+import { ORDER_PENDING_HOLD_MS } from '@modules/order/constants/order-hold';
 import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { VoucherService } from '@modules/voucher/voucher.service';
 
@@ -87,6 +91,7 @@ export class PaymentService {
         private readonly config: PaymentConfig,
         private readonly eventBus: EventBus,
         private readonly voucherService: VoucherService,
+        private readonly metrics: PaymentMetrics,
     ) {}
 
     // ═══════════════════════════════════════════════════════════════
@@ -107,6 +112,7 @@ export class PaymentService {
                 orderNumber: true,
                 version: true,
                 shopId: true,
+                createdAt: true,
             },
         });
 
@@ -142,6 +148,17 @@ export class PaymentService {
             });
         }
 
+        // [C.2] Hạn thanh toán không vượt hạn đơn (spec SP4b §5.2). Hạn đơn = createdAt + 15'30",
+        // cùng hằng với cron order-expiry. Nhóm có đơn đã tới hạn thì không mở thanh toán nữa.
+        const now = Date.now();
+        const orderDeadlineMs = Math.min(...orders.map((o) => o.createdAt.getTime() + ORDER_PENDING_HOLD_MS));
+        if (orderDeadlineMs <= now) {
+            throw new ConflictException({
+                code: 'PAYMENT_ORDER_EXPIRED',
+                message: 'Đơn trong nhóm đã quá hạn thanh toán',
+            });
+        }
+
         // [D] DB-level idempotent check — replay existing PENDING
         const existing = await this.repo.findPendingByGroupId(dto.groupId);
         if (existing) {
@@ -154,6 +171,8 @@ export class PaymentService {
                 clientIpAddress: clientIp,
                 returnUrl: ((existing.metadata as Record<string, unknown>)?.returnUrl as string) ?? dto.returnUrl,
                 locale: dto.locale,
+                // URL dựng lại giữ hạn đã lưu, không lấy hạn mới. min() kẹp cả payment tạo trước bản sửa.
+                expiresAt: new Date(Math.min(existing.expiredAt.getTime(), orderDeadlineMs)),
             });
             return {
                 paymentId: existing.id,
@@ -181,7 +200,7 @@ export class PaymentService {
                 currencyCode,
                 provider: dto.provider,
                 status: PaymentStatus.PENDING,
-                expiredAt: new Date(Date.now() + this.config.timeoutMs),
+                expiredAt: new Date(Math.min(now + this.config.timeoutMs, orderDeadlineMs)),
                 metadata: {
                     returnUrl: dto.returnUrl,
                     locale: dto.locale,
@@ -203,6 +222,7 @@ export class PaymentService {
                 clientIpAddress: clientIp,
                 returnUrl: dto.returnUrl,
                 locale: dto.locale,
+                expiresAt: payment.expiredAt,
             });
         } catch (err) {
             const error = err as Error;
@@ -286,13 +306,9 @@ export class PaymentService {
         // LAYER 1 idempotency — status check
         if (payment.status !== PaymentStatus.PENDING) {
             this.logger.log(`Webhook for already-processed payment: ${payment.id} status=${payment.status}`);
-            // Special: app cancelled but provider charged → AUTO_REFUND alert
+            // Special: app cancelled but provider charged → ghi lại tiền đã thu, gắn needsRefund
             if ((payment.status === PaymentStatus.FAILED || payment.status === PaymentStatus.EXPIRED) && v.isSuccess) {
-                this.logger.error('AUTO_REFUND_NEEDED — payment cancelled but provider charged', {
-                    paymentId: payment.id,
-                    providerTxnId: v.providerTxnId,
-                });
-                // Phase 12: implement auto-refund queue. Phase 8: log + alert.
+                return this.recordLateSuccessOnClosedPayment(providerName, payment, v);
             }
             return WEBHOOK_RESPONSE.ALREADY_PROCESSED;
         }
@@ -331,32 +347,15 @@ export class PaymentService {
             return WEBHOOK_RESPONSE.INTERNAL_ERROR;
         }
 
+        // Thu tiền thành công mà có đơn đã rời PENDING (vd. bị huỷ do hết hạn): payment vẫn
+        // COMPLETED như cũ, đơn giữ nguyên, gắn needsRefund để admin hoàn tay (spec SP4b §5.2).
+        const needsRefund = v.isSuccess && orders.some((o) => o.status !== 'PENDING');
+
         try {
             await this.prisma.$transaction(
                 async (tx) => {
                     // LAYER 2 idempotency — INSERT PaymentTransaction with UNIQUE providerRef
-                    try {
-                        await tx.paymentTransaction.create({
-                            data: {
-                                paymentId: payment.id,
-                                type: 'WEBHOOK',
-                                status: v.isSuccess ? 'SUCCESS' : 'FAILED',
-                                amount: v.amount,
-                                providerRef: v.providerTxnId,
-                                providerCode: v.responseCode,
-                                rawRequest: v.rawData as Prisma.InputJsonValue,
-                                rawResponse: {
-                                    processedAt: new Date().toISOString(),
-                                },
-                            },
-                        });
-                    } catch (e) {
-                        const err = e as { code?: string };
-                        if (err.code === 'P2002') {
-                            throw new IdempotentReplayException(`Duplicate webhook for providerRef=${v.providerTxnId}`);
-                        }
-                        throw e;
-                    }
+                    await this.insertWebhookTransaction(tx, payment.id, v);
 
                     // LAYER 3 — UPDATE Payment với optimistic lock
                     const newStatus: PaymentStatus = v.isSuccess ? PaymentStatus.COMPLETED : PaymentStatus.FAILED;
@@ -372,6 +371,7 @@ export class PaymentService {
                             paidAt: v.isSuccess ? new Date() : undefined,
                             failedAt: !v.isSuccess ? new Date() : undefined,
                             failureCode: !v.isSuccess ? v.responseCode : undefined,
+                            ...(needsRefund ? { metadata: this.withNeedsRefund(payment.metadata) } : {}),
                             version: { increment: 1 },
                         },
                     });
@@ -413,10 +413,22 @@ export class PaymentService {
                 return WEBHOOK_RESPONSE.ALREADY_PROCESSED;
             }
             if (error instanceof ConcurrentModificationException) {
+                // Thua cron payment-expiry giữa chừng mà cổng đã thu tiền: đi đường IPN trễ (spec SP4b §5.2),
+                // nếu không "02" khiến cổng ngừng gửi và tiền đã thu không còn dấu vết để hoàn.
+                if (v.isSuccess) {
+                    const fresh = await this.repo.findById(payment.id);
+                    if (fresh && (fresh.status === PaymentStatus.EXPIRED || fresh.status === PaymentStatus.FAILED)) {
+                        return this.recordLateSuccessOnClosedPayment(providerName, fresh, v);
+                    }
+                }
                 this.logger.warn(`Concurrent modification — payment likely expired: ${payment.id}`);
                 return WEBHOOK_RESPONSE.PAYMENT_EXPIRED;
             }
             throw error; // 500, provider retry
+        }
+
+        if (needsRefund) {
+            this.reportLateSuccess(providerName, payment.id, v, 'order_not_pending');
         }
 
         // Emit domain event AFTER commit
@@ -734,6 +746,107 @@ export class PaymentService {
     }
 
     // ─── Helpers ──────────────────────────────────────────────────
+
+    /**
+     * Cổng báo thành công cho payment đã EXPIRED/FAILED (spec SP4b §5.2): tiền đã thu mà không còn
+     * đơn nào chờ. Payment giữ trạng thái; ghi dòng WEBHOOK SUCCESS với số tiền cổng báo và gắn
+     * `metadata.needsRefund` (cùng tx) để admin hoàn tay. Vẫn trả "00" như trước để cổng ngừng gửi.
+     */
+    private async recordLateSuccessOnClosedPayment(
+        providerName: PaymentProviderEnum | 'VNPAY' | 'MOCK',
+        payment: Payment,
+        v: WebhookVerificationResult,
+    ): Promise<{ rspCode: string; message: string }> {
+        try {
+            await this.prisma.$transaction(
+                async (tx) => {
+                    await this.insertWebhookTransaction(tx, payment.id, v);
+                    const update = await tx.payment.updateMany({
+                        where: { id: payment.id, status: payment.status, version: payment.version },
+                        data: { metadata: this.withNeedsRefund(payment.metadata), version: { increment: 1 } },
+                    });
+                    if (update.count === 0) {
+                        throw new ConcurrentModificationException(`Payment ${payment.id} updated concurrently`);
+                    }
+                },
+                { isolationLevel: 'ReadCommitted', timeout: 10000 },
+            );
+        } catch (error) {
+            if (error instanceof IdempotentReplayException) {
+                this.logger.log(`Idempotent replay handled: ${error.message}`);
+                return WEBHOOK_RESPONSE.ALREADY_PROCESSED;
+            }
+            if (error instanceof ConcurrentModificationException) {
+                // Lăn lại cả dòng WEBHOOK ⇒ trả lỗi để cổng gửi lại, lần sau đọc version mới.
+                this.logger.warn(`Concurrent modification on late success: ${payment.id}`);
+                return WEBHOOK_RESPONSE.INTERNAL_ERROR;
+            }
+            throw error; // 500, provider retry
+        }
+
+        this.reportLateSuccess(
+            providerName,
+            payment.id,
+            v,
+            payment.status === PaymentStatus.EXPIRED ? 'payment_expired' : 'payment_failed',
+        );
+        return WEBHOOK_RESPONSE.ALREADY_PROCESSED;
+    }
+
+    /** LAYER 2 idempotency — INSERT PaymentTransaction(WEBHOOK) với providerRef UNIQUE. */
+    private async insertWebhookTransaction(
+        tx: Prisma.TransactionClient,
+        paymentId: string,
+        v: WebhookVerificationResult,
+    ): Promise<void> {
+        try {
+            await tx.paymentTransaction.create({
+                data: {
+                    paymentId,
+                    type: 'WEBHOOK',
+                    status: v.isSuccess ? 'SUCCESS' : 'FAILED',
+                    amount: v.amount,
+                    providerRef: v.providerTxnId,
+                    providerCode: v.responseCode,
+                    rawRequest: v.rawData as Prisma.InputJsonValue,
+                    rawResponse: {
+                        processedAt: new Date().toISOString(),
+                    },
+                },
+            });
+        } catch (e) {
+            const err = e as { code?: string };
+            if (err.code === 'P2002') {
+                throw new IdempotentReplayException(`Duplicate webhook for providerRef=${v.providerTxnId}`);
+            }
+            throw e;
+        }
+    }
+
+    /** Giữ mọi khoá `metadata` sẵn có, thêm `needsRefund: true`. */
+    private withNeedsRefund(metadata: Prisma.JsonValue | null): Prisma.InputJsonObject {
+        const base =
+            metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata)
+                ? (metadata as Prisma.InputJsonObject)
+                : {};
+        return { ...base, needsRefund: true };
+    }
+
+    private reportLateSuccess(
+        providerName: PaymentProviderEnum | 'VNPAY' | 'MOCK',
+        paymentId: string,
+        v: WebhookVerificationResult,
+        reason: 'order_not_pending' | 'payment_expired' | 'payment_failed',
+    ): void {
+        this.logger.error('PAYMENT_LATE_SUCCESS — provider charged after order/payment closed, needsRefund set', {
+            paymentId,
+            provider: String(providerName),
+            providerTxnId: v.providerTxnId,
+            amount: v.amount.toString(),
+            reason,
+        });
+        this.metrics.lateSuccess.inc({ provider: String(providerName), reason });
+    }
 
     private buildOrderDescription(orders: Array<{ orderNumber: string }>): string {
         if (orders.length === 1) return `Thanh toan don hang ${orders[0].orderNumber}`;

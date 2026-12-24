@@ -102,6 +102,7 @@ const makeCreateRequest = (overrides: Partial<CreatePaymentRequest> = {}): Creat
     clientIpAddress: '127.0.0.1',
     returnUrl: 'https://app.example.com/payment/return',
     locale: 'vn',
+    expiresAt: new Date(Date.now() + 15 * 60 * 1000),
     ...overrides,
 });
 
@@ -177,6 +178,20 @@ describe('MoMoProvider', () => {
             expect(body.amount).toBe(50000);
             expect(body.requestType).toBe('captureWallet');
             expect(body.lang).toBe('vi');
+            // MoMo không nhận hạn từ request (spec SP4b §5.2): body giữ đúng bộ trường cũ.
+            expect(Object.keys(body).sort()).toEqual([
+                'amount',
+                'extraData',
+                'ipnUrl',
+                'lang',
+                'orderId',
+                'orderInfo',
+                'partnerCode',
+                'redirectUrl',
+                'requestId',
+                'requestType',
+                'signature',
+            ]);
 
             // Re-compute signature để verify khớp
             const expectedSig = signer.signCreatePayment(

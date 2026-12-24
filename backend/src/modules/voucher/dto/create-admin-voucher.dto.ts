@@ -5,6 +5,7 @@ import {
     IsNumberString,
     IsOptional,
     IsString,
+    Matches,
     Max,
     MaxLength,
     Min,
@@ -20,8 +21,14 @@ export class CreateAdminVoucherDto {
     @IsEnum(CouponKind) kind!: CouponKind;
     @IsEnum(DiscountType) type!: DiscountType;
     @IsNumberString() discountValue!: string;
-    @IsNumberString() @IsOptional() minOrderValue?: string;
-    @IsNumberString() @IsOptional() maxDiscount?: string;
+    @IsNumberString()
+    @Matches(/^\d+$/, { message: '$property must be an integer number string' })
+    @IsOptional()
+    minOrderValue?: string;
+    @IsNumberString()
+    @Matches(/^\d+$/, { message: '$property must be an integer number string' })
+    @IsOptional()
+    maxDiscount?: string;
     @IsInt() @Min(0) @Max(10_000_000) usageLimit!: number;
     @IsInt() @Min(0) @Max(100) perUserLimit!: number;
     @IsDateString() startDate!: string;

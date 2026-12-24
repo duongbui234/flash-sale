@@ -1,10 +1,31 @@
-import { ConflictException, GoneException, Injectable, NotFoundException, Logger } from '@nestjs/common';
+import {
+    BadRequestException,
+    ConflictException,
+    GoneException,
+    Injectable,
+    NotFoundException,
+    Logger,
+} from '@nestjs/common';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { CouponKind, Prisma } from 'src/generated/prisma/client';
 import { VoucherRepository } from './voucher.repository';
 import { DiscountCalculator } from './discount-calculator';
 import { VOUCHER_ERROR_CODE, WALLET_EXPIRY_DAYS } from './constants/voucher-errors';
 import { toVoucherResponseDto, toWalletEntryDto } from './voucher.mapper';
+
+/**
+ * Voucher FIXED_AMOUNT: discountValue là tiền nên phải là số nguyên đồng (QĐ4b-16).
+ * PERCENTAGE giữ nhận số lẻ (12.5%); tiền giảm ra đồng chẵn nhờ DiscountCalculator làm tròn xuống.
+ * Kiểm ở service vì luật phụ thuộc trường `type` (DTO chỉ kiểm từng trường).
+ */
+function assertFixedAmountIsInteger(dto: { type: string; discountValue: string }): void {
+    if (dto.type === 'FIXED_AMOUNT' && !/^\d+$/.test(dto.discountValue)) {
+        throw new BadRequestException({
+            code: VOUCHER_ERROR_CODE.AMOUNT_NOT_INTEGER,
+            message: 'discountValue phải là số nguyên đồng khi type = FIXED_AMOUNT',
+        });
+    }
+}
 
 @Injectable()
 export class VoucherService {
@@ -375,6 +396,7 @@ export class VoucherService {
         ownedShopId: string,
         dto: import('./dto/create-seller-voucher.dto').CreateSellerVoucherDto,
     ) {
+        assertFixedAmountIsInteger(dto);
         // 1. Create campaign owned by shop (single-coupon campaign for MVP)
         const campaign = await this.prisma.campaign.create({
             data: {
@@ -507,6 +529,7 @@ export class VoucherService {
     }
 
     async createAdminVoucher(_adminId: string, dto: import('./dto/create-admin-voucher.dto').CreateAdminVoucherDto) {
+        assertFixedAmountIsInteger(dto);
         let campaignId = dto.campaignId;
         if (!campaignId) {
             const camp = await this.prisma.campaign.create({

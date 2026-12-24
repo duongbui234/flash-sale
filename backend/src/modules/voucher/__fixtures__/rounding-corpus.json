@@ -1,0 +1,27 @@
+{
+    "description": "Tiền giảm của voucher PERCENTAGE: subtotal × discountValue / 100, làm tròn xuống tới đồng (ROUND_DOWN, 0 chữ số lẻ) rồi mới so maxDiscount (spec SP4b §5.6, QĐ4b-10). Corpus so Node với Go.",
+    "cases": [
+        {
+            "name": "12.5% của 99999 ⇒ 12499",
+            "subtotal": "99999",
+            "discountValue": "12.5",
+            "maxDiscount": null,
+            "expected": "12499"
+        },
+        { "name": "10% của 15 ⇒ 1", "subtotal": "15", "discountValue": "10", "maxDiscount": null, "expected": "1" },
+        {
+            "name": "33% của 100 với maxDiscount 30 ⇒ 30",
+            "subtotal": "100",
+            "discountValue": "33",
+            "maxDiscount": "30",
+            "expected": "30"
+        },
+        {
+            "name": "làm tròn trước khi so maxDiscount: 12.5% của 1001, max 125 ⇒ 125",
+            "subtotal": "1001",
+            "discountValue": "12.5",
+            "maxDiscount": "125",
+            "expected": "125"
+        }
+    ]
+}

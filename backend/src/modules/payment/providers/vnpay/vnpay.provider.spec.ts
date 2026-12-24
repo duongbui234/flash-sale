@@ -41,6 +41,7 @@ const baseRequest: CreatePaymentRequest = {
     clientIpAddress: '127.0.0.1',
     returnUrl: 'https://example.com/return',
     locale: 'vn',
+    expiresAt: new Date('2026-12-24T03:10:00.000Z'),
 };
 
 describe('VNPayProvider', () => {
@@ -96,13 +97,14 @@ describe('VNPayProvider', () => {
             expect(result.paymentUrl).toContain('vnp_Amount=5000000');
         });
 
-        it('sets expiresAt 15 minutes from now', async () => {
-            const before = Date.now();
+        it('vnp_ExpireDate = request.expiresAt (hạn đã kẹp theo hạn đơn), không tự đặt now + 15 phút', async () => {
             const { provider } = makeProvider();
-            const result = await provider.createPayment(baseRequest);
-            const after = Date.now();
-            expect(result.expiresAt!.getTime()).toBeGreaterThanOrEqual(before + 14 * 60 * 1000);
-            expect(result.expiresAt!.getTime()).toBeLessThanOrEqual(after + 15 * 60 * 1000 + 1000);
+            const expiresAt = new Date('2026-12-24T03:10:00.000Z');
+            const result = await provider.createPayment({ ...baseRequest, expiresAt });
+            const params = new URL(result.paymentUrl).searchParams;
+            // 03:10 UTC = 10:10 giờ VN
+            expect(params.get('vnp_ExpireDate')).toBe('20261224101000');
+            expect(result.expiresAt).toEqual(expiresAt);
         });
     });
 

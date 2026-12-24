@@ -16,6 +16,11 @@ export interface CreatePaymentRequest {
     /** URL FE redirect SAU khi user pay xong (display only, không xử lý logic) */
     returnUrl: string;
     locale?: 'vn' | 'en';
+    /**
+     * Hạn thanh toán = `payments.expired_at` (đã kẹp không vượt hạn đơn, spec SP4b §5.2).
+     * VNPay gửi làm `vnp_ExpireDate`; MoMo không gửi trường hạn (chỉ đặt hạn cục bộ).
+     */
+    expiresAt: Date;
 }
 
 export interface RefundRequest {

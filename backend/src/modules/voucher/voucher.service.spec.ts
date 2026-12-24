@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
-import { ConflictException, GoneException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, GoneException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { mockDeep, DeepMockProxy } from 'jest-mock-extended';
 import { Prisma } from 'src/generated/prisma/client';
@@ -891,6 +891,44 @@ describe('VoucherService', () => {
                 expect.objectContaining({ data: expect.objectContaining({ name: 'Custom Name' }) }),
             );
         });
+
+        it('FIXED_AMOUNT discountValue "5000.5" ⇒ 400 VOUCHER_AMOUNT_NOT_INTEGER, không tạo gì', async () => {
+            const err = await service
+                .createSellerVoucher('user-1', 'shop-1', { ...dto, type: 'FIXED_AMOUNT', discountValue: '5000.5' })
+                .catch((e: unknown) => e);
+
+            expect(err).toBeInstanceOf(BadRequestException);
+            expect((err as BadRequestException).getResponse()).toEqual({
+                code: 'VOUCHER_AMOUNT_NOT_INTEGER',
+                message: 'discountValue phải là số nguyên đồng khi type = FIXED_AMOUNT',
+            });
+            expect(prisma.campaign.create).not.toHaveBeenCalled();
+            expect(prisma.coupon.create).not.toHaveBeenCalled();
+        });
+
+        it('FIXED_AMOUNT discountValue "5000" ⇒ qua', async () => {
+            prisma.campaign.create.mockResolvedValue({ id: 'camp-new' } as any);
+            prisma.coupon.create.mockResolvedValue(makeCoupon({ shopId: 'shop-1', code: 'SHOP-PROMO' }));
+
+            await service.createSellerVoucher('user-1', 'shop-1', {
+                ...dto,
+                type: 'FIXED_AMOUNT',
+                discountValue: '5000',
+            });
+
+            expect(prisma.coupon.create).toHaveBeenCalled();
+        });
+
+        it('PERCENTAGE discountValue "12.5" ⇒ qua', async () => {
+            prisma.campaign.create.mockResolvedValue({ id: 'camp-new' } as any);
+            prisma.coupon.create.mockResolvedValue(makeCoupon({ shopId: 'shop-1', code: 'SHOP-PROMO' }));
+
+            await service.createSellerVoucher('user-1', 'shop-1', { ...dto, discountValue: '12.5' });
+
+            expect(prisma.coupon.create).toHaveBeenCalledWith(
+                expect.objectContaining({ data: expect.objectContaining({ discountValue: D('12.5') }) }),
+            );
+        });
     });
 
     // ── updateVoucherForOwner ───────────────────────────────────────────────
@@ -1106,6 +1144,46 @@ describe('VoucherService', () => {
                 expect.objectContaining({
                     data: expect.objectContaining({ campaignId: 'existing-camp' }),
                 }),
+            );
+        });
+
+        it.each(['DISCOUNT', 'SHIPPING'] as const)(
+            'FIXED_AMOUNT (%s) discountValue "5000.5" ⇒ 400 VOUCHER_AMOUNT_NOT_INTEGER, không tạo gì',
+            async (kind) => {
+                const err = await service
+                    .createAdminVoucher('admin-1', { ...dto, kind, type: 'FIXED_AMOUNT', discountValue: '5000.5' })
+                    .catch((e: unknown) => e);
+
+                expect(err).toBeInstanceOf(BadRequestException);
+                expect((err as BadRequestException).getResponse()).toEqual({
+                    code: 'VOUCHER_AMOUNT_NOT_INTEGER',
+                    message: 'discountValue phải là số nguyên đồng khi type = FIXED_AMOUNT',
+                });
+                expect(prisma.campaign.create).not.toHaveBeenCalled();
+                expect(prisma.coupon.create).not.toHaveBeenCalled();
+            },
+        );
+
+        it('FIXED_AMOUNT discountValue "5000" ⇒ qua', async () => {
+            prisma.coupon.create.mockResolvedValue(makeCoupon({ code: 'PLATFORM10' }));
+
+            await service.createAdminVoucher('admin-1', {
+                ...dto,
+                campaignId: 'existing-camp',
+                type: 'FIXED_AMOUNT',
+                discountValue: '5000',
+            });
+
+            expect(prisma.coupon.create).toHaveBeenCalled();
+        });
+
+        it('PERCENTAGE discountValue "12.5" ⇒ qua', async () => {
+            prisma.coupon.create.mockResolvedValue(makeCoupon({ code: 'PLATFORM10' }));
+
+            await service.createAdminVoucher('admin-1', { ...dto, campaignId: 'existing-camp', discountValue: '12.5' });
+
+            expect(prisma.coupon.create).toHaveBeenCalledWith(
+                expect.objectContaining({ data: expect.objectContaining({ discountValue: D('12.5') }) }),
             );
         });
     });

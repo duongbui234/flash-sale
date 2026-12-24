@@ -5,7 +5,6 @@ import {
     IsArray,
     IsInt,
     IsNotEmpty,
-    IsNumber,
     IsObject,
     IsOptional,
     IsString,
@@ -41,12 +40,12 @@ export class CreateSkuDto {
     sku!: string;
 
     @ApiProperty({ example: 25000000 })
-    @IsNumber()
+    @IsInt()
     @Min(0)
     price!: number;
 
     @ApiProperty({ example: 27000000 })
-    @IsNumber()
+    @IsInt()
     @Min(0)
     originalPrice!: number;
 

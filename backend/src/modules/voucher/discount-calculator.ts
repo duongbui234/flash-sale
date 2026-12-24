@@ -137,7 +137,8 @@ export class DiscountCalculator {
 
     private computeDiscountAmount(c: CouponSnapshot, subtotal: Prisma.Decimal): Prisma.Decimal {
         if (c.type === 'PERCENTAGE') {
-            const raw = subtotal.mul(c.discountValue).div(100);
+            // Làm tròn xuống tới đồng trước khi so maxDiscount (QĐ4b-10), để tổng đơn ra số nguyên đồng.
+            const raw = subtotal.mul(c.discountValue).div(100).toDecimalPlaces(0, Prisma.Decimal.ROUND_DOWN);
             return c.maxDiscount && raw.gt(c.maxDiscount) ? c.maxDiscount : raw;
         }
         // FIXED_AMOUNT

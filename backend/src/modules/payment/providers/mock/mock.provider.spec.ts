@@ -28,6 +28,7 @@ const baseRequest: CreatePaymentRequest = {
     orderDescription: 'Mock order',
     clientIpAddress: '127.0.0.1',
     returnUrl: 'https://frontend.test/payment/return',
+    expiresAt: new Date(Date.now() + 15 * 60 * 1000),
 };
 
 describe('MockProvider', () => {

@@ -40,7 +40,8 @@ export class VNPayProvider implements IPaymentProvider {
 
     createPayment(request: CreatePaymentRequest): Promise<CreatePaymentResult> {
         const now = new Date();
-        const expireDate = new Date(now.getTime() + 15 * 60 * 1000);
+        // Hạn lấy đúng payments.expired_at đã kẹp theo hạn đơn (spec SP4b §5.2), kể cả khi dựng lại URL.
+        const expireDate = request.expiresAt;
 
         // CRITICAL: amount × 100 (VNPay smallest unit)
         const vnpAmount = request.amount.mul(100).toFixed(0);

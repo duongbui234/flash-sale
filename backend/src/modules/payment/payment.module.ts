@@ -13,6 +13,7 @@ import { PaymentService } from './payment.service';
 import { PaymentRepository } from './payment.repository';
 import { PaymentConfig } from './payment.config';
 import { PaymentExpiryService } from './payment-expiry.service';
+import { PaymentMetrics } from './payment.metrics';
 
 import { PaymentController } from './payment.controller';
 import { VNPayWebhookController } from './webhooks/vnpay-webhook.controller';
@@ -73,6 +74,7 @@ const mockControllers = isProd ? [] : [MockWebhookController];
         PaymentRepository,
         PaymentConfig,
         PaymentExpiryService,
+        PaymentMetrics,
         PaymentProviderRegistry,
         VNPayConfig,
         VNPayProvider,

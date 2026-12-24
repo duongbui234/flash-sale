@@ -4,6 +4,7 @@ import { PrismaService } from 'src/core/database/prisma.service';
 import { OrderStatus } from 'src/generated/prisma/client';
 import { OrderService } from './order.service';
 import { isWorkerOff } from 'src/common/workers-off';
+import { GRACE_PERIOD_SECONDS, ORDER_PENDING_HOLD_MS, PENDING_TIMEOUT_MINUTES } from './constants/order-hold';
 
 // ============================================================================
 // OrderExpiryService — auto-cancel PENDING orders quá 15 phút.
@@ -18,8 +19,6 @@ import { isWorkerOff } from 'src/common/workers-off';
 // Transition chạy inside outer tx → atomic batch.
 // ============================================================================
 
-const PENDING_TIMEOUT_MINUTES = 15;
-const GRACE_PERIOD_SECONDS = 30;
 const BATCH_LIMIT = 100;
 
 @Injectable()
@@ -41,7 +40,7 @@ export class OrderExpiryService {
             // Compute cutoff timestamp ở app side. Pass Date qua Prisma bind → cast TIMESTAMP đúng.
             // KHÔNG dùng `INTERVAL '$1 minutes'` trong raw SQL — Postgres không parse được parameter
             // bind trong INTERVAL literal (error 42P18: could not determine data type of parameter).
-            const cutoffMs = Date.now() - (PENDING_TIMEOUT_MINUTES * 60 + GRACE_PERIOD_SECONDS) * 1000;
+            const cutoffMs = Date.now() - ORDER_PENDING_HOLD_MS;
             const cutoff = new Date(cutoffMs);
 
             const result = await this.prisma.$transaction(

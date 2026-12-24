@@ -22,6 +22,14 @@ import { WEBHOOK_RESPONSE } from './payment.constants';
 import { ConcurrentModificationException } from './exceptions/concurrent-modification.exception';
 import { IdempotentReplayException } from './exceptions/idempotent-replay.exception';
 import { RefundFailedException } from './exceptions/refund-failed.exception';
+import { PaymentMetrics } from './payment.metrics';
+import { VNPayProvider } from './providers/vnpay/vnpay.provider';
+import { VNPaySigner } from './providers/vnpay/vnpay.signer';
+import type { VNPayConfig } from './providers/vnpay/vnpay.config';
+import type { CircuitBreakerService } from 'src/resilience/circuit-breaker.service';
+
+// Hạn giữ đơn PENDING của cron order-expiry: 15 phút + 30 giây ân hạn.
+const ORDER_HOLD_MS = (15 * 60 + 30) * 1000;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -36,6 +44,7 @@ function makeOrder(overrides: Record<string, unknown> = {}) {
         shopId: 'shop-1',
         groupId: 'grp-1',
         items: [{ skuId: 'sku-1', quantity: 1 }],
+        createdAt: new Date(),
         ...overrides,
     };
 }
@@ -74,6 +83,7 @@ describe('PaymentService', () => {
     let config: Partial<PaymentConfig>;
     let eventBus: DeepMockProxy<EventBus>;
     let voucherService: DeepMockProxy<VoucherService>;
+    let lateSuccessInc: jest.Mock<(labels: { provider: string; reason: string }) => void>;
 
     let mockProvider: any;
 
@@ -88,6 +98,7 @@ describe('PaymentService', () => {
         config = { timeoutMs: 15 * 60 * 1000, timeoutMinutes: 15, expiryBatchSize: 10, expiryLockTtlSeconds: 60 };
         eventBus = mockDeep<EventBus>();
         voucherService = mockDeep<VoucherService>();
+        lateSuccessInc = jest.fn<(labels: { provider: string; reason: string }) => void>();
 
         // jest.fn<() => any> avoids 'never' inference in strict-mode jest-mock-extended
         const createPaymentMock = jest.fn<() => any>();
@@ -125,6 +136,7 @@ describe('PaymentService', () => {
                 { provide: PaymentConfig, useValue: config },
                 { provide: EventBus, useValue: eventBus },
                 { provide: VoucherService, useValue: voucherService },
+                { provide: PaymentMetrics, useValue: { lateSuccess: { inc: lateSuccessInc } } },
             ],
         }).compile();
 
@@ -299,6 +311,128 @@ describe('PaymentService', () => {
             const createCall = mockProvider.createPayment.mock.calls[0][0];
             expect(createCall.orderDescription).not.toContain('(+');
         });
+
+        // ─── Kẹp hạn thanh toán theo hạn đơn (spec SP4b §5.2) ─────────────────
+        describe('hạn thanh toán không vượt hạn đơn', () => {
+            const T = new Date('2026-12-24T10:00:00.000Z').getTime();
+
+            beforeEach(() => {
+                jest.spyOn(Date, 'now').mockReturnValue(T);
+                repo.findPendingByGroupId.mockResolvedValue(null);
+                prisma.payment.create.mockImplementation(((args: { data: { expiredAt: Date } }) =>
+                    Promise.resolve(makePayment({ expiredAt: args.data.expiredAt }))) as any);
+                prisma.paymentTransaction.create.mockResolvedValue({} as any);
+            });
+
+            it('expiredAt = min(now + timeoutMs, hạn sớm nhất của các đơn): hạn đơn sớm hơn', async () => {
+                // Đơn sớm nhất tạo lúc T-10', hạn = T-10'+15'30" = T+5'30" < T+15'.
+                prisma.order.findMany.mockResolvedValue([
+                    makeOrder({ id: 'order-1', createdAt: new Date(T - 5 * 60_000) }),
+                    makeOrder({ id: 'order-2', createdAt: new Date(T - 10 * 60_000) }),
+                ] as any);
+                const deadline = new Date(T - 10 * 60_000 + ORDER_HOLD_MS);
+
+                const result = await service.createPayment(baseInput);
+
+                expect(prisma.payment.create).toHaveBeenCalledWith(
+                    expect.objectContaining({ data: expect.objectContaining({ expiredAt: deadline }) }),
+                );
+                expect(mockProvider.createPayment.mock.calls[0][0].expiresAt).toEqual(deadline);
+                expect(result.expiredAt).toEqual(deadline);
+            });
+
+            it('expiredAt = min(now + timeoutMs, hạn sớm nhất của các đơn): timeout sớm hơn', async () => {
+                // Đơn vừa tạo: hạn = T+15'30" > T+15' ⇒ giữ now + timeoutMs.
+                prisma.order.findMany.mockResolvedValue([makeOrder({ createdAt: new Date(T) })] as any);
+                const timeoutAt = new Date(T + 15 * 60_000);
+
+                await service.createPayment(baseInput);
+
+                expect(prisma.payment.create).toHaveBeenCalledWith(
+                    expect.objectContaining({ data: expect.objectContaining({ expiredAt: timeoutAt }) }),
+                );
+                expect(mockProvider.createPayment.mock.calls[0][0].expiresAt).toEqual(timeoutAt);
+            });
+
+            it('đọc createdAt của đơn để tính hạn', async () => {
+                prisma.order.findMany.mockResolvedValue([makeOrder({ createdAt: new Date(T) })] as any);
+
+                await service.createPayment(baseInput);
+
+                expect(prisma.order.findMany).toHaveBeenCalledWith(
+                    expect.objectContaining({ select: expect.objectContaining({ createdAt: true }) }),
+                );
+            });
+
+            it('nhóm có đơn đã quá hạn ⇒ 409 PAYMENT_ORDER_EXPIRED, không tạo payment', async () => {
+                prisma.order.findMany.mockResolvedValue([
+                    makeOrder({ id: 'order-1', createdAt: new Date(T - 60_000) }),
+                    makeOrder({ id: 'order-2', createdAt: new Date(T - 16 * 60_000) }),
+                ] as any);
+
+                const err = await service.createPayment(baseInput).catch((e: unknown) => e);
+
+                expect(err).toBeInstanceOf(ConflictException);
+                expect((err as ConflictException).getResponse()).toEqual(
+                    expect.objectContaining({ code: 'PAYMENT_ORDER_EXPIRED' }),
+                );
+                expect(prisma.payment.create).not.toHaveBeenCalled();
+                expect(mockProvider.createPayment).not.toHaveBeenCalled();
+            });
+
+            it('hạn đơn đúng bằng bây giờ ⇒ 409 PAYMENT_ORDER_EXPIRED', async () => {
+                prisma.order.findMany.mockResolvedValue([makeOrder({ createdAt: new Date(T - ORDER_HOLD_MS) })] as any);
+
+                await expect(service.createPayment(baseInput)).rejects.toThrow(ConflictException);
+                expect(prisma.payment.create).not.toHaveBeenCalled();
+            });
+
+            it('nhóm có đơn đã quá hạn ⇒ 409 kể cả khi còn payment PENDING (không dựng lại URL)', async () => {
+                prisma.order.findMany.mockResolvedValue([makeOrder({ createdAt: new Date(T - 16 * 60_000) })] as any);
+                repo.findPendingByGroupId.mockResolvedValue(makePayment());
+
+                await expect(service.createPayment(baseInput)).rejects.toThrow(ConflictException);
+                expect(mockProvider.createPayment).not.toHaveBeenCalled();
+            });
+
+            it('replay PENDING giữ ngày: URL VNPay dựng lại có vnp_ExpireDate = expired_at', async () => {
+                const expiredAt = new Date(T + 4 * 60_000);
+                prisma.order.findMany.mockResolvedValue([makeOrder({ createdAt: new Date(T - 5 * 60_000) })] as any);
+                repo.findPendingByGroupId.mockResolvedValue(makePayment({ expiredAt }));
+                const vnpay = new VNPayProvider(
+                    {
+                        tmnCode: 'VNPAYTESTCODE',
+                        hashSecret: 'test-hash-secret-for-vnpay',
+                        baseUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+                        ipnUrl: '',
+                        locale: 'vn',
+                    } as VNPayConfig,
+                    {} as any,
+                    {} as CircuitBreakerService,
+                );
+                registry.get.mockReturnValue(vnpay);
+
+                const result = await service.createPayment(baseInput);
+
+                const params = new URL(result.paymentUrl).searchParams;
+                expect(params.get('vnp_ExpireDate')).toBe(VNPaySigner.formatVNDate(expiredAt));
+                expect(params.get('vnp_ExpireDate')).not.toBe(VNPaySigner.formatVNDate(new Date(T + 15 * 60_000)));
+                expect(result.expiredAt).toEqual(expiredAt);
+                expect(prisma.payment.create).not.toHaveBeenCalled();
+            });
+
+            it('replay payment cũ (trước bản sửa) có expired_at vượt hạn đơn ⇒ URL kẹp về hạn đơn', async () => {
+                const created = T - 5 * 60_000;
+                prisma.order.findMany.mockResolvedValue([makeOrder({ createdAt: new Date(created) })] as any);
+                repo.findPendingByGroupId.mockResolvedValue(makePayment({ expiredAt: new Date(T + 15 * 60_000) }));
+
+                await service.createPayment(baseInput);
+
+                expect(mockProvider.createPayment.mock.calls[0][0].expiresAt).toEqual(
+                    new Date(created + ORDER_HOLD_MS),
+                );
+            });
+        });
     });
 
     // ─── handleWebhook ──────────────────────────────────────────────────────────
@@ -340,17 +474,232 @@ describe('PaymentService', () => {
             expect(result).toEqual(WEBHOOK_RESPONSE.ALREADY_PROCESSED);
         });
 
-        it('logs AUTO_REFUND_NEEDED when FAILED payment gets success webhook', async () => {
-            repo.findById.mockResolvedValue(makePayment({ status: PaymentStatus.FAILED }));
-            // verifyWebhook returns isSuccess=true
-            const result = await service.handleWebhook('VNPAY', validPayload);
-            expect(result).toEqual(WEBHOOK_RESPONSE.ALREADY_PROCESSED);
+        // ─── IPN trễ cho payment EXPIRED/FAILED (spec SP4b §5.2) ────────────────
+        describe.each([
+            [PaymentStatus.EXPIRED, 'payment_expired'],
+            [PaymentStatus.FAILED, 'payment_failed'],
+        ] as const)('IPN thành công, payment %s', (status, reason) => {
+            const lateMetadata = { returnUrl: 'https://example.com/return', idempotencyKey: 'key-1' };
+
+            beforeEach(() => {
+                repo.findById.mockResolvedValue(makePayment({ status, version: 3, metadata: lateMetadata }));
+            });
+
+            it(`payment giữ ${status}, needsRefund = true, có dòng WEBHOOK SUCCESS, trả "00"`, async () => {
+                const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+
+                const result = await service.handleWebhook('VNPAY', validPayload);
+
+                expect(result).toEqual(WEBHOOK_RESPONSE.ALREADY_PROCESSED);
+                expect(result.rspCode).toBe('00');
+                expect(prisma.paymentTransaction.create).toHaveBeenCalledWith({
+                    data: expect.objectContaining({
+                        paymentId: 'pay-1',
+                        type: 'WEBHOOK',
+                        status: 'SUCCESS',
+                        amount: new Prisma.Decimal('100000'),
+                        providerRef: 'txn-abc',
+                        providerCode: '00',
+                    }),
+                });
+                expect(prisma.payment.updateMany).toHaveBeenCalledTimes(1);
+                const update = prisma.payment.updateMany.mock.calls[0][0] as any;
+                expect(update.where).toEqual({ id: 'pay-1', status, version: 3 });
+                expect(update.data).toEqual({
+                    metadata: { ...lateMetadata, needsRefund: true },
+                    version: { increment: 1 },
+                });
+                expect(update.data.status).toBeUndefined();
+                expect(orderService.transition).not.toHaveBeenCalled();
+                expect(eventBus.publish).not.toHaveBeenCalled();
+                expect(lateSuccessInc).toHaveBeenCalledWith({ provider: 'VNPAY', reason });
+                expect(errorSpy).toHaveBeenCalled();
+            });
+
+            it('ghi số tiền cổng báo dù khác số của payment', async () => {
+                mockProvider.verifyWebhook.mockReturnValue({
+                    isValid: true,
+                    paymentId: 'pay-1',
+                    providerTxnId: 'txn-abc',
+                    amount: new Prisma.Decimal('90000'),
+                    isSuccess: true,
+                    responseCode: '00',
+                    rawData: validPayload,
+                });
+
+                await service.handleWebhook('VNPAY', validPayload);
+
+                expect(prisma.paymentTransaction.create).toHaveBeenCalledWith({
+                    data: expect.objectContaining({ amount: new Prisma.Decimal('90000') }),
+                });
+            });
+
+            it('IPN lặp lại (P2002) ⇒ "00" Already processed, không ghi cờ lần hai, không tăng metric', async () => {
+                prisma.paymentTransaction.create.mockRejectedValue({ code: 'P2002' });
+
+                const result = await service.handleWebhook('VNPAY', validPayload);
+
+                expect(result).toEqual(WEBHOOK_RESPONSE.ALREADY_PROCESSED);
+                expect(prisma.payment.updateMany).not.toHaveBeenCalled();
+                expect(lateSuccessInc).not.toHaveBeenCalled();
+            });
+
+            it('payment bị đổi giữa chừng (CAS thua) ⇒ 99 để cổng gửi lại, không tăng metric', async () => {
+                prisma.payment.updateMany.mockResolvedValue({ count: 0 });
+
+                const result = await service.handleWebhook('VNPAY', validPayload);
+
+                expect(result).toEqual(WEBHOOK_RESPONSE.INTERNAL_ERROR);
+                expect(lateSuccessInc).not.toHaveBeenCalled();
+            });
+
+            it('lỗi DB khác khi ghi dòng WEBHOOK ⇒ ném ra (500, cổng gửi lại)', async () => {
+                prisma.paymentTransaction.create.mockRejectedValue(new Error('DB down'));
+
+                await expect(service.handleWebhook('VNPAY', validPayload)).rejects.toThrow('DB down');
+                expect(lateSuccessInc).not.toHaveBeenCalled();
+            });
+
+            it('IPN thất bại ⇒ như cũ: "00" Already processed, không ghi gì', async () => {
+                mockProvider.verifyWebhook.mockReturnValue({
+                    isValid: true,
+                    paymentId: 'pay-1',
+                    providerTxnId: 'txn-abc',
+                    amount: new Prisma.Decimal('100000'),
+                    isSuccess: false,
+                    responseCode: '24',
+                    rawData: validPayload,
+                });
+
+                const result = await service.handleWebhook('VNPAY', validPayload);
+
+                expect(result).toEqual(WEBHOOK_RESPONSE.ALREADY_PROCESSED);
+                expect(prisma.paymentTransaction.create).not.toHaveBeenCalled();
+                expect(prisma.payment.updateMany).not.toHaveBeenCalled();
+                expect(lateSuccessInc).not.toHaveBeenCalled();
+            });
         });
 
-        it('returns ALREADY_PROCESSED when EXPIRED payment gets success webhook', async () => {
-            repo.findById.mockResolvedValue(makePayment({ status: PaymentStatus.EXPIRED }));
+        it('payment COMPLETED nhận IPN thành công lần nữa ⇒ như cũ, không ghi gì', async () => {
+            repo.findById.mockResolvedValue(makePayment({ status: PaymentStatus.COMPLETED }));
+
             const result = await service.handleWebhook('VNPAY', validPayload);
+
             expect(result).toEqual(WEBHOOK_RESPONSE.ALREADY_PROCESSED);
+            expect(prisma.paymentTransaction.create).not.toHaveBeenCalled();
+            expect(lateSuccessInc).not.toHaveBeenCalled();
+        });
+
+        // ─── IPN thành công khi đơn không còn PENDING (spec SP4b §5.2) ──────────
+        it('IPN thành công, đơn đã CANCELLED ⇒ payment COMPLETED, metadata.needsRefund = true, metric reason=order_not_pending, đơn vẫn CANCELLED', async () => {
+            const metadata = { returnUrl: 'https://example.com/return', idempotencyKey: 'key-1' };
+            repo.findById.mockResolvedValue(makePayment({ metadata }));
+            prisma.order.findMany.mockResolvedValue([makeOrder({ status: 'CANCELLED' })] as any);
+            const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+
+            const result = await service.handleWebhook('VNPAY', validPayload);
+
+            expect(result).toEqual(WEBHOOK_RESPONSE.SUCCESS);
+            const update = prisma.payment.updateMany.mock.calls[0][0] as any;
+            expect(update.data.status).toBe(PaymentStatus.COMPLETED);
+            expect(update.data.metadata).toEqual({ ...metadata, needsRefund: true });
+            expect(orderService.transition).not.toHaveBeenCalled();
+            expect(lateSuccessInc).toHaveBeenCalledWith({ provider: 'VNPAY', reason: 'order_not_pending' });
+            expect(errorSpy).toHaveBeenCalled();
+        });
+
+        it('IPN thành công, một đơn PENDING một đơn CANCELLED ⇒ đơn PENDING sang PAID, needsRefund = true', async () => {
+            repo.findById.mockResolvedValue(makePayment());
+            prisma.order.findMany.mockResolvedValue([
+                makeOrder({ id: 'order-1', status: 'PENDING' }),
+                makeOrder({ id: 'order-2', status: 'CANCELLED' }),
+            ] as any);
+
+            await service.handleWebhook('VNPAY', validPayload);
+
+            expect(orderService.transition).toHaveBeenCalledTimes(1);
+            expect(orderService.transition).toHaveBeenCalledWith(
+                expect.objectContaining({ orderId: 'order-1', toStatus: 'PAID' }),
+            );
+            const update = prisma.payment.updateMany.mock.calls[0][0] as any;
+            expect(update.data.metadata).toEqual(expect.objectContaining({ needsRefund: true }));
+            expect(lateSuccessInc).toHaveBeenCalledTimes(1);
+        });
+
+        it('IPN thành công, mọi đơn PENDING ⇒ không đụng metadata, không tăng metric', async () => {
+            repo.findById.mockResolvedValue(makePayment());
+
+            await service.handleWebhook('VNPAY', validPayload);
+
+            const update = prisma.payment.updateMany.mock.calls[0][0] as any;
+            expect(update.data.status).toBe(PaymentStatus.COMPLETED);
+            expect(update.data).not.toHaveProperty('metadata');
+            expect(lateSuccessInc).not.toHaveBeenCalled();
+        });
+
+        it('IPN thất bại, đơn đã CANCELLED ⇒ không gắn needsRefund', async () => {
+            repo.findById.mockResolvedValue(makePayment());
+            prisma.order.findMany.mockResolvedValue([makeOrder({ status: 'CANCELLED' })] as any);
+            mockProvider.verifyWebhook.mockReturnValue({
+                isValid: true,
+                paymentId: 'pay-1',
+                providerTxnId: 'txn-abc',
+                amount: new Prisma.Decimal('100000'),
+                isSuccess: false,
+                responseCode: '24',
+                rawData: validPayload,
+            });
+
+            await service.handleWebhook('VNPAY', validPayload);
+
+            const update = prisma.payment.updateMany.mock.calls[0][0] as any;
+            expect(update.data).not.toHaveProperty('metadata');
+            expect(lateSuccessInc).not.toHaveBeenCalled();
+        });
+
+        it('IPN thành công thua cron payment-expiry giữa chừng ⇒ đọc lại payment EXPIRED, gắn needsRefund, trả "00"', async () => {
+            repo.findById
+                .mockResolvedValueOnce(makePayment({ version: 1 }))
+                .mockResolvedValueOnce(makePayment({ status: PaymentStatus.EXPIRED, version: 2 }));
+            prisma.payment.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+
+            const result = await service.handleWebhook('VNPAY', validPayload);
+
+            expect(result).toEqual(WEBHOOK_RESPONSE.ALREADY_PROCESSED);
+            const lateUpdate = prisma.payment.updateMany.mock.calls[1][0] as any;
+            expect(lateUpdate.where).toEqual({ id: 'pay-1', status: PaymentStatus.EXPIRED, version: 2 });
+            expect(lateUpdate.data.metadata).toEqual(expect.objectContaining({ needsRefund: true }));
+            expect(lateSuccessInc).toHaveBeenCalledWith({ provider: 'VNPAY', reason: 'payment_expired' });
+        });
+
+        it('IPN thất bại thua cron payment-expiry ⇒ như cũ PAYMENT_EXPIRED, không đọc lại', async () => {
+            repo.findById.mockResolvedValue(makePayment());
+            prisma.payment.updateMany.mockResolvedValue({ count: 0 });
+            mockProvider.verifyWebhook.mockReturnValue({
+                isValid: true,
+                paymentId: 'pay-1',
+                providerTxnId: 'txn-abc',
+                amount: new Prisma.Decimal('100000'),
+                isSuccess: false,
+                responseCode: '24',
+                rawData: validPayload,
+            });
+
+            const result = await service.handleWebhook('VNPAY', validPayload);
+
+            expect(result).toEqual(WEBHOOK_RESPONSE.PAYMENT_EXPIRED);
+            expect(repo.findById).toHaveBeenCalledTimes(1);
+        });
+
+        it('tx IPN bị lăn lại ⇒ không tăng metric order_not_pending', async () => {
+            repo.findById.mockResolvedValue(makePayment());
+            prisma.order.findMany.mockResolvedValue([makeOrder({ status: 'CANCELLED' })] as any);
+            prisma.payment.updateMany.mockResolvedValue({ count: 0 });
+
+            const result = await service.handleWebhook('VNPAY', validPayload);
+
+            expect(result).toEqual(WEBHOOK_RESPONSE.PAYMENT_EXPIRED);
+            expect(lateSuccessInc).not.toHaveBeenCalled();
         });
 
         it('returns AMOUNT_MISMATCH when amount differs', async () => {
