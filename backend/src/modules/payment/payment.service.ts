@@ -23,7 +23,12 @@ import { PaymentRepository, AdminPaymentFilter } from './payment.repository';
 import { PaymentConfig } from './payment.config';
 import { PaymentProviderRegistry } from './providers/payment-provider.registry';
 import { PaymentProviderInfoDto } from './dto/payment-provider-info.dto';
-import { RefundRequest, RefundResult, WebhookVerificationResult } from './providers/payment-provider.interface';
+import {
+    IPaymentProvider,
+    RefundRequest,
+    RefundResult,
+    WebhookVerificationResult,
+} from './providers/payment-provider.interface';
 import { PaymentMetrics } from './payment.metrics';
 import { AuditService } from 'src/core/audit/audit.service';
 import { OrderService } from '@modules/order/order.service';
@@ -606,6 +611,10 @@ export class PaymentService {
         }
         const fullRefund = payment.refundedAmount.equals(0) && amount.equals(payment.amount);
 
+        // Tra cổng trước khi giữ tiền: provider không đăng ký ⇒ lỗi registry ngay, chưa có REFUND PENDING
+        // hay số giữ nào phải nhả (spec SP4b §5.3 "request chưa gửi").
+        const provider = this.registry.get(payment.provider);
+
         // Tx 1 — giành quyền: CAS theo version + trạng thái, cộng trước số định hoàn, ghi REFUND PENDING.
         const refundTxn = await this.prisma.$transaction(
             async (tx) => {
@@ -643,7 +652,7 @@ export class PaymentService {
         );
 
         // Provider refund call OUTSIDE tx (slow API, 5-30s)
-        const result = await this.sendProviderRefund(payment, refundTxn.id, {
+        const result = await this.sendProviderRefund(provider, payment, refundTxn.id, {
             paymentId: payment.id,
             providerTxnId,
             amount,
@@ -742,11 +751,11 @@ export class PaymentService {
      * không phải UNKNOWN. Provider ném lỗi (trái hợp đồng) sau khi đã gửi ⇒ UNKNOWN.
      */
     private async sendProviderRefund(
+        provider: IPaymentProvider,
         payment: Payment,
         refundTxnId: string,
         request: Omit<RefundRequest, 'originalCreatedAt'>,
     ): Promise<RefundResult> {
-        const provider = this.registry.get(payment.provider);
         let originalCreatedAt: Date;
         try {
             originalCreatedAt = await this.originalPaymentDate(payment);

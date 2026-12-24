@@ -33,7 +33,14 @@ export class RefundController {
     @UseGuards(RequireRecentAuthGuard)
     @RequirePermissions('payment:refund')
     @RateLimit({ max: 5, windowMs: 60_000 })
-    @ApiOperation({ summary: 'Full refund payment — Phase 8 không support partial' })
+    @ApiOperation({
+        summary: 'Admin hoàn phần còn lại của payment (cộng dồn sau các lượt hoàn từng đơn)',
+        description:
+            'Hoàn amount − refunded_amount và chuyển các đơn PAID sang REFUNDED. Payment có metadata.needsRefund: ' +
+            'COMPLETED ⇒ chỉ hoàn tiền các đơn CANCELLED chưa hoàn và không có yêu cầu hoàn PENDING (đơn PAID giữ nguyên); ' +
+            'EXPIRED/FAILED ⇒ hoàn hết phần còn lại. ' +
+            'Một lượt hoàn đang PENDING ⇒ 409 REFUND_IN_PROGRESS; kết quả cổng không rõ ⇒ 502, chốt tay qua route resolve.',
+    })
     async refund(
         @Param('id', ParseUUIDPipe) id: string,
         @Body() dto: RefundPaymentDto,

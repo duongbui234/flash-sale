@@ -24,6 +24,7 @@ import { WEBHOOK_RESPONSE } from './payment.constants';
 import { ConcurrentModificationException } from './exceptions/concurrent-modification.exception';
 import { IdempotentReplayException } from './exceptions/idempotent-replay.exception';
 import { RefundFailedException } from './exceptions/refund-failed.exception';
+import { UnsupportedPaymentProviderException } from './exceptions/unsupported-provider.exception';
 import { PaymentMetrics } from './payment.metrics';
 import { VNPayProvider } from './providers/vnpay/vnpay.provider';
 import { VNPaySigner } from './providers/vnpay/vnpay.signer';
@@ -1172,6 +1173,23 @@ describe('PaymentService', () => {
             expect(refundTxns()).toHaveLength(0);
             expect(state.payment.refundedAmount.toString()).toBe('0');
             expect(prisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('provider chưa đăng ký ⇒ lỗi registry trước khi giữ tiền: không REFUND, refunded_amount giữ nguyên, không mở tx', async () => {
+            registry.get.mockImplementation((name: any) => {
+                throw new UnsupportedPaymentProviderException(String(name), ['MOMO']);
+            });
+
+            const err = await service.refund(baseInput).catch((e: unknown) => e);
+
+            expect(err).toBeInstanceOf(UnsupportedPaymentProviderException);
+            expect(errorCode(err)).toBe('UNSUPPORTED_PROVIDER');
+            expect(registry.get).toHaveBeenCalledWith('VNPAY');
+            expect(refundTxns()).toHaveLength(0);
+            expect(state.payment.refundedAmount.toString()).toBe('0');
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+            expect(prisma.payment.updateMany).not.toHaveBeenCalled();
+            expect(mockProvider.refund).not.toHaveBeenCalled();
         });
 
         it('ghi REFUND PENDING trước khi gọi cổng, kèm refundRequestId và targetOrderId trong rawRequest', async () => {
