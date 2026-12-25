@@ -432,6 +432,20 @@ describe('FlashSaleOrderService', () => {
             );
         });
 
+        it('mỗi đơn là một nhóm thanh toán riêng (groupId UUID)', async () => {
+            redisMock.get.mockResolvedValueOnce(JSON.stringify(makeMeta())).mockResolvedValueOnce('1');
+
+            await service.placeOrder(USER_ID, CAMPAIGN_ID, makeDto());
+            await service.placeOrder(USER_ID, CAMPAIGN_ID, makeDto());
+
+            const groupIds = tx.order.create.mock.calls.map(([args]) => args.data.groupId);
+            expect(groupIds).toEqual([
+                expect.stringMatching(/^[0-9a-f-]{36}$/),
+                expect.stringMatching(/^[0-9a-f-]{36}$/),
+            ]);
+            expect(groupIds[0]).not.toBe(groupIds[1]);
+        });
+
         it('campaign vừa đóng: 400 CampaignNotActive, không tạo đơn, không cộng lại Redis, báo khách', async () => {
             inventorySync.lockCampaignStatus.mockResolvedValue(FlashSaleCampaignStatus.ENDED);
 

@@ -281,6 +281,8 @@ export class FlashSaleOrderService {
             const order = await tx.order.create({
                 data: {
                     orderNumber: this.generateOrderNumber(),
+                    // POST /payments tìm đơn theo nhóm: không có groupId thì đơn không trả tiền được.
+                    groupId: randomUUID(),
                     userId,
                     shopId: flashItem.sku.product.shopId,
                     shopName: shop?.name ?? '',

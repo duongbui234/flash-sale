@@ -1,5 +1,5 @@
 /**
- * Flash Sale — các luồng chạy cùng lúc không được làm lệch kho (spec SP5 §5).
+ * Flash Sale — các luồng chạy cùng lúc không được làm lệch kho, và đơn trả tiền được (spec SP5 §5).
  *
  * Mỗi SKU có một bất biến: flashSaleStock + flashSaleReserved + flashSaleSold = ngân sách ban đầu,
  * và không số nào âm. Mua, quản trị (thêm/xoá item, lên lịch, huỷ) và đối soát đều phải khoá dòng
@@ -23,6 +23,7 @@ import { FlashSaleInventorySyncService } from 'src/modules/flash-sale/order/flas
 import { FlashSaleOrderService } from 'src/modules/flash-sale/order/flash-sale-order.service';
 import { FlashSaleReconcileService } from 'src/modules/flash-sale/workers/flash-sale-reconcile.service';
 import { FlashSaleProcessor } from 'src/modules/flash-sale/workers/flash-sale.processor';
+import { PaymentService } from 'src/modules/payment/payment.service';
 import { FlashSaleCampaignStatus, OrderStatus } from 'src/generated/prisma/client';
 
 // Fixed IDs từ seed-test.ts
@@ -59,6 +60,7 @@ describe('Flash Sale races (integration)', () => {
     let inventorySync: FlashSaleInventorySyncService;
     let processor: FlashSaleProcessor;
     let queue: Queue;
+    let paymentService: PaymentService;
 
     beforeAll(async () => {
         const moduleRef: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -73,6 +75,7 @@ describe('Flash Sale races (integration)', () => {
         inventorySync = moduleRef.get(FlashSaleInventorySyncService);
         processor = moduleRef.get(FlashSaleProcessor);
         queue = moduleRef.get<Queue>(getQueueToken(FLASH_SALE_QUEUE));
+        paymentService = moduleRef.get(PaymentService);
 
         const featureFlags = moduleRef.get(FeatureFlagsService);
         const flag = await featureFlags.get('flash_sale_kill_switch');
@@ -245,6 +248,32 @@ describe('Flash Sale races (integration)', () => {
             }
             expect(sold).toBeGreaterThan(0); // nếu 0 thì test không đua gì cả
         });
+    });
+
+    // ── Thanh toán ───────────────────────────────────────────────────
+
+    it('đơn flash sale trả tiền được: tạo thanh toán theo nhóm, cổng xác nhận thì đơn PAID', async () => {
+        const { campaignId, skuId } = await createActive(5);
+        const order = await buy(campaignId, skuId, 0);
+        expect(order.groupId).not.toBeNull();
+
+        const payment = await paymentService.createPayment({
+            userId: order.userId,
+            dto: { groupId: order.groupId!, provider: 'MOCK', returnUrl: 'http://localhost:3000/payment/result' },
+            clientIp: '127.0.0.1',
+            userAgent: 'jest',
+            idempotencyKey: randomUUID(),
+        });
+        expect(payment.amount.toString()).toBe('100000');
+
+        // Cổng MOCK tự xác nhận qua job nền sau MOCK_PAYMENT_DELAY_MS.
+        let status = order.status;
+        for (let i = 0; i < 100 && status === OrderStatus.PENDING; i++) {
+            await sleep(100);
+            status = (await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).status;
+        }
+        expect(status).toBe(OrderStatus.PAID);
+        expect(await pools(skuId)).toEqual({ stock: 0, reserved: 4, sold: 1 });
     });
 
     // ── Quản trị ↔ quản trị ──────────────────────────────────────────
