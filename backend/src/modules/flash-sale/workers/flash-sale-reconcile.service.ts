@@ -9,7 +9,7 @@ import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { FLASH_SALE_ROUTING_KEYS } from '@modules/flash-sale/constants/flash-sale-events';
 import { INVENTORY_ROUTING_KEYS } from '@modules/stock/constants/inventory-events';
 
-import { FlashSaleCampaignRepository } from '../campaign/flash-sale-campaign.repository';
+import { FlashSaleCampaignRepository, type CampaignWithItems } from '../campaign/flash-sale-campaign.repository';
 import { FlashSaleGateway } from '../realtime/flash-sale.gateway';
 import { CampaignNotFoundException } from '../exceptions/flash-sale.exceptions';
 import { FLASH_SALE_QUEUE, REDIS_CLEANUP_BATCH_SIZE } from '../flash-sale.constants';
@@ -82,6 +82,7 @@ export class FlashSaleReconcileService {
      *      → giữ invariant `flashSaleStock + flashSaleReserved + flashSaleSold = const`.
      *   3. UPDATE `FlashSaleCampaign.status` → ENDED (nếu chưa).
      *   Bước 1–3 cùng 1 tx giữ khóa campaign; chạy lại khi đã ENDED thì không nhả kho lần 2.
+     *   DRAFT (job kết thúc mồ côi) và CANCELLED (đã trả hết kho lúc huỷ): không làm gì, report rỗng.
      *   4. Cleanup mọi Redis key thuộc campaign (SCAN + batch DEL 100 keys/lần).
      *   5. Remove repeatable BullMQ job xử lý queue.
      *   6. Broadcast `campaign_ended` qua Socket.IO room `campaign:{id}`.
@@ -93,6 +94,15 @@ export class FlashSaleReconcileService {
     async reconcile(campaignId: string): Promise<ReconciliationReport> {
         const campaign = await this.repo.findById(campaignId);
         if (!campaign) throw new CampaignNotFoundException(campaignId);
+
+        // Từ SCHEDULED trở đi items không đổi nữa, nên danh sách vừa đọc dùng được tới cuối. DRAFT thì
+        // admin còn sửa được: nhả kho theo danh sách đọc ngoài khoá là trả hai lần.
+        if (
+            campaign.status === FlashSaleCampaignStatus.DRAFT ||
+            campaign.status === FlashSaleCampaignStatus.CANCELLED
+        ) {
+            return this.skipReconcile(campaign);
+        }
 
         this.logger.log(`Reconcile start campaign=${campaignId} (${campaign.items.length} items)`);
 
@@ -143,9 +153,10 @@ export class FlashSaleReconcileService {
         //   addItems:    stock -= A, reserved += A
         //   each sale:   reserved -= q, sold += q
         //   reconcile:   sold = đơn thật, stock += (A - đơn thật), reserved -= (A - đơn thật)
-        await this.prisma.$transaction(
+        const reconciled = await this.prisma.$transaction(
             async (tx) => {
                 const lockedStatus = await this.inventorySync.lockCampaignStatus(tx, campaignId, 'update');
+                if (lockedStatus === FlashSaleCampaignStatus.CANCELLED) return false; // huỷ xen giữa
                 // Đối soát chạy lại (admin trigger) sau khi đã ENDED: chỉ sửa bộ đếm, không nhả kho lần 2.
                 const alreadyEnded = lockedStatus === FlashSaleCampaignStatus.ENDED;
 
@@ -211,9 +222,12 @@ export class FlashSaleReconcileService {
                     eventType: FLASH_SALE_ROUTING_KEYS.CAMPAIGN_ENDED,
                     payload: { campaignId, affectedProductIds },
                 });
+                return true;
             },
             { timeout: 30_000 },
         );
+
+        if (!reconciled) return this.skipReconcile(campaign);
 
         // 4. Cleanup Redis keys (batch DEL).
         await this.archiveRedisKeys(
@@ -237,6 +251,18 @@ export class FlashSaleReconcileService {
         return report;
     }
 
+    /** Campaign không có gì để đối soát: không ghi DB, không chạm Redis, không broadcast. */
+    private skipReconcile(campaign: CampaignWithItems): ReconciliationReport {
+        this.logger.warn(`Reconcile skip: campaign ${campaign.id} chưa bán hoặc đã huỷ`);
+        return {
+            campaignId: campaign.id,
+            campaignName: campaign.name,
+            items: [],
+            totalDiscrepancies: 0,
+            reconciledAt: new Date().toISOString(),
+        };
+    }
+
     /**
      * Xoá toàn bộ Redis key thuộc 1 campaign sau khi reconcile xong.
      *
@@ -250,13 +276,16 @@ export class FlashSaleReconcileService {
      *
      * Tại sao DEL theo batch 100 keys: 1 DEL với 1000+ keys cũng blocking.
      *
+     * Meta xoá TRƯỚC khi SCAN: Lua mua hàng thấy meta mất là từ chối, nên không lượt mua nào tạo
+     * thêm user_limit (key không có TTL) sau khi SCAN đã đi qua.
+     *
      * @param campaignId - UUID campaign
      * @param skuIds - List SKU đã add vào campaign (để build stock keys)
      */
     private async archiveRedisKeys(campaignId: string, skuIds: string[]): Promise<void> {
         const redis = this.redisService.getClient();
+        await redis.del(FlashSaleRedisKeys.campaign(campaignId));
         const knownKeys: string[] = [
-            FlashSaleRedisKeys.campaign(campaignId),
             FlashSaleRedisKeys.queue(campaignId),
             ...skuIds.map((sku) => FlashSaleRedisKeys.stock(campaignId, sku)),
         ];

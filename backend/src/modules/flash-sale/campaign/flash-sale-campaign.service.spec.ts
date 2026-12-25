@@ -19,6 +19,7 @@ import {
 import { CreateCampaignDto } from '../dto/create-campaign.dto';
 import { AddItemsDto } from '../dto/add-items.dto';
 import { FLASH_SALE_QUEUE } from '../flash-sale.constants';
+import { FlashSaleInventorySyncService } from '../order/flash-sale-inventory-sync.service';
 import { getQueueToken } from '@nestjs/bullmq';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -84,6 +85,8 @@ describe('FlashSaleCampaignService', () => {
     let redisService: DeepMockProxy<RedisService>;
     let auditService: DeepMockProxy<AuditService>;
     let outbox: DeepMockProxy<OutboxWriterService>;
+    let inventorySync: DeepMockProxy<FlashSaleInventorySyncService>;
+    let tx: DeepMockProxy<Prisma.TransactionClient>;
 
     let flashSaleQueue: any;
 
@@ -93,6 +96,10 @@ describe('FlashSaleCampaignService', () => {
         redisService = mockDeep<RedisService>();
         auditService = mockDeep<AuditService>();
         outbox = mockDeep<OutboxWriterService>();
+        inventorySync = mockDeep<FlashSaleInventorySyncService>();
+        // Mọi thao tác ghi chạy trong tx; ca nào cần tx riêng thì tự đặt lại.
+        tx = mockDeep<Prisma.TransactionClient>();
+        prisma.$transaction.mockImplementation(async (fn: (t: Prisma.TransactionClient) => Promise<unknown>) => fn(tx));
         flashSaleQueue = {
             add: jest.fn().mockResolvedValue({}),
             getJob: jest.fn().mockResolvedValue(null),
@@ -108,6 +115,7 @@ describe('FlashSaleCampaignService', () => {
                 { provide: RedisService, useValue: redisService },
                 { provide: AuditService, useValue: auditService },
                 { provide: OutboxWriterService, useValue: outbox },
+                { provide: FlashSaleInventorySyncService, useValue: inventorySync },
                 { provide: getQueueToken(FLASH_SALE_QUEUE), useValue: flashSaleQueue },
             ],
         }).compile();
@@ -201,9 +209,9 @@ describe('FlashSaleCampaignService', () => {
     describe('update', () => {
         it('updates DRAFT campaign metadata', async () => {
             const campaign = makeCampaign();
-            repo.findById.mockResolvedValue(campaign);
+            repo.findByIdInTx.mockResolvedValue(campaign);
             const updated = { ...campaign, name: 'Updated Name' };
-            prisma.flashSaleCampaign.update.mockResolvedValue(updated);
+            tx.flashSaleCampaign.update.mockResolvedValue(updated);
 
             const result = await service.update(CAMPAIGN_ID, { name: 'Updated Name' });
 
@@ -211,26 +219,26 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('throws CampaignNotFoundException when campaign not found', async () => {
-            repo.findById.mockResolvedValue(null);
+            repo.findByIdInTx.mockResolvedValue(null);
 
             await expect(service.update(CAMPAIGN_ID, {})).rejects.toThrow(CampaignNotFoundException);
         });
 
         it('throws BadRequestException when campaign is not DRAFT', async () => {
-            repo.findById.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.SCHEDULED }));
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.SCHEDULED }));
 
             await expect(service.update(CAMPAIGN_ID, {})).rejects.toThrow(BadRequestException);
         });
 
         it('throws BadRequestException when update results in startTime >= endTime', async () => {
             const now = new Date();
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             // Return campaign where startTime >= endTime after update
             const updated = makeCampaign({
                 startTime: new Date(now.getTime() + 60_000),
                 endTime: new Date(now.getTime() + 60_000),
             });
-            prisma.flashSaleCampaign.update.mockResolvedValue(updated);
+            tx.flashSaleCampaign.update.mockResolvedValue(updated);
 
             await expect(service.update(CAMPAIGN_ID, {})).rejects.toThrow(BadRequestException);
         });
@@ -240,18 +248,22 @@ describe('FlashSaleCampaignService', () => {
 
     describe('addItems', () => {
         function setupAddItemsTx(
-            skuOverrides: Partial<{ price: Prisma.Decimal; inventory: { flashSaleStock: number } | null }> = {},
+            overrides: Partial<{ price: Prisma.Decimal; inventory: { flashSaleStock: number } | null }> = {},
         ) {
             prisma.$transaction.mockImplementation(async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
                 const tx = mockDeep<Prisma.TransactionClient>();
                 tx.productSku.findUnique.mockResolvedValue({
                     id: SKU_ID,
                     productId: 'product-1',
-                    price: new Prisma.Decimal('150000'),
-                    inventory: { flashSaleStock: 100 },
-                    ...skuOverrides,
+                    price: overrides.price ?? new Prisma.Decimal('150000'),
                 } as never);
-                tx.inventory.update.mockResolvedValue({} as never);
+                // Như DB: UPDATE có điều kiện chỉ ăn dòng khi ngân sách còn đủ.
+                const inventory = overrides.inventory === undefined ? { flashSaleStock: 100 } : overrides.inventory;
+                tx.inventory.updateMany.mockImplementation(((args: Prisma.InventoryUpdateManyArgs) => {
+                    const need = (args.where?.flashSaleStock as { gte: number }).gte;
+                    return Promise.resolve({ count: inventory && inventory.flashSaleStock >= need ? 1 : 0 });
+                }) as never);
+                tx.inventory.findUnique.mockResolvedValue(inventory as never);
                 outbox.writeEvent.mockResolvedValue(undefined);
                 tx.flashSaleItem.create.mockResolvedValue(makeItem());
                 return fn(tx);
@@ -263,7 +275,7 @@ describe('FlashSaleCampaignService', () => {
         };
 
         it('creates flash sale items for a DRAFT campaign', async () => {
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             setupAddItemsTx();
 
             const result = await service.addItems(CAMPAIGN_ID, validDto);
@@ -272,19 +284,19 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('throws CampaignNotFoundException when campaign not found', async () => {
-            repo.findById.mockResolvedValue(null);
+            repo.findByIdInTx.mockResolvedValue(null);
 
             await expect(service.addItems(CAMPAIGN_ID, validDto)).rejects.toThrow(CampaignNotFoundException);
         });
 
         it('throws BadRequestException when campaign is not DRAFT', async () => {
-            repo.findById.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.ACTIVE }));
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.ACTIVE }));
 
             await expect(service.addItems(CAMPAIGN_ID, validDto)).rejects.toThrow(BadRequestException);
         });
 
         it('throws BadRequestException when SKU not found in DB', async () => {
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             prisma.$transaction.mockImplementation(async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
                 const tx = mockDeep<Prisma.TransactionClient>();
                 tx.productSku.findUnique.mockResolvedValue(null);
@@ -295,14 +307,14 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('throws FlashSalePriceInvalidException when flashPrice >= sku price', async () => {
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             setupAddItemsTx({ price: new Prisma.Decimal('80000') }); // flashPrice=100000 > sku=80000
 
             await expect(service.addItems(CAMPAIGN_ID, validDto)).rejects.toThrow(FlashSalePriceInvalidException);
         });
 
         it('throws FlashSalePriceInvalidException when flashPrice is zero', async () => {
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             const dto: AddItemsDto = {
                 items: [{ skuId: SKU_ID, flashSalePrice: '0', allocatedStock: 5 }],
             };
@@ -312,30 +324,35 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('throws FlashSaleStockInsufficientException when flashSaleStock < allocatedStock', async () => {
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             setupAddItemsTx({ inventory: { flashSaleStock: 3 } }); // 3 < 5 requested
 
-            await expect(service.addItems(CAMPAIGN_ID, validDto)).rejects.toThrow(FlashSaleStockInsufficientException);
+            const err = await service.addItems(CAMPAIGN_ID, validDto).catch((e: unknown) => e);
+
+            expect(err).toBeInstanceOf(FlashSaleStockInsufficientException);
+            expect((err as FlashSaleStockInsufficientException).getResponse()).toMatchObject({
+                requested: 5,
+                available: 3,
+            });
         });
 
         it('throws FlashSaleStockInsufficientException when inventory is null', async () => {
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             setupAddItemsTx({ inventory: null });
 
             await expect(service.addItems(CAMPAIGN_ID, validDto)).rejects.toThrow(FlashSaleStockInsufficientException);
         });
 
         it('throws ConflictException on duplicate SKU in campaign (P2002)', async () => {
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             prisma.$transaction.mockImplementation(async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
                 const tx = mockDeep<Prisma.TransactionClient>();
                 tx.productSku.findUnique.mockResolvedValue({
                     id: SKU_ID,
                     productId: 'product-1',
                     price: new Prisma.Decimal('150000'),
-                    inventory: { flashSaleStock: 100 },
                 } as never);
-                tx.inventory.update.mockResolvedValue({} as never);
+                tx.inventory.updateMany.mockResolvedValue({ count: 1 });
                 outbox.writeEvent.mockResolvedValue(undefined);
                 const p2002 = new Prisma.PrismaClientKnownRequestError('Unique', {
                     code: 'P2002',
@@ -349,16 +366,15 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('rethrows non-P2002 errors from flashSaleItem.create (line 302)', async () => {
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             prisma.$transaction.mockImplementation(async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
                 const tx = mockDeep<Prisma.TransactionClient>();
                 tx.productSku.findUnique.mockResolvedValue({
                     id: SKU_ID,
                     productId: 'product-1',
                     price: new Prisma.Decimal('150000'),
-                    inventory: { flashSaleStock: 100 },
                 } as never);
-                tx.inventory.update.mockResolvedValue({} as never);
+                tx.inventory.updateMany.mockResolvedValue({ count: 1 });
                 outbox.writeEvent.mockResolvedValue(undefined);
                 tx.flashSaleItem.create.mockRejectedValue(new Error('Unexpected DB error'));
                 return fn(tx);
@@ -373,7 +389,7 @@ describe('FlashSaleCampaignService', () => {
     describe('removeItem', () => {
         it('removes item and reverses inventory pre-allocation', async () => {
             const item = makeItem();
-            repo.findById.mockResolvedValue(makeCampaign({ items: [item] as never }));
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ items: [item] as never }));
             prisma.$transaction.mockImplementation(async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
                 const tx = mockDeep<Prisma.TransactionClient>();
                 tx.productSku.findUniqueOrThrow.mockResolvedValue({ productId: 'product-1' } as never);
@@ -387,19 +403,19 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('throws CampaignNotFoundException when campaign not found', async () => {
-            repo.findById.mockResolvedValue(null);
+            repo.findByIdInTx.mockResolvedValue(null);
 
             await expect(service.removeItem(CAMPAIGN_ID, 'item-1')).rejects.toThrow(CampaignNotFoundException);
         });
 
         it('throws BadRequestException when campaign is not DRAFT', async () => {
-            repo.findById.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.SCHEDULED }));
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.SCHEDULED }));
 
             await expect(service.removeItem(CAMPAIGN_ID, 'item-1')).rejects.toThrow(BadRequestException);
         });
 
         it('throws BadRequestException when item not found in campaign', async () => {
-            repo.findById.mockResolvedValue(makeCampaign({ items: [] }));
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ items: [] }));
 
             await expect(service.removeItem(CAMPAIGN_ID, 'non-existent-item')).rejects.toThrow(BadRequestException);
         });
@@ -413,10 +429,8 @@ describe('FlashSaleCampaignService', () => {
         }
 
         it('transitions DRAFT → SCHEDULED and enqueues 3 BullMQ jobs', async () => {
-            repo.findById.mockResolvedValue(makeCampaignWithItem());
-            prisma.flashSaleCampaign.update.mockResolvedValue(
-                makeCampaign({ status: FlashSaleCampaignStatus.SCHEDULED }),
-            );
+            repo.findByIdInTx.mockResolvedValue(makeCampaignWithItem());
+            tx.flashSaleCampaign.update.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.SCHEDULED }));
 
             const result = await service.schedule(CAMPAIGN_ID);
 
@@ -425,26 +439,26 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('throws CampaignNotFoundException when campaign not found', async () => {
-            repo.findById.mockResolvedValue(null);
+            repo.findByIdInTx.mockResolvedValue(null);
 
             await expect(service.schedule(CAMPAIGN_ID)).rejects.toThrow(CampaignNotFoundException);
         });
 
         it('throws BadRequestException (state machine) when SCHEDULED → SCHEDULED', async () => {
-            repo.findById.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.SCHEDULED }));
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.SCHEDULED }));
 
             await expect(service.schedule(CAMPAIGN_ID)).rejects.toThrow(BadRequestException);
         });
 
         it('throws BadRequestException when campaign has no items', async () => {
-            repo.findById.mockResolvedValue(makeCampaign({ items: [] }));
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ items: [] }));
 
             await expect(service.schedule(CAMPAIGN_ID)).rejects.toThrow(BadRequestException);
         });
 
         it('throws FlashSaleScheduleTooSoonException when startTime < 5 minutes away', async () => {
             const now = new Date();
-            repo.findById.mockResolvedValue(
+            repo.findByIdInTx.mockResolvedValue(
                 makeCampaign({
                     items: [makeItem()] as never,
                     startTime: new Date(now.getTime() + 60_000), // 1 min from now (< 5 min)
@@ -456,8 +470,8 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('enqueues jobs with deterministic jobIds for deduplication', async () => {
-            repo.findById.mockResolvedValue(makeCampaignWithItem());
-            prisma.flashSaleCampaign.update.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaignWithItem());
+            tx.flashSaleCampaign.update.mockResolvedValue(makeCampaign());
 
             await service.schedule(CAMPAIGN_ID);
 
@@ -479,8 +493,8 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('logs audit when scheduled', async () => {
-            repo.findById.mockResolvedValue(makeCampaignWithItem());
-            prisma.flashSaleCampaign.update.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaignWithItem());
+            tx.flashSaleCampaign.update.mockResolvedValue(makeCampaign());
 
             await service.schedule(CAMPAIGN_ID);
 
@@ -494,7 +508,7 @@ describe('FlashSaleCampaignService', () => {
 
     describe('cancel', () => {
         it('cancels a DRAFT campaign', async () => {
-            repo.findById.mockResolvedValue(makeCampaign({ items: [makeItem()] as never }));
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ items: [makeItem()] as never }));
             prisma.$transaction.mockImplementation(async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
                 const tx = mockDeep<Prisma.TransactionClient>();
                 tx.productSku.findMany.mockResolvedValue([{ id: SKU_ID, productId: 'product-1' }] as never);
@@ -510,7 +524,7 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('cancels a SCHEDULED campaign', async () => {
-            repo.findById.mockResolvedValue(
+            repo.findByIdInTx.mockResolvedValue(
                 makeCampaign({ status: FlashSaleCampaignStatus.SCHEDULED, items: [makeItem()] as never }),
             );
             prisma.$transaction.mockImplementation(async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
@@ -528,25 +542,25 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('throws CampaignNotFoundException when campaign not found', async () => {
-            repo.findById.mockResolvedValue(null);
+            repo.findByIdInTx.mockResolvedValue(null);
 
             await expect(service.cancel(CAMPAIGN_ID)).rejects.toThrow(CampaignNotFoundException);
         });
 
         it('throws BadRequestException (state machine) when ACTIVE → CANCELLED invalid', async () => {
-            repo.findById.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.ACTIVE }));
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.ACTIVE }));
 
             await expect(service.cancel(CAMPAIGN_ID)).rejects.toThrow(BadRequestException);
         });
 
         it('throws BadRequestException when ENDED → CANCELLED invalid (terminal state)', async () => {
-            repo.findById.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.ENDED }));
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.ENDED }));
 
             await expect(service.cancel(CAMPAIGN_ID)).rejects.toThrow(BadRequestException);
         });
 
         it('logs audit on cancellation', async () => {
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             prisma.$transaction.mockImplementation(async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
                 const tx = mockDeep<Prisma.TransactionClient>();
                 tx.productSku.findMany.mockResolvedValue([] as never);
@@ -562,7 +576,7 @@ describe('FlashSaleCampaignService', () => {
         });
 
         it('does not throw when removeScheduledJobs fails (best-effort, line 540)', async () => {
-            repo.findById.mockResolvedValue(makeCampaign());
+            repo.findByIdInTx.mockResolvedValue(makeCampaign());
             prisma.$transaction.mockImplementation(async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
                 const tx = mockDeep<Prisma.TransactionClient>();
                 tx.productSku.findMany.mockResolvedValue([] as never);
@@ -574,6 +588,75 @@ describe('FlashSaleCampaignService', () => {
 
             // Should NOT throw — error is caught and logged as warn
             await expect(service.cancel(CAMPAIGN_ID)).resolves.toBeDefined();
+        });
+    });
+
+    // ── Khoá campaign ─────────────────────────────────────────────────
+
+    describe('khoá campaign trước khi đọc trạng thái', () => {
+        const itemId = 'item-uuid-1';
+        const actions: Array<[string, () => Promise<unknown>]> = [
+            ['update', () => service.update(CAMPAIGN_ID, {})],
+            ['addItems', () => service.addItems(CAMPAIGN_ID, { items: [] })],
+            ['removeItem', () => service.removeItem(CAMPAIGN_ID, itemId)],
+            ['schedule', () => service.schedule(CAMPAIGN_ID)],
+            ['cancel', () => service.cancel(CAMPAIGN_ID)],
+        ];
+
+        it.each(actions)('%s: FOR UPDATE rồi đọc lại campaign, cùng một tx', async (_name, run) => {
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ items: [makeItem()] as never }));
+            tx.productSku.findUniqueOrThrow.mockResolvedValue({ productId: 'product-1' } as never);
+            tx.productSku.findMany.mockResolvedValue([] as never);
+            tx.flashSaleCampaign.update.mockResolvedValue(makeCampaign());
+
+            await run();
+
+            expect(inventorySync.lockCampaignStatus).toHaveBeenCalledWith(tx, CAMPAIGN_ID, 'update');
+            expect(repo.findByIdInTx).toHaveBeenCalledWith(tx, CAMPAIGN_ID);
+            expect(inventorySync.lockCampaignStatus.mock.invocationCallOrder[0]).toBeLessThan(
+                repo.findByIdInTx.mock.invocationCallOrder.at(-1)!,
+            );
+        });
+
+        it.each(actions)('%s: campaign đang bán thì từ chối ngay, không xếp hàng sau người mua', async (_name, run) => {
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ status: FlashSaleCampaignStatus.ACTIVE }));
+
+            await expect(run()).rejects.toThrow(BadRequestException);
+
+            expect(inventorySync.lockCampaignStatus).not.toHaveBeenCalled();
+        });
+
+        it('trạng thái đổi trong lúc chờ khoá: xét theo bản đọc sau khoá', async () => {
+            repo.findByIdInTx
+                .mockResolvedValueOnce(makeCampaign())
+                .mockResolvedValueOnce(makeCampaign({ status: FlashSaleCampaignStatus.CANCELLED }));
+
+            await expect(service.cancel(CAMPAIGN_ID)).rejects.toThrow(BadRequestException);
+
+            expect(tx.flashSaleCampaign.update).not.toHaveBeenCalled();
+        });
+
+        it('schedule: gỡ job cũ trùng id trước khi xếp job mới (BullMQ bỏ qua id đã có)', async () => {
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ items: [makeItem()] as never }));
+            const stale = { remove: jest.fn().mockResolvedValue(undefined) };
+            flashSaleQueue.getJob.mockResolvedValue(stale);
+
+            await service.schedule(CAMPAIGN_ID);
+
+            expect(stale.remove).toHaveBeenCalledTimes(3);
+            expect(stale.remove.mock.invocationCallOrder[2]).toBeLessThan(
+                flashSaleQueue.add.mock.invocationCallOrder[0],
+            );
+        });
+
+        it('schedule: xếp job lỗi thì status chưa đổi, admin thử lại được', async () => {
+            repo.findByIdInTx.mockResolvedValue(makeCampaign({ items: [makeItem()] as never }));
+            flashSaleQueue.add.mockRejectedValue(new Error('Redis unreachable'));
+
+            await expect(service.schedule(CAMPAIGN_ID)).rejects.toThrow('Redis unreachable');
+
+            expect(tx.flashSaleCampaign.update).not.toHaveBeenCalled();
+            expect(auditService.log).not.toHaveBeenCalled();
         });
     });
 

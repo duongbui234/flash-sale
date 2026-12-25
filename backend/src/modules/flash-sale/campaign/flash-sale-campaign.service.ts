@@ -10,7 +10,7 @@ import { OutboxWriterService } from '@modules/outbox/outbox-writer.service';
 import { FLASH_SALE_ROUTING_KEYS } from '@modules/flash-sale/constants/flash-sale-events';
 import { INVENTORY_ROUTING_KEYS } from '@modules/stock/constants/inventory-events';
 
-import { FlashSaleCampaignRepository } from './flash-sale-campaign.repository';
+import { FlashSaleCampaignRepository, type CampaignWithItems } from './flash-sale-campaign.repository';
 import { CreateCampaignDto, UpdateCampaignDto } from '../dto/create-campaign.dto';
 import { AddItemsDto } from '../dto/add-items.dto';
 import {
@@ -22,6 +22,7 @@ import {
 import { FLASH_SALE_JOB, FLASH_SALE_QUEUE, MIN_SCHEDULE_LEAD_MS, PRE_WARM_OFFSET_MS } from '../flash-sale.constants';
 import { FlashSaleRedisKeys } from '../helpers/flash-sale-redis-keys';
 import { assertFlashSaleCampaignTransition } from '../helpers/flash-sale-state-machine';
+import { FlashSaleInventorySyncService } from '../order/flash-sale-inventory-sync.service';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -42,6 +43,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 //   - addItems: deduct flashSaleStock, increment flashSaleReserved (atomic per SKU)
 //   - removeItem: reverse
 //   Reconciliation cuối campaign sẽ release unsold về totalStock.
+//
+// Mọi thao tác ghi khoá dòng campaign TRƯỚC rồi mới đọc status + items (lockCampaign).
+// Đọc ngoài tx thì hai admin bấm cùng lúc đều thấy trạng thái cũ và trả kho hai lần.
+// Thứ tự khoá chung với mua/đối soát/trả hàng: campaign → item → inventory.
 // ============================================================================
 
 @Injectable()
@@ -54,8 +59,33 @@ export class FlashSaleCampaignService {
         private readonly redisService: RedisService,
         private readonly auditService: AuditService,
         private readonly outbox: OutboxWriterService,
+        private readonly inventorySync: FlashSaleInventorySyncService,
         @InjectQueue(FLASH_SALE_QUEUE) private readonly flashSaleQueue: Queue,
     ) {}
+
+    /**
+     * Khoá dòng campaign (`FOR UPDATE`) rồi đọc lại campaign + items trong cùng tx.
+     *
+     * Phải đọc SAU khoá: READ COMMITTED cho câu đọc đó thấy đúng dữ liệu mà lượt giữ khoá trước
+     * vừa COMMIT.
+     *
+     * Đã rời DRAFT/SCHEDULED thì không quay lại nữa và mọi thao tác ở đây đều từ chối → trả luôn,
+     * khỏi khoá: lúc đang bán, FOR UPDATE phải xếp sau mọi lượt mua đang giữ FOR SHARE.
+     *
+     * @throws {CampaignNotFoundException} campaign không tồn tại
+     */
+    private async lockCampaign(tx: Prisma.TransactionClient, campaignId: string): Promise<CampaignWithItems> {
+        const seen = await this.repo.findByIdInTx(tx, campaignId);
+        if (!seen) throw new CampaignNotFoundException(campaignId);
+        if (seen.status !== FlashSaleCampaignStatus.DRAFT && seen.status !== FlashSaleCampaignStatus.SCHEDULED) {
+            return seen;
+        }
+
+        await this.inventorySync.lockCampaignStatus(tx, campaignId, 'update');
+        const campaign = await this.repo.findByIdInTx(tx, campaignId);
+        if (!campaign) throw new CampaignNotFoundException(campaignId);
+        return campaign;
+    }
 
     // ── ADMIN: Create campaign ────────────────────────────────────────
 
@@ -148,38 +178,39 @@ export class FlashSaleCampaignService {
      * @throws {BadRequestException} nếu status ≠ DRAFT, hoặc startTime/endTime sau update invalid
      */
     async update(campaignId: string, dto: UpdateCampaignDto) {
-        const campaign = await this.repo.findById(campaignId);
-        if (!campaign) throw new CampaignNotFoundException(campaignId);
+        return this.prisma.$transaction(async (tx) => {
+            const campaign = await this.lockCampaign(tx, campaignId);
 
-        if (campaign.status !== FlashSaleCampaignStatus.DRAFT) {
-            throw new BadRequestException({
-                code: 'FLASH_SALE_UPDATE_NOT_DRAFT',
-                currentStatus: campaign.status,
-                message: 'Chỉ campaign DRAFT mới sửa được',
+            if (campaign.status !== FlashSaleCampaignStatus.DRAFT) {
+                throw new BadRequestException({
+                    code: 'FLASH_SALE_UPDATE_NOT_DRAFT',
+                    currentStatus: campaign.status,
+                    message: 'Chỉ campaign DRAFT mới sửa được',
+                });
+            }
+
+            const data: Prisma.FlashSaleCampaignUpdateInput = {};
+            if (dto.name !== undefined) data.name = dto.name;
+            if (dto.startTime !== undefined) data.startTime = dto.startTime;
+            if (dto.endTime !== undefined) data.endTime = dto.endTime;
+            if (dto.maxUserPerSku !== undefined) data.maxUserPerSku = dto.maxUserPerSku;
+            if (dto.queueBatchSize !== undefined) data.queueBatchSize = dto.queueBatchSize;
+            if (dto.queueIntervalMs !== undefined) data.queueIntervalMs = dto.queueIntervalMs;
+
+            const updated = await tx.flashSaleCampaign.update({
+                where: { id: campaignId },
+                data,
             });
-        }
 
-        const data: Prisma.FlashSaleCampaignUpdateInput = {};
-        if (dto.name !== undefined) data.name = dto.name;
-        if (dto.startTime !== undefined) data.startTime = dto.startTime;
-        if (dto.endTime !== undefined) data.endTime = dto.endTime;
-        if (dto.maxUserPerSku !== undefined) data.maxUserPerSku = dto.maxUserPerSku;
-        if (dto.queueBatchSize !== undefined) data.queueBatchSize = dto.queueBatchSize;
-        if (dto.queueIntervalMs !== undefined) data.queueIntervalMs = dto.queueIntervalMs;
+            if (updated.startTime.getTime() >= updated.endTime.getTime()) {
+                throw new BadRequestException({
+                    code: 'FLASH_SALE_INVALID_TIME_RANGE',
+                    message: 'startTime phải nhỏ hơn endTime',
+                });
+            }
 
-        const updated = await this.prisma.flashSaleCampaign.update({
-            where: { id: campaignId },
-            data,
+            return updated;
         });
-
-        if (updated.startTime.getTime() >= updated.endTime.getTime()) {
-            throw new BadRequestException({
-                code: 'FLASH_SALE_INVALID_TIME_RANGE',
-                message: 'startTime phải nhỏ hơn endTime',
-            });
-        }
-
-        return updated;
     }
 
     // ── ADMIN: Add items + pre-allocate inventory ─────────────────────
@@ -210,27 +241,22 @@ export class FlashSaleCampaignService {
      * @throws {ConflictException} P2002 — SKU đã có trong campaign (`@@unique([campaignId, skuId])`)
      */
     async addItems(campaignId: string, dto: AddItemsDto) {
-        const campaign = await this.repo.findById(campaignId);
-        if (!campaign) throw new CampaignNotFoundException(campaignId);
-
-        if (campaign.status !== FlashSaleCampaignStatus.DRAFT) {
-            throw new BadRequestException({
-                code: 'FLASH_SALE_ADD_ITEMS_NOT_DRAFT',
-                currentStatus: campaign.status,
-                message: 'Chỉ thêm items khi campaign đang DRAFT',
-            });
-        }
-
         // Tx: với mỗi item — validate price < ProductSku.price, deduct flashSaleStock,
         // increment flashSaleReserved, INSERT FlashSaleItem.
         return this.prisma.$transaction(async (tx) => {
+            const campaign = await this.lockCampaign(tx, campaignId);
+            if (campaign.status !== FlashSaleCampaignStatus.DRAFT) {
+                throw new BadRequestException({
+                    code: 'FLASH_SALE_ADD_ITEMS_NOT_DRAFT',
+                    currentStatus: campaign.status,
+                    message: 'Chỉ thêm items khi campaign đang DRAFT',
+                });
+            }
+
             const created = [];
 
             for (const input of dto.items) {
-                const sku = await tx.productSku.findUnique({
-                    where: { id: input.skuId },
-                    include: { inventory: true },
-                });
+                const sku = await tx.productSku.findUnique({ where: { id: input.skuId } });
 
                 if (!sku) {
                     throw new BadRequestException({
@@ -245,21 +271,27 @@ export class FlashSaleCampaignService {
                     throw new FlashSalePriceInvalidException(input.skuId);
                 }
 
-                const inv = sku.inventory;
-                const available = inv?.flashSaleStock ?? 0;
-                if (available < input.allocatedStock) {
-                    throw new FlashSaleStockInsufficientException(input.skuId, input.allocatedStock, available);
-                }
-
-                // Atomic deduct + reserve.
-                await tx.inventory.update({
-                    where: { skuId: input.skuId },
+                // Atomic deduct + reserve. Điều kiện nằm trong UPDATE: hai campaign lấy cùng một
+                // ngân sách thì bên sau thấy số đã trừ, không trừ quá.
+                const deducted = await tx.inventory.updateMany({
+                    where: { skuId: input.skuId, flashSaleStock: { gte: input.allocatedStock } },
                     data: {
                         flashSaleStock: { decrement: input.allocatedStock },
                         flashSaleReserved: { increment: input.allocatedStock },
                         isFlashSale: true,
                     },
                 });
+                if (deducted.count === 0) {
+                    const inv = await tx.inventory.findUnique({
+                        where: { skuId: input.skuId },
+                        select: { flashSaleStock: true },
+                    });
+                    throw new FlashSaleStockInsufficientException(
+                        input.skuId,
+                        input.allocatedStock,
+                        inv?.flashSaleStock ?? 0,
+                    );
+                }
 
                 // Phase 5.6 — inventory.changed cho product-view (isFlashSale flag flip).
                 await this.outbox.writeEvent(tx, {
@@ -323,27 +355,26 @@ export class FlashSaleCampaignService {
      * @throws {BadRequestException} status ≠ DRAFT hoặc item không thuộc campaign
      */
     async removeItem(campaignId: string, itemId: string) {
-        const campaign = await this.repo.findById(campaignId);
-        if (!campaign) throw new CampaignNotFoundException(campaignId);
-
-        if (campaign.status !== FlashSaleCampaignStatus.DRAFT) {
-            throw new BadRequestException({
-                code: 'FLASH_SALE_REMOVE_ITEM_NOT_DRAFT',
-                currentStatus: campaign.status,
-                message: 'Chỉ xoá items khi campaign đang DRAFT',
-            });
-        }
-
-        const item = campaign.items.find((i) => i.id === itemId);
-        if (!item) {
-            throw new BadRequestException({
-                code: 'FLASH_SALE_ITEM_NOT_FOUND',
-                itemId,
-                message: `Không tìm thấy item ${itemId} trong campaign`,
-            });
-        }
-
         await this.prisma.$transaction(async (tx) => {
+            const campaign = await this.lockCampaign(tx, campaignId);
+
+            if (campaign.status !== FlashSaleCampaignStatus.DRAFT) {
+                throw new BadRequestException({
+                    code: 'FLASH_SALE_REMOVE_ITEM_NOT_DRAFT',
+                    currentStatus: campaign.status,
+                    message: 'Chỉ xoá items khi campaign đang DRAFT',
+                });
+            }
+
+            const item = campaign.items.find((i) => i.id === itemId);
+            if (!item) {
+                throw new BadRequestException({
+                    code: 'FLASH_SALE_ITEM_NOT_FOUND',
+                    itemId,
+                    message: `Không tìm thấy item ${itemId} trong campaign`,
+                });
+            }
+
             // Look up productId từ sku để emit event với context đầy đủ.
             const sku = await tx.productSku.findUniqueOrThrow({
                 where: { id: item.skuId },
@@ -403,61 +434,68 @@ export class FlashSaleCampaignService {
      * @throws {FlashSaleScheduleTooSoonException} thời gian quá gần (< 5min)
      */
     async schedule(campaignId: string) {
-        const campaign = await this.repo.findById(campaignId);
-        if (!campaign) throw new CampaignNotFoundException(campaignId);
+        const delays = await this.prisma.$transaction(async (tx) => {
+            const campaign = await this.lockCampaign(tx, campaignId);
 
-        assertFlashSaleCampaignTransition(campaign.status, FlashSaleCampaignStatus.SCHEDULED);
+            assertFlashSaleCampaignTransition(campaign.status, FlashSaleCampaignStatus.SCHEDULED);
 
-        if (campaign.items.length === 0) {
-            throw new BadRequestException({
-                code: 'FLASH_SALE_NO_ITEMS',
-                message: 'Campaign phải có ít nhất 1 item trước khi schedule',
+            if (campaign.items.length === 0) {
+                throw new BadRequestException({
+                    code: 'FLASH_SALE_NO_ITEMS',
+                    message: 'Campaign phải có ít nhất 1 item trước khi schedule',
+                });
+            }
+
+            const now = Date.now();
+            const startMs = campaign.startTime.getTime();
+            const endMs = campaign.endTime.getTime();
+
+            if (startMs - now < MIN_SCHEDULE_LEAD_MS) {
+                throw new FlashSaleScheduleTooSoonException(MIN_SCHEDULE_LEAD_MS / 60_000);
+            }
+
+            // Enqueue TRƯỚC, flip status SAU. Lý do: nếu queue.add throw (BullMQ validation
+            // fail, Redis unreachable...) mà status đã SCHEDULED thì campaign zombie —
+            // không có job nào fire, mà state machine cấm re-schedule. Thứ tự đảo này
+            // đảm bảo: enqueue fail → status vẫn DRAFT → admin retry sạch.
+            // Lượt trước hỏng giữa chừng (Redis đứng, tx hết giờ) có thể để lại job. BullMQ bỏ qua
+            // `add` trùng jobId nên phải gỡ trước, nếu không job cũ chạy theo giờ cũ. Đang giữ khoá
+            // và còn DRAFT thì mọi job cùng id đều là rác.
+            await this.removeScheduledJobs(campaignId);
+
+            const preWarmDelay = startMs - PRE_WARM_OFFSET_MS - now;
+            const activateDelay = startMs - now;
+            const endDelay = endMs - now;
+
+            await this.flashSaleQueue.add(
+                FLASH_SALE_JOB.PRE_WARM,
+                { campaignId },
+                { jobId: `prewarm-${campaignId}`, delay: preWarmDelay, removeOnComplete: 100 },
+            );
+            await this.flashSaleQueue.add(
+                FLASH_SALE_JOB.ACTIVATE,
+                { campaignId },
+                { jobId: `activate-${campaignId}`, delay: activateDelay, removeOnComplete: 100 },
+            );
+            await this.flashSaleQueue.add(
+                FLASH_SALE_JOB.END,
+                { campaignId },
+                { jobId: `end-${campaignId}`, delay: endDelay, removeOnComplete: 100 },
+            );
+
+            await tx.flashSaleCampaign.update({
+                where: { id: campaignId },
+                data: { status: FlashSaleCampaignStatus.SCHEDULED },
             });
-        }
 
-        const now = Date.now();
-        const startMs = campaign.startTime.getTime();
-        const endMs = campaign.endTime.getTime();
-
-        if (startMs - now < MIN_SCHEDULE_LEAD_MS) {
-            throw new FlashSaleScheduleTooSoonException(MIN_SCHEDULE_LEAD_MS / 60_000);
-        }
-
-        // Enqueue TRƯỚC, flip status SAU. Lý do: nếu queue.add throw (BullMQ validation
-        // fail, Redis unreachable...) mà status đã SCHEDULED thì campaign zombie —
-        // không có job nào fire, mà state machine cấm re-schedule. Thứ tự đảo này
-        // đảm bảo: enqueue fail → status vẫn DRAFT → admin retry sạch.
-        // jobId deterministic → retry là dedup (BullMQ replace job cũ cùng id).
-        const preWarmDelay = startMs - PRE_WARM_OFFSET_MS - now;
-        const activateDelay = startMs - now;
-        const endDelay = endMs - now;
-
-        await this.flashSaleQueue.add(
-            FLASH_SALE_JOB.PRE_WARM,
-            { campaignId },
-            { jobId: `prewarm-${campaignId}`, delay: preWarmDelay, removeOnComplete: 100 },
-        );
-        await this.flashSaleQueue.add(
-            FLASH_SALE_JOB.ACTIVATE,
-            { campaignId },
-            { jobId: `activate-${campaignId}`, delay: activateDelay, removeOnComplete: 100 },
-        );
-        await this.flashSaleQueue.add(
-            FLASH_SALE_JOB.END,
-            { campaignId },
-            { jobId: `end-${campaignId}`, delay: endDelay, removeOnComplete: 100 },
-        );
-
-        await this.prisma.flashSaleCampaign.update({
-            where: { id: campaignId },
-            data: { status: FlashSaleCampaignStatus.SCHEDULED },
+            return { preWarmDelay, activateDelay, endDelay };
         });
 
         this.auditService.log({
             action: 'flash_sale.campaign.scheduled',
             entityType: 'FlashSaleCampaign',
             entityId: campaignId,
-            newValue: { preWarmDelay, activateDelay, endDelay },
+            newValue: delays,
         });
 
         return { campaignId, status: FlashSaleCampaignStatus.SCHEDULED };
@@ -484,13 +522,11 @@ export class FlashSaleCampaignService {
      * @throws {BadRequestException} state machine invalid (vd ACTIVE → CANCELLED)
      */
     async cancel(campaignId: string) {
-        const campaign = await this.repo.findById(campaignId);
-        if (!campaign) throw new CampaignNotFoundException(campaignId);
-
-        assertFlashSaleCampaignTransition(campaign.status, FlashSaleCampaignStatus.CANCELLED);
-
         // Reverse Inventory pre-allocation + xoá BullMQ jobs.
         await this.prisma.$transaction(async (tx) => {
+            const campaign = await this.lockCampaign(tx, campaignId);
+            assertFlashSaleCampaignTransition(campaign.status, FlashSaleCampaignStatus.CANCELLED);
+
             // Look up productId map 1 lần để emit inventory.changed + item.removed.
             const skuIds = campaign.items.map((i) => i.skuId);
             const skus = await tx.productSku.findMany({
@@ -550,7 +586,7 @@ export class FlashSaleCampaignService {
     }
 
     /**
-     * Xoá 3 BullMQ delayed jobs (prewarm/activate/end) đã enqueue khi schedule.
+     * Xoá 3 BullMQ delayed jobs (prewarm/activate/end) — khi huỷ, và trước khi schedule xếp job mới.
      *
      * `getJob(jobId)` trả về Job hoặc undefined nếu job đã hoàn thành/bị xoá. `job.remove()`
      * an toàn gọi 1 lần — gọi lại trên job đã remove sẽ throw, nhưng caller (cancel) đã

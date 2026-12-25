@@ -15,6 +15,7 @@ import { FlashSaleQueueService } from '../queue/flash-sale-queue.service';
 import { FlashSaleReconcileService } from './flash-sale-reconcile.service';
 import { FLASH_SALE_JOB, FLASH_SALE_QUEUE, REDIS_KEY_BUFFER_SECONDS } from '../flash-sale.constants';
 import { FlashSaleRedisKeys } from '../helpers/flash-sale-redis-keys';
+import { isFlashSaleCampaignTerminal } from '../helpers/flash-sale-state-machine';
 
 // ============================================================================
 // FlashSaleProcessor — single BullMQ worker cho mọi job thuộc FLASH_SALE_QUEUE.
@@ -85,6 +86,9 @@ export class FlashSaleProcessor extends WorkerHost {
      * Idempotent guard: chỉ chạy nếu DB status = SCHEDULED. Nếu BullMQ retry sau khi đã
      * pre-warm xong → status đã PRE_WARMING → skip, tránh ghi đè data đã có.
      *
+     * Đổi status có điều kiện rồi mới ghi Redis, cùng 1 tx: admin huỷ xen giữa lúc đọc và lúc ghi
+     * thì 0 dòng → skip, không để lại key nào; Redis lỗi thì status rollback, BullMQ retry được.
+     *
      * Pipeline 1 round-trip: SET tất cả stock keys + EXPIRE + SET meta + EXPIRE.
      * Với 50 items = 102 lệnh trong 1 RTT (~0.5ms).
      *
@@ -103,16 +107,7 @@ export class FlashSaleProcessor extends WorkerHost {
             return { skipped: true };
         }
 
-        const redis = this.redisService.getClient();
         const ttlSeconds = Math.ceil((campaign.endTime.getTime() - Date.now()) / 1000 + REDIS_KEY_BUFFER_SECONDS);
-
-        // Pipeline SET stock cho mỗi item + SET metadata.
-        const pipeline = redis.pipeline();
-        for (const item of campaign.items) {
-            const key = FlashSaleRedisKeys.stock(campaignId, item.skuId);
-            pipeline.set(key, item.allocatedStock);
-            pipeline.expire(key, ttlSeconds);
-        }
 
         const meta = {
             id: campaign.id,
@@ -130,16 +125,33 @@ export class FlashSaleProcessor extends WorkerHost {
                 allocatedStock: it.allocatedStock,
             })),
         };
-        const metaKey = FlashSaleRedisKeys.campaign(campaignId);
-        pipeline.set(metaKey, JSON.stringify(meta));
-        pipeline.expire(metaKey, ttlSeconds);
-        await pipeline.exec();
+        const preWarmed = await this.prisma.$transaction(async (tx) => {
+            const { count } = await tx.flashSaleCampaign.updateMany({
+                where: { id: campaignId, status: FlashSaleCampaignStatus.SCHEDULED },
+                data: { status: FlashSaleCampaignStatus.PRE_WARMING },
+            });
+            if (count === 0) return false;
 
-        // Update DB status.
-        await this.prisma.flashSaleCampaign.update({
-            where: { id: campaignId },
-            data: { status: FlashSaleCampaignStatus.PRE_WARMING },
+            // Pipeline SET stock cho mỗi item + SET metadata.
+            const pipeline = this.redisService.getClient().pipeline();
+            for (const item of campaign.items) {
+                const key = FlashSaleRedisKeys.stock(campaignId, item.skuId);
+                pipeline.set(key, item.allocatedStock);
+                pipeline.expire(key, ttlSeconds);
+            }
+            const metaKey = FlashSaleRedisKeys.campaign(campaignId);
+            pipeline.set(metaKey, JSON.stringify(meta));
+            pipeline.expire(metaKey, ttlSeconds);
+            // exec() không ném khi từng lệnh lỗi, phải tự soát: thiếu key thì campaign mở mà không bán được.
+            const results = await pipeline.exec();
+            const failed = results?.find(([err]) => err);
+            if (failed) throw failed[0]!;
+            return true;
         });
+        if (!preWarmed) {
+            this.logger.warn(`Pre-warm: campaign ${campaignId} đổi trạng thái giữa chừng → skip`);
+            return { skipped: true };
+        }
 
         this.logger.log(`Pre-warmed campaign ${campaignId} (${campaign.items.length} items, ttl=${ttlSeconds}s)`);
         return { ok: true };
@@ -173,11 +185,13 @@ export class FlashSaleProcessor extends WorkerHost {
         // 1. DB status → ACTIVE + emit flash_sale.campaign.activated atomic.
         // Phase 5.6 — affectedProductIds dùng cho product-view consumer rebuild
         // các snapshot có SKU thuộc campaign này (flag isFlashSale + flashSalePrice).
-        const affectedProductIds = await this.prisma.$transaction(async (tx) => {
-            await tx.flashSaleCampaign.update({
-                where: { id: campaignId },
+        // Ghi có điều kiện: status đổi xen giữa lúc đọc và lúc ghi thì không mở bán, không emit.
+        const activated = await this.prisma.$transaction(async (tx) => {
+            const { count } = await tx.flashSaleCampaign.updateMany({
+                where: { id: campaignId, status: FlashSaleCampaignStatus.PRE_WARMING },
                 data: { status: FlashSaleCampaignStatus.ACTIVE },
             });
+            if (count === 0) return false;
 
             // Lookup distinct productIds qua SKUs trong campaign.
             const skus = await tx.productSku.findMany({
@@ -193,9 +207,12 @@ export class FlashSaleProcessor extends WorkerHost {
                 payload: { campaignId, affectedProductIds: productIds },
             });
 
-            return productIds;
+            return true;
         });
-        void affectedProductIds;
+        if (!activated) {
+            this.logger.warn(`Activate: campaign ${campaignId} đổi trạng thái giữa chừng → skip`);
+            return { skipped: true };
+        }
 
         // 2. Update meta status trong Redis.
         // TTL phải giữ — reconcile dựa vào TTL như safety net (xem plan §2.4.2).
@@ -245,7 +262,8 @@ export class FlashSaleProcessor extends WorkerHost {
      * Delegate toàn bộ logic cho {@link FlashSaleReconcileService.reconcile}.
      * Reconcile tự lo: so Redis vs DB, fix discrepancy, hoàn unsold, cleanup keys, broadcast.
      *
-     * Guard: nếu status đã ENDED (chạy lại do retry) → skip để không reconcile 2 lần.
+     * Guard: status cuối → skip. ENDED là chạy lại do retry; CANCELLED là job còn sót sau khi huỷ
+     * (gỡ job chỉ best-effort), kho đã trả lúc huỷ rồi.
      *
      * @param job - BullMQ Job, data = { campaignId }
      * @returns `ReconciliationReport` hoặc `{ skipped: true }`
@@ -254,8 +272,8 @@ export class FlashSaleProcessor extends WorkerHost {
         const { campaignId } = job.data;
         const campaign = await this.repo.findById(campaignId);
         if (!campaign) return { skipped: true };
-        if (campaign.status === FlashSaleCampaignStatus.ENDED) {
-            this.logger.debug(`End: campaign ${campaignId} đã ENDED → skip`);
+        if (isFlashSaleCampaignTerminal(campaign.status)) {
+            this.logger.debug(`End: campaign ${campaignId} đã ${campaign.status} → skip`);
             return { skipped: true };
         }
 

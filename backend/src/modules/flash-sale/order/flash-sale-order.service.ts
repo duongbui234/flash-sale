@@ -21,6 +21,7 @@ import { FlashSaleRedisKeys } from '../helpers/flash-sale-redis-keys';
 import { FlashPurchaseResult, FlashSaleLuaLoader } from '../helpers/flash-sale-lua-loader';
 import { FlashSaleGateway } from '../realtime/flash-sale.gateway';
 import { FlashSaleCampaignStatus } from 'src/generated/prisma/client';
+import { FlashSaleInventorySyncService } from './flash-sale-inventory-sync.service';
 
 // ============================================================================
 // FlashSaleOrderService — placeOrder = atomic stock decrement (Lua) + DB tx
@@ -57,6 +58,7 @@ export class FlashSaleOrderService {
         private readonly outboxWriter: OutboxWriterService,
         private readonly gateway: FlashSaleGateway,
         private readonly featureFlags: FeatureFlagsService,
+        private readonly inventorySync: FlashSaleInventorySyncService,
     ) {}
 
     /**
@@ -81,7 +83,7 @@ export class FlashSaleOrderService {
      * @param dto - { skuId: string (UUID), quantity: number (1..100) }
      * @returns Order vừa tạo, status PENDING, kèm `items` array
      * @throws {CampaignNotFoundException} campaign không có trong Redis (chưa pre-warm hoặc đã cleanup)
-     * @throws {CampaignNotActiveException} campaign tồn tại nhưng status ≠ ACTIVE
+     * @throws {CampaignNotActiveException} campaign tồn tại nhưng status ≠ ACTIVE (kể cả vừa đóng lúc đang ghi đơn)
      * @throws {CampaignTimeBoundException} đã ngoài [startTime, endTime)
      * @throws {CheckoutTokenMissingException} user chưa được queue gọi (hoặc token đã hết 5min)
      * @throws {FlashSaleOutOfStockException} Lua return -1 — kho cạn
@@ -150,6 +152,17 @@ export class FlashSaleOrderService {
         try {
             order = await this.createOrderInTx(userId, campaignId, dto, meta);
         } catch (err) {
+            // Đối soát đóng campaign xen giữa Lua và tx: không phải sự cố, và đối soát tính kho
+            // theo đơn thật rồi dọn Redis nên không có gì để cộng lại.
+            if (err instanceof CampaignNotActiveException) {
+                this.gateway.notifyOrderResult(userId, {
+                    campaignId,
+                    status: 'failed',
+                    message: 'Chiến dịch đã kết thúc',
+                });
+                throw err;
+            }
+
             this.logger.error(
                 `DB tx fail cho flash sale order — compensating Redis. campaign=${campaignId} sku=${skuId} qty=${quantity}`,
                 (err as Error).stack,
@@ -158,12 +171,15 @@ export class FlashSaleOrderService {
             // Atomic compensation qua Lua — đảm bảo INCRBY stock + DECRBY user_limit
             // all-or-nothing. Nếu Lua throw (Redis unreachable), log + rethrow để
             // operator fix tay, KHÔNG swallow như trước (sẽ làm user_limit bị lock).
+            // Meta đã mất = đối soát đã dọn: INCRBY lúc này tạo ra stock key mồ côi không TTL.
             try {
-                await this.luaLoader.executeFlashCompensate({
-                    stockKey,
-                    userLimitKey,
-                    quantity,
-                });
+                if (await redis.exists(metaKey)) {
+                    await this.luaLoader.executeFlashCompensate({
+                        stockKey,
+                        userLimitKey,
+                        quantity,
+                    });
+                }
             } catch (compErr) {
                 this.logger.error(
                     `COMPENSATION FAILED — Redis state inconsistent. ` +
@@ -203,7 +219,11 @@ export class FlashSaleOrderService {
     /**
      * Tạo Order + OrderItem + cập nhật Inventory + ghi Outbox event — tất cả trong 1 DB transaction.
      *
-     * 5 thao tác inside `prisma.$transaction`:
+     * Câu đầu tx khoá dòng campaign `FOR SHARE` rồi kiểm lại ACTIVE: đơn tới sau khi đối soát đã
+     * nhả phần chưa bán thì phải bị từ chối, nếu không ngân sách dư ra suất không có thật.
+     * Nhiều lượt mua giữ khoá này cùng lúc được, chỉ đối soát (`FOR UPDATE`) mới phải chờ.
+     *
+     * 5 thao tác tiếp theo inside `prisma.$transaction`:
      *   1. SELECT FlashSaleItem (kèm sku, product, shop) — lấy giá flash + tên product/shop snapshot.
      *   2. INSERT Order PENDING với orderNumber dạng `FS-YYYYMMDD-XXXXXX` + nested OrderItem.
      *      `skuInfo` JSONB lưu snapshot (nếu sau này SKU bị xoá, order vẫn hiển thị đúng).
@@ -220,12 +240,18 @@ export class FlashSaleOrderService {
      * @param dto - { skuId, quantity }
      * @param meta - Campaign metadata (đã verify ACTIVE) — chỉ dùng để pass-through, không read field nào hiện tại
      * @returns Order PENDING với items inline
+     * @throws {CampaignNotActiveException} campaign đã đóng trong lúc chờ khoá
      * @throws {FlashSaleOutOfStockException} nếu FlashSaleItem không tồn tại trong DB (rất hiếm — implies data drift)
      */
     private async createOrderInTx(userId: string, campaignId: string, dto: PlaceFlashSaleOrderDto, meta: CampaignMeta) {
         const { skuId, quantity } = dto;
 
         return this.prisma.$transaction(async (tx) => {
+            // 0. Khoá campaign + kiểm lại trạng thái trong DB.
+            const lockedStatus = await this.inventorySync.lockCampaignStatus(tx, campaignId, 'share');
+            if (lockedStatus === null) throw new CampaignNotFoundException(campaignId);
+            if (lockedStatus !== FlashSaleCampaignStatus.ACTIVE) throw new CampaignNotActiveException(lockedStatus);
+
             // 1. Lookup FlashSaleItem để lấy giá Flash + sku snapshot.
             const flashItem = await tx.flashSaleItem.findUnique({
                 where: { campaignId_skuId: { campaignId, skuId } },

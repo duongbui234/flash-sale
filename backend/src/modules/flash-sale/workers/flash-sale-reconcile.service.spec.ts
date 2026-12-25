@@ -265,6 +265,28 @@ describe('FlashSaleReconcileService', () => {
             });
         });
 
+        // [status lúc đọc, status sau khi khoá]
+        it.each([
+            [FlashSaleCampaignStatus.CANCELLED, FlashSaleCampaignStatus.CANCELLED],
+            [FlashSaleCampaignStatus.SCHEDULED, FlashSaleCampaignStatus.CANCELLED], // huỷ xen giữa
+            [FlashSaleCampaignStatus.DRAFT, FlashSaleCampaignStatus.DRAFT], // job kết thúc mồ côi
+            [FlashSaleCampaignStatus.DRAFT, FlashSaleCampaignStatus.SCHEDULED],
+        ])('%s → %s: không ghi kho, status, outbox; không dọn Redis, không broadcast', async (seen, locked) => {
+            givenCampaign(makeCampaign({ status: seen }));
+            inventorySync.lockCampaignStatus.mockResolvedValue(locked);
+            redisMock.mget.mockResolvedValue([null]);
+
+            const result = await service.reconcile(CAMPAIGN_ID);
+
+            expect(result).toMatchObject({ campaignId: CAMPAIGN_ID, items: [], totalDiscrepancies: 0 });
+            expect(inventorySync.syncItemWithOrders).not.toHaveBeenCalled();
+            expect(tx.inventory.update).not.toHaveBeenCalled();
+            expect(tx.flashSaleCampaign.update).not.toHaveBeenCalled();
+            expect(outbox.writeEvent).not.toHaveBeenCalled();
+            expect(redisMock.del).not.toHaveBeenCalled();
+            expect(gateway.broadcastCampaignEnded).not.toHaveBeenCalled();
+        });
+
         it('releases unsold = allocated - real orders back to flashSaleStock', async () => {
             givenCampaign(makeCampaign({ items: [makeItem({ soldCount: 7, allocatedStock: 10 })] }));
             redisMock.mget.mockResolvedValue(['3']);
@@ -314,6 +336,16 @@ describe('FlashSaleReconcileService', () => {
 
             expect(result.items).toHaveLength(0);
             expect(result.totalDiscrepancies).toBe(0);
+        });
+
+        it('xoá meta trước khi SCAN: lượt mua chen vào bị Lua chặn, không tạo thêm key', async () => {
+            givenCampaign(makeCampaign());
+            redisMock.mget.mockResolvedValue(['3']);
+
+            await service.reconcile(CAMPAIGN_ID);
+
+            expect(redisMock.del.mock.calls[0]).toEqual([`flash:campaign:${CAMPAIGN_ID}`]);
+            expect(redisMock.del.mock.invocationCallOrder[0]).toBeLessThan(redisMock.scan.mock.invocationCallOrder[0]);
         });
 
         it('does SCAN-based cleanup of Redis keys', async () => {
