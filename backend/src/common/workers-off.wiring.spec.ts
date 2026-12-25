@@ -11,9 +11,11 @@ import type { SearchMetrics } from 'src/modules/search/metrics/search-metrics';
 import type { OrderService } from 'src/modules/order/order.service';
 import type { PaymentService } from 'src/modules/payment/payment.service';
 import type { PaymentConfig } from 'src/modules/payment/payment.config';
+import type { FlashSaleMetrics } from 'src/modules/flash-sale/flash-sale.metrics';
 
-// Nhánh bật/tắt của 14 worker theo NEST_WORKERS_OFF (10 của SP4a, 4 giao dịch của SP4b §5.8) (spec SP4 §7.1):
-//   - consumer: module không còn provider consumer;
+// Nhánh bật/tắt của 16 worker theo NEST_WORKERS_OFF (10 của SP4a, 4 giao dịch của SP4b §5.8, 2 flash sale của
+// SP5 §5) (spec SP4 §7.1):
+//   - consumer / bộ xử lý BullMQ: module không còn provider đó;
 //   - cron / outbox publisher: nhịp `return` trước truy vấn (hay khoá) đầu tiên.
 // isWorkerOff đọc env một lần ⇒ mỗi ca nạp lại module trong isolateModulesAsync
 // với env đặt sẵn, và giữ env suốt ca vì cron đọc cờ lúc chạy nhịp.
@@ -142,6 +144,51 @@ describe('NEST_WORKERS_OFF — stock-reservation (SP4b)', () => {
                 >('src/modules/messaging/consumers/processed-event.service');
                 expect(providersOf(MessagingModule).includes(StockReservationConsumer)).toBe(present);
                 expect(providersOf(MessagingModule)).toContain(ProcessedEventService);
+            });
+        }
+    });
+});
+
+describe('NEST_WORKERS_OFF — flash sale (SP5)', () => {
+    it('flash-sale: bộ xử lý BullMQ bị loại khỏi FlashSaleModule, route và service giữ nguyên', async () => {
+        for (const [value, present] of [
+            ['', true],
+            ['flash-sale', false],
+            ['flash-sale-metrics', true],
+        ] as const) {
+            await withWorkersOff(value, () => {
+                const { FlashSaleModule } = jest.requireActual<
+                    typeof import('src/modules/flash-sale/flash-sale.module')
+                >('src/modules/flash-sale/flash-sale.module');
+                const { FlashSaleProcessor } = jest.requireActual<
+                    typeof import('src/modules/flash-sale/workers/flash-sale.processor')
+                >('src/modules/flash-sale/workers/flash-sale.processor');
+                const { FlashSaleReconcileService } = jest.requireActual<
+                    typeof import('src/modules/flash-sale/workers/flash-sale-reconcile.service')
+                >('src/modules/flash-sale/workers/flash-sale-reconcile.service');
+                expect(providersOf(FlashSaleModule).includes(FlashSaleProcessor)).toBe(present);
+                expect(providersOf(FlashSaleModule)).toContain(FlashSaleReconcileService);
+                expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, FlashSaleModule)).toHaveLength(3);
+            });
+        }
+    });
+
+    it('flash-sale-metrics: nhịp trả về trước khi chạm Redis', async () => {
+        for (const [value, runs] of [
+            ['', true],
+            ['flash-sale-metrics', false],
+            ['flash-sale', true],
+        ] as const) {
+            await withWorkersOff(value, async () => {
+                const { FlashSaleMetricsScheduler } = jest.requireActual<
+                    typeof import('src/modules/flash-sale/flash-sale-metrics.scheduler')
+                >('src/modules/flash-sale/flash-sale-metrics.scheduler');
+                const redis = redisWithClient();
+                const scan = redis.getClient().scan as unknown as jest.Mock<() => Promise<[string, string[]]>>;
+                scan.mockResolvedValue(['0', []]);
+                redis.getClient.mockClear();
+                await new FlashSaleMetricsScheduler(redis, mockDeep<FlashSaleMetrics>()).emit();
+                expect(redis.getClient).toHaveBeenCalledTimes(runs ? 1 : 0);
             });
         }
     });

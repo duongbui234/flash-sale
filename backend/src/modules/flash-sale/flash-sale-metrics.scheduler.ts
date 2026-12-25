@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { RedisService } from '@core/cache/redis.service';
+import { isWorkerOff } from 'src/common/workers-off';
 import { FlashSaleCampaignStatus } from 'src/generated/prisma/client';
 import { FlashSaleRedisKeys } from './helpers/flash-sale-redis-keys';
 import { FlashSaleMetrics } from './flash-sale.metrics';
@@ -31,6 +32,8 @@ export class FlashSaleMetricsScheduler {
 
     @Cron(CronExpression.EVERY_30_SECONDS)
     async emit(): Promise<void> {
+        if (isWorkerOff('flash-sale-metrics')) return;
+
         const client = this.redis.getClient();
         try {
             // SCAN for all active campaign keys: flash:campaign:{uuid}

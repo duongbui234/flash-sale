@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { OutboxModule } from '@modules/outbox/outbox.module';
+import { isWorkerOff } from 'src/common/workers-off';
 
 import { FlashSaleCampaignController } from './campaign/flash-sale-campaign.controller';
 import { FlashSaleCampaignRepository } from './campaign/flash-sale-campaign.repository';
@@ -54,7 +55,7 @@ import { FlashSaleMetricsScheduler } from './flash-sale-metrics.scheduler';
         FlashSaleOrderService,
         FlashSaleInventorySyncService,
         FlashSaleReconcileService,
-        FlashSaleProcessor,
+        ...(isWorkerOff('flash-sale') ? [] : [FlashSaleProcessor]),
         FlashSaleGateway,
         FlashSaleLuaLoader,
         FlashSaleMetrics,

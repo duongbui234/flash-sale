@@ -5,7 +5,7 @@
 // tên chỉ đúng một worker ở cả hai bên.
 //
 // - Consumer: module loại provider consumer khỏi `providers` lúc nạp
-//   → Golevelup không thấy handler, không subscribe queue.
+//   → Golevelup không thấy handler, không subscribe queue. Bộ xử lý BullMQ cũng vậy.
 // - Cron / outbox publisher: dòng đầu mỗi nhịp `if (isWorkerOff(...)) return;`
 //   → không truy vấn, không lấy khoá.
 //
@@ -31,6 +31,9 @@ export const WORKER_NAMES = [
     'order-expiry',
     'payment-expiry',
     'order-auto-complete',
+    // SP5 — flash sale: bộ xử lý BullMQ (nạp sẵn, mở bán, phát vé, kết thúc) và gauge Prometheus.
+    'flash-sale',
+    'flash-sale-metrics',
 ] as const;
 
 export type WorkerName = (typeof WORKER_NAMES)[number];
