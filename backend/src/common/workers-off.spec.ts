@@ -37,6 +37,13 @@ describe('NEST_WORKERS_OFF — Joi (config/env.validation.ts)', () => {
         expect(schema.validate('flash-sale,flash-sale-metrics').error).toBeUndefined();
         expect(schema.validate('flash-sale-metric').error?.message).toContain('flash-sale-metric');
     });
+
+    it('nhận tên worker thông báo (SP6), vẫn chặn tên gần giống', () => {
+        expect(schema.validate('notification-dispatch').error).toBeUndefined();
+        for (const name of ['notification-dispatcher', 'notifications-dispatch', 'notification-email']) {
+            expect(schema.validate(name).error?.message).toContain(name);
+        }
+    });
 });
 
 describe('workers-off', () => {
@@ -48,9 +55,11 @@ describe('workers-off', () => {
 
     // SP4a: 10 tên trùng internal/platform/worker bên Go. SP4b: thêm 3 cron giao dịch (Go khai ở lát 3/4
     // cùng worker thật) và stock-reservation (chỉ có ở Nest tới SP5). SP5: bộ xử lý và phần đo đạc flash sale.
-    it('16 tên: 10 của SP4a + 4 worker giao dịch của SP4b + 2 của SP5', () => {
+    // SP6: consumer thông báo.
+    it('17 tên: 10 của SP4a + 4 worker giao dịch của SP4b + 2 của SP5 + 1 của SP6', () => {
         expect([...WORKER_NAMES].sort()).toEqual(
             [
+                'notification-dispatch',
                 'flash-sale',
                 'flash-sale-metrics',
                 'order-auto-complete',

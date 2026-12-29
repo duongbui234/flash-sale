@@ -13,8 +13,8 @@ import type { PaymentService } from 'src/modules/payment/payment.service';
 import type { PaymentConfig } from 'src/modules/payment/payment.config';
 import type { FlashSaleMetrics } from 'src/modules/flash-sale/flash-sale.metrics';
 
-// Nhánh bật/tắt của 16 worker theo NEST_WORKERS_OFF (10 của SP4a, 4 giao dịch của SP4b §5.8, 2 flash sale của
-// SP5 §5) (spec SP4 §7.1):
+// Nhánh bật/tắt của 17 worker theo NEST_WORKERS_OFF (10 của SP4a, 4 giao dịch của SP4b §5.8, 2 flash sale của
+// SP5 §5, consumer thông báo của SP6 §5) (spec SP4 §7.1):
 //   - consumer / bộ xử lý BullMQ: module không còn provider đó;
 //   - cron / outbox publisher: nhịp `return` trước truy vấn (hay khoá) đầu tiên.
 // isWorkerOff đọc env một lần ⇒ mỗi ca nạp lại module trong isolateModulesAsync
@@ -189,6 +189,42 @@ describe('NEST_WORKERS_OFF — flash sale (SP5)', () => {
                 redis.getClient.mockClear();
                 await new FlashSaleMetricsScheduler(redis, mockDeep<FlashSaleMetrics>()).emit();
                 expect(redis.getClient).toHaveBeenCalledTimes(runs ? 1 : 0);
+            });
+        }
+    });
+});
+
+describe('NEST_WORKERS_OFF — thông báo (SP6)', () => {
+    it('notification-dispatch: chỉ consumer bị loại, route, WebSocket và worker email giữ nguyên', async () => {
+        for (const [value, present] of [
+            ['', true],
+            ['notification-dispatch', false],
+            ['flash-sale', true],
+        ] as const) {
+            await withWorkersOff(value, () => {
+                const { NotificationModule } = jest.requireActual<
+                    typeof import('src/modules/notification/notification.module')
+                >('src/modules/notification/notification.module');
+                const { NotificationDispatchConsumer } = jest.requireActual<
+                    typeof import('src/modules/notification/consumers/notification-dispatch.consumer')
+                >('src/modules/notification/consumers/notification-dispatch.consumer');
+                const { NotificationGateway } = jest.requireActual<
+                    typeof import('src/modules/notification/realtime/notification.gateway')
+                >('src/modules/notification/realtime/notification.gateway');
+                const { NotificationService } = jest.requireActual<
+                    typeof import('src/modules/notification/services/notification.service')
+                >('src/modules/notification/services/notification.service');
+                const { EmailWorker } = jest.requireActual<
+                    typeof import('src/modules/notification/email/email.worker')
+                >('src/modules/notification/email/email.worker');
+                const { EmailDispatcher } = jest.requireActual<
+                    typeof import('src/modules/notification/dispatchers/email.dispatcher')
+                >('src/modules/notification/dispatchers/email.dispatcher');
+                expect(providersOf(NotificationModule).includes(NotificationDispatchConsumer)).toBe(present);
+                for (const kept of [NotificationGateway, NotificationService, EmailWorker, EmailDispatcher]) {
+                    expect(providersOf(NotificationModule)).toContain(kept);
+                }
+                expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, NotificationModule)).toHaveLength(2);
             });
         }
     });

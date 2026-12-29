@@ -34,6 +34,8 @@ export const WORKER_NAMES = [
     // SP5 — flash sale: bộ xử lý BullMQ (nạp sẵn, mở bán, phát vé, kết thúc) và gauge Prometheus.
     'flash-sale',
     'flash-sale-metrics',
+    // SP6 — thông báo: cả hai consumer (orders.events và review.events) nằm chung một class.
+    'notification-dispatch',
 ] as const;
 
 export type WorkerName = (typeof WORKER_NAMES)[number];

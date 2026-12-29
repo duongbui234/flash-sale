@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { isWorkerOff } from 'src/common/workers-off';
 import { NotificationController } from './controllers/notification.controller';
 import { NotificationPreferenceController } from './controllers/notification-preference.controller';
 import { NotificationService } from './services/notification.service';
@@ -32,7 +33,7 @@ import { NotificationDispatchConsumer } from './consumers/notification-dispatch.
         EmailService,
         EmailWorker,
         EmailDispatcher,
-        NotificationDispatchConsumer,
+        ...(isWorkerOff('notification-dispatch') ? [] : [NotificationDispatchConsumer]),
     ],
     exports: [
         NotificationService,
