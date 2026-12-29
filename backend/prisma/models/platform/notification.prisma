@@ -76,6 +76,9 @@ model EmailDeliveryLog {
   attempts       Int       @default(0)
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
+  // SP6: hàng đợi email của backend Go; Nest không đọc hai cột này.
+  html           String?   @db.Text
+  nextAttemptAt  DateTime? @map("next_attempt_at")
 
   @@index([notificationId], name: "email_log_notif_idx")
   @@index([status, createdAt(sort: Desc)], name: "email_log_status_idx")
